@@ -22,22 +22,40 @@ static inline u32 rsx_edge_format(u32 type, u32 n, u32 bytes)
     }
 }
 
-/* When attributes tile a stable source record exactly, preserve that layout
+/* stable_base covers through this attribute on the last row, not through
+ * trailing padding. Copy one contiguous prefix and each remaining field
+ * of the last row from its own validated span. */
+static inline void rsx_copy_record_span(u8* dst, u32 capacity, u32 count,
+        const rsx_vertex_fetch_attr* const* fields, u32 mask, const rsx_vertex_fetch_attr* origin)
+{
+    const u32 last=(count-1u)*origin->stride;
+    memcpy(dst,origin->stable_base,last+origin->elem_size);
+    memset(dst+last+origin->elem_size,0,capacity-last-origin->elem_size);
+    for (u32 bits=mask; bits; bits&=bits-1u) {
+        const rsx_vertex_fetch_attr* f=fields[__builtin_ctz(bits)];
+        if (f==origin) continue;
+        const u32 offset=f->desc.offset-origin->desc.offset;
+        memcpy(dst+last+offset,f->stable_base+last,f->elem_size);
+    }
+}
+
+/* When attributes share a stable source record, preserve that layout
  * in the snapshot. Word 7 above the skin spec stores five 3-bit offsets
  * (slots 1..5) and the pitch code. The shader does the gather. */
-static inline u32 rsx_edge_pack_interleaved(const rsx_vertex_fetch_plan* plan,
+static inline u32 rsx_edge_pack_records(const rsx_vertex_fetch_plan* plan,
         u32 first, u32 count, u32 owned, u32* tags, rsx_edge_reserve_fn reserve,
-        void* user, rsx_edge_source* source, u32* layout)
+        void* user, rsx_edge_source* source, u32* layout, int gather)
 {
     const u32 n=plan->layout.count;
     if (!reserve || !(owned&1u) || n<3 || n>EDGE_DECODE_SLOTS ||
         plan->layout.stride!=n*EDGE_SLOT_BYTES || plan->inline_data ||
         !count || (u64)first+count>0x100000u) return 0;
     const u32 mask=((1u<<n)-1u)&~owned;
-    if (!(mask&(mask-1u))) return 0;
+    if (!mask || (!gather && !(mask&(mask-1u)))) return 0;
     const rsx_vertex_fetch_attr* fields[EDGE_DECODE_SLOTS];
     uintptr_t base=UINTPTR_MAX;
-    u32 pitch=0, formats=0, bytes=0;
+    u32 pitch=0, formats=0, bytes=0, has_half3=0;
+    const rsx_vertex_fetch_attr* origin=NULL;
     for (u32 bits=mask; bits; bits&=bits-1u) {
         const u32 slot=__builtin_ctz(bits);
         const u32 a=plan->layout.attrs[slot];
@@ -56,12 +74,14 @@ static inline u32 rsx_edge_pack_interleaved(const rsx_vertex_fetch_plan* plan,
             rsx_edge_format(f->desc.type,f->desc.size,f->elem_size);
         if (!tag) return 0;
         fields[slot]=f;
+        has_half3 |= half3;
         formats|=tag<<(4u*slot);
         bytes+=f->elem_size;
         pitch=f->stride;
-        if ((uintptr_t)f->stable_base<base) base=(uintptr_t)f->stable_base;
+        if ((uintptr_t)f->stable_base<base) { base=(uintptr_t)f->stable_base; origin=f; }
     }
-    if (bytes!=pitch || (uintptr_t)(count*pitch)>UINTPTR_MAX-base) return 0;
+    const int partial=gather && has_half3 && bytes+4u==pitch;
+    if (!origin || (!partial && bytes!=pitch) || (uintptr_t)(count*pitch)>UINTPTR_MAX-base) return 0;
     const u32 code=pitch==10 ? RSX_EDGE_PITCH_10 : pitch==14 ? RSX_EDGE_PITCH_14 : pitch/4u;
     const u32 shift=rsx_edge_half_pitch(code) ? 1u : 2u;
     u32 spans=0, offsets=0;
@@ -70,6 +90,8 @@ static inline u32 rsx_edge_pack_interleaved(const rsx_vertex_fetch_plan* plan,
         const rsx_vertex_fetch_attr* f=fields[slot];
         const uintptr_t delta=(uintptr_t)f->stable_base-base;
         if ((delta&((1u<<shift)-1u)) || delta>pitch-f->elem_size) return 0;
+        if (partial && (f->desc.location!=origin->desc.location ||
+            (u64)origin->desc.offset+delta!=f->desc.offset)) return 0;
         const u32 span=((1u<<(f->elem_size>>shift))-1u)<<(delta>>shift);
         if (spans&span) return 0;
         spans|=span;
@@ -79,12 +101,21 @@ static inline u32 rsx_edge_pack_interleaved(const rsx_vertex_fetch_plan* plan,
     u8* record=reserve(user,rsx_edge_pair_words(encoded,count),source);
     if (!record) return 0;
     const u32 length=count*pitch;
-    memcpy(record,(const void*)base,length);
-    /* Only the last word can be partial. Do not fetch guest padding. */
-    if (length&2u) memset(record+length,0,2);
+    if (partial) rsx_copy_record_span(record,rsx_edge_pair_words(encoded,count)*4u,count,fields,mask,origin);
+    else {
+        memcpy(record,(const void*)base,length);
+        if (length&2u) memset(record+length,0,2);
+    }
     *tags=formats;
     *layout=encoded;
     return mask;
+}
+
+static inline u32 rsx_edge_pack_interleaved(const rsx_vertex_fetch_plan* plan,
+        u32 first, u32 count, u32 owned, u32* tags, rsx_edge_reserve_fn reserve,
+        void* user, rsx_edge_source* source, u32* layout)
+{
+    return rsx_edge_pack_records(plan,first,count,owned,tags,reserve,user,source,layout,0);
 }
 
 static inline void rsx_edge_raw_run(const u8* src, u32 step, u8* dst, u32 stride,

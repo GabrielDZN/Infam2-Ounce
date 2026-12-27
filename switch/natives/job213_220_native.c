@@ -454,13 +454,15 @@ static int cull_entry_220(spu_context* ctx) { return cull_entry(ctx, M220); }
  * lane shuffles. After a call-out the registers its callee may rewrite and that hold a fact of the folds (the callee-saved ones) are compared with the fact; on a
  * difference the run goes on in an exact copy of the function (no folds) from the next statement. A call that does not meet an entry assumption (r1 or r3
  * not quadword aligned, FPCR not round-toward-zero + flush-to-zero) is declined before anything is written and the lifted function runs. Measured: about 15%
- * fewer aarch64 instructions per call than the lifted closure (RESULT.md of codex-work/2026-11-27/job220).
+ * fewer aarch64 instructions per call than the lifted closure.
  *
  * PS3_NATIVE_J220_K: 1 on, 0 off (the lifted function runs), 2 a check run (the native runs on the real context, the whole context and the local store are put
  * back, the lifted function runs for real and its result stays; all 128 registers, the local store, pc and the call-bracket state are compared; the DMA reads
  * and the sort's comparison callback are executed twice: not for use inside a job replay, which serves each recorded operation once). PS3_NATIVE_J220_K_FN:
  * hex mask (bit 0 image 220, bit 1 image 213). PS3_NATIVE_J220_K_STATS enables counters in performance mode.
- * The native is off by default. PS3_SPU_NATIVE=0 turns every native off. */
+ * The native is off by default. PS3_SPU_NATIVE=0 turns every native off.
+ * PS3_NATIVE_J220_K_FORM: 0 (default) every register of image 220's kernel stays in the context; 1 its node loop keeps r10..r79 in host registers.
+ * PS3_NATIVE_J220_K_CHECK_EVERY: with the native on (1), every Nth call of each kernel on a thread is a check run as in mode 2; 0 (default) none. */
 #ifndef J220_K_DEFAULT
 #define J220_K_DEFAULT 0
 #endif
@@ -484,6 +486,8 @@ void k_pre_note(int line);
 static int s_kmode = -1;                                   /* PS3_NATIVE_J220_K */
 static unsigned s_kfn = 1u << K_ID_220_7470;               /* PS3_NATIVE_J220_K_FN */
 static int s_kcollect;
+static unsigned long s_kevery;                             /* PS3_NATIVE_J220_K_CHECK_EVERY */
+static _Thread_local unsigned long t_ksince[K_N];
 static pthread_once_t s_kconfig_once = PTHREAD_ONCE_INIT;
 static _Thread_local unsigned long long s_knext_ns;
 static _Thread_local int t_kbypass;                        /* the lifted function re-entered by a check run */
@@ -769,12 +773,22 @@ static __attribute__((noinline)) int j220_plane_probe(spu_context *ctx,J220Plane
 }
 
 #include "job220_k_7470.inc"
+#include "job220_k_7470_f1.inc"
 #include "job213_k_10C88.inc"
 
 extern void jobmod_cbb4b5c85d75_e59f8_spu_func_00007470(spu_context* ctx);
 extern void jobmod_8fd02a060da4_ef430_spu_func_00010C88(spu_context* ctx);
 typedef struct { int (*native)(spu_context*); void (*lifted)(spu_context*); } KFn;
-static const KFn k_fn[K_N] = { { k220_7470, jobmod_cbb4b5c85d75_e59f8_spu_func_00007470 }, { k213_10C88, jobmod_8fd02a060da4_ef430_spu_func_00010C88 } };
+static KFn k_fn[K_N] = { { k220_7470, jobmod_cbb4b5c85d75_e59f8_spu_func_00007470 }, { k213_10C88, jobmod_8fd02a060da4_ef430_spu_func_00010C88 } };
+
+static void j220k_select_form(void)
+{
+    const char* value = getenv("PS3_NATIVE_J220_K_FORM");
+    const int form = value && !strcmp(value, "1");
+    if (!form) return;
+    k_fn[K_ID_220_7470].native = k220_7470_f1;
+    fprintf(stderr, "[j220k] image %d: node loop form 1\n", J220_IMAGE);
+}
 
 static unsigned long long s_gcmp, s_gbad;                  /* the check run's totals over all threads, printed at exit */
 static unsigned long long g_kcalls[K_N], g_knative[K_N], g_kfpcr[K_N];     /* all threads: calls, calls the native took, declines for the FPCR (printed at exit with the check run's, or in a job replay) */
@@ -784,7 +798,7 @@ static void kstats(int id)
     fprintf(stderr, "[%s] (this SPU thread) ray query %s: calls %llu, native %llu, declined %llu (bypass %llu, fpcr %llu, entry assumptions %llu)", k_info[id].tag,
             k_info[id].name, t->calls, t->native, t->declined[KD_BYPASS] + t->declined[KD_FPCR] + t->declined[KD_PRE], t->declined[KD_BYPASS], t->declined[KD_FPCR],
             t->declined[KD_PRE]);
-    if (s_kmode == 2) fprintf(stderr, ", compared %llu, differ %llu (registers %llu, local store %llu, call state %llu)", t->cmp, t->bad_all, t->bad_reg, t->bad_ls, t->bad_ctx);
+    if (s_kmode == 2 || s_kevery) fprintf(stderr, ", compared %llu, differ %llu (registers %llu, local store %llu, call state %llu)", t->cmp, t->bad_all, t->bad_reg, t->bad_ls, t->bad_ctx);
     fputc('\n', stderr);
 }
 static inline void ktick(unsigned long long n)
@@ -796,7 +810,9 @@ static inline void ktick(unsigned long long n)
 }
 
 /* the check run: the native on the real context; when it took the call, its end state is kept, the context and the store are put back, the lifted
- * function runs for real (its result stays), and the ABI-visible registers, the store, pc and the call-bracket state are compared. */
+ * function runs for real (its result stays), and the ABI-visible registers, the store, pc and the call-bracket state are compared.
+ * Both runs fetch their blocks themselves, and the game may change one in between: a difference counts only when a second round shows one too;
+ * one that does not come back is printed as such. */
 static int j220k_check(spu_context* ctx, int id)
 {
     KStat* st = &s_kst[id];
@@ -808,6 +824,9 @@ static int j220k_check(spu_context* ctx, int id)
     uint8_t* const ls = ctx->ls;
     memcpy(t_ksnap, ctx, sizeof(spu_context));
     memcpy(t_kls, ls, SPU_LS_SIZE);
+    int second_round = 0, once_reg = -1;
+    uint32_t once_bytes = 0;
+again:;
     const int took = k_fn[id].native(ctx);                 /* the native, on the real context */
     if (!took) return 0;                                   /* declined: nothing changed, the lifted function runs as it is */
     memcpy(t_knat, ctx, sizeof(spu_context));
@@ -833,6 +852,20 @@ static int j220k_check(spu_context* ctx, int id)
     const int cdiff = ctx->host_depth != t_knat->host_depth || ctx->image_id != t_knat->image_id || ctx->int_enable != t_knat->int_enable ||
                       ctx->mfc_tag_status != t_knat->mfc_tag_status || ctx->mfc_tag_mask != t_knat->mfc_tag_mask || ctx->mfc_lsa != t_knat->mfc_lsa ||
                       ctx->mfc_eal != t_knat->mfc_eal || ctx->mfc_eah != t_knat->mfc_eah || ctx->mfc_size != t_knat->mfc_size || ctx->mfc_tag != t_knat->mfc_tag;
+    if ((reg >= 0 || bytes || cdiff) && !second_round) {
+        second_round = 1; once_reg = reg; once_bytes = bytes;
+        memcpy(ctx, t_ksnap, sizeof(spu_context));
+        ctx->ls = ls;
+        memcpy(ls, t_kls, SPU_LS_SIZE);
+        goto again;
+    }
+    if (second_round && reg < 0 && !bytes && !cdiff) {
+        static uint32_t s_once;
+        const uint32_t n = __atomic_add_fetch(&s_once, 1, __ATOMIC_RELAXED);
+        if (n <= 12 || !(n & (n - 1)))
+            fprintf(stderr, "[%s] check differed once (ray query %s) #%u: register r%d, %u local-store bytes; the second round agreed\n",
+                    k_info[id].tag, k_info[id].name, n, once_reg, once_bytes);
+    }
     st->cmp++;
     __atomic_fetch_add(&s_gcmp, 1, __ATOMIC_RELAXED);
     if (reg >= 0) st->bad_reg++;
@@ -855,10 +888,13 @@ static void j220k_init_config(void)
     const int mode = value && value[0] ? (value[0] == '2' ? 2 : value[0] == '1') : J220_K_DEFAULT;
     const char* mask = getenv("PS3_NATIVE_J220_K_FN");
     if (mask && mask[0]) s_kfn = (unsigned)strtoul(mask, NULL, 16) & ((1u << K_N) - 1u);
-    s_kcollect = mode == 2 || getenv("PS3_NATIVE_J220_K_STATS");
-    if (mode && (s_kfn & (1u<<K_ID_220_7470))) j220_plane_configure();
+    const char* every = getenv("PS3_NATIVE_J220_K_CHECK_EVERY");
+    if (mode == 1 && every) s_kevery = strtoul(every, NULL, 10);
+    s_kcollect = mode == 2 || s_kevery || getenv("PS3_NATIVE_J220_K_STATS");
+    if (mode && (s_kfn & (1u<<K_ID_220_7470))) { j220_plane_configure(); j220k_select_form(); }
     fprintf(stderr, "[j220k] native ray query (images %d 0x7470 and %d 0x10C88; mask %X): %s\n",
             J220_IMAGE, J213_IMAGE, s_kfn, mode == 2 ? "check run against the lifted code" : mode ? "on" : "off");
+    if (s_kevery) fprintf(stderr, "[j220k] one call in %lu is compared against the lifted code\n", s_kevery);
     __atomic_store_n(&s_kmode, mode, __ATOMIC_RELEASE);
 }
 
@@ -870,7 +906,7 @@ static int j220k_entry(spu_context* ctx, int id)
         mode = __atomic_load_n(&s_kmode, __ATOMIC_ACQUIRE);
     }
     if (!mode || !((s_kfn >> id) & 1u)) return 0;
-    if (mode == 2 && t_kbypass) { s_kst[id].declined[KD_BYPASS]++; return 0; }
+    if (t_kbypass) { s_kst[id].declined[KD_BYPASS]++; return 0; }
     if (id==K_ID_220_7470) j220_plane_start();
 
     /* A timing run needs no per-call diagnostics or shared counters. */
@@ -880,7 +916,9 @@ static int j220k_entry(spu_context* ctx, int id)
     ktick(n);
     __atomic_fetch_add(&g_kcalls[id], 1, __ATOMIC_RELAXED);
     if (!k_fpcr_ok()) { s_kst[id].declined[KD_FPCR]++; __atomic_fetch_add(&g_kfpcr[id], 1, __ATOMIC_RELAXED); return 0; }
-    if (mode == 2) {
+    int compare = mode == 2;
+    if (s_kevery && ++t_ksince[id] >= s_kevery) { t_ksince[id] = 0; compare = 1; }
+    if (compare) {
         const int r = j220k_check(ctx, id);
         if (r) { s_kst[id].native++; __atomic_fetch_add(&g_knative[id], 1, __ATOMIC_RELAXED); }
         return r;
@@ -895,7 +933,7 @@ static int j220k_entry_213(spu_context* ctx) { return j220k_entry(ctx, K_ID_213_
 __attribute__((destructor)) static void j220k_exit(void)
 {
     const int mode = __atomic_load_n(&s_kmode, __ATOMIC_ACQUIRE);
-    if (mode == 2)
+    if (mode == 2 || s_kevery)
         fprintf(stderr, "[j220k] check run totals (all SPU threads): %llu calls compared against the lifted function, %llu differ\n", s_gcmp, s_gbad);
     if (mode >= 0 && s_kcollect)
         for (int i = 0; i < K_N; i++)

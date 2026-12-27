@@ -58,7 +58,7 @@ enum {
     TQ_WRAP = 0, TQ_BARRIER, TQ_CLEARC, TQ_CLEARDS, TQ_CI2B, TQ_CB2I, TQ_BEGINRP, TQ_ENDRP,
     TQ_BINDPIPE, TQ_BINDVB, TQ_BINDDS, TQ_PUSHC, TQ_VIEWPORT, TQ_SCISSOR, TQ_DRAW, TQ_SREF,
     TQ_BINDIB, TQ_DRAWIDX, TQ_DBIAS, TQ_BLIT, TQ_COPYIMG, TQ_RESETQ, TQ_TIMESTAMP, TQ_COPY_QUERY,
-    TQ_BEGINCB, TQ_ENDCB, TQ_RESETCB, TQ_UPDDS, TQ_PRESENT, TQ_BCALL, TQ_DISPATCH, TQ_NOPS
+    TQ_BEGINCB, TQ_ENDCB, TQ_RESETCB, TQ_UPDDS, TQ_PRESENT, TQ_BCALL, TQ_DISPATCH, TQ_DRAWIDXIND, TQ_NOPS
 };
 
 typedef struct { u32 op, size; VkCommandBuffer cb; } tq_hdr;   /* size: whole record, 8-aligned */
@@ -109,6 +109,7 @@ static u64 s_tq_pres_done __attribute__((aligned(64)));   /* worker: presents su
 static void (*s_tq_presync)(void);
 typedef struct { tq_hdr h; VkFence fence; VkSemaphore acq;
                  VkImage img; VkImageView view; u32 w, ht; u64 seq; u32 hold;
+                 VkCommandBuffer cg; /* (const-gpu) the frame slot's constant-window dispatch buffer (vk_cg_pre), submitted first; or NULL */
                  VkCommandBuffer eg; /* (fp3 run 138) the frame slot's Edge dispatch buffer (vk_eg_pre), submitted first; or NULL */ } tq_present_rec;
 static void vk_present_exec(const tq_present_rec* r);    /* rsx_vulkan_backend.c */
 
@@ -120,7 +121,7 @@ static void vk_present_exec(const tq_present_rec* r);    /* rsx_vulkan_backend.c
     X(vkCmdBindDescriptorSets) X(vkCmdPushConstants) X(vkCmdSetViewport) X(vkCmdSetScissor) \
     X(vkCmdDraw) X(vkCmdSetStencilReference) X(vkCmdBindIndexBuffer) X(vkCmdDrawIndexed) \
     X(vkCmdSetDepthBias) X(vkCmdBlitImage) X(vkCmdCopyImage) X(vkCmdResetQueryPool) \
-    X(vkCmdDispatch) \
+    X(vkCmdDispatch) X(vkCmdDrawIndexedIndirect) \
     X(vkCmdWriteTimestamp) X(vkCmdCopyQueryPoolResults) X(vkBeginCommandBuffer) X(vkEndCommandBuffer) \
     X(vkResetCommandBuffer) X(vkQueueSubmit) X(vkUpdateDescriptorSets)     X(vkDestroyImage) X(vkDestroyImageView) X(vkDestroyBuffer) X(vkFreeMemory)     X(vkDestroyFramebuffer) X(vkDestroySampler) X(vkDestroyPipeline) X(vkDestroyRenderPass)     X(vkDestroyDescriptorPool) X(vkResetDescriptorPool) X(vkDestroyQueryPool)
 #define TQ_DECLARE(name) static PFN_##name r##name;
@@ -381,6 +382,7 @@ typedef struct { tq_hdr h; VkPipelineBindPoint bp; VkPipelineLayout lay; u32 fir
 typedef struct { tq_hdr h; VkPipelineLayout lay; VkShaderStageFlags st; u32 off, size; } tq_pushc;
 typedef struct { tq_hdr h; u32 first, n; } tq_vpsc;
 typedef struct { tq_hdr h; u32 a, b, c, d; int32_t e; } tq_draw;
+typedef struct { tq_hdr h; VkBuffer buf; VkDeviceSize off; u32 count, stride; } tq_drawind;
 typedef struct { tq_hdr h; VkBuffer buf; VkDeviceSize off; VkIndexType type; } tq_bindib;
 typedef struct { tq_hdr h; float c, cl, s; } tq_dbias;
 typedef struct { tq_hdr h; VkImage src; VkImageLayout sl; VkImage dst; VkImageLayout dl; u32 n; VkFilter f; } tq_imgcopy;
@@ -456,6 +458,7 @@ static void tq_exec(const u8* p)
     case TQ_DRAWIDX: { const tq_draw* r = (const tq_draw*)p;
         rvkCmdDrawIndexed(cb, r->a, r->b, r->c, r->e, r->d); break; }
     case TQ_DISPATCH: { const tq_draw* r = (const tq_draw*)p; rvkCmdDispatch(cb, r->a, r->b, r->c); break; }   /* (fp3 run 138) the Edge slots */
+    case TQ_DRAWIDXIND: { const tq_drawind* r = (const tq_drawind*)p; rvkCmdDrawIndexedIndirect(cb, r->buf, r->off, r->count, r->stride); break; }
     case TQ_SREF: { const tq_draw* r = (const tq_draw*)p; rvkCmdSetStencilReference(cb, r->a, r->b); break; }
     case TQ_BINDIB: { const tq_bindib* r = (const tq_bindib*)p; rvkCmdBindIndexBuffer(cb, r->buf, r->off, r->type); break; }
     case TQ_DBIAS: { const tq_dbias* r = (const tq_dbias*)p; rvkCmdSetDepthBias(cb, r->c, r->cl, r->s); break; }
@@ -646,6 +649,13 @@ static void VKAPI_CALL tq_vkCmdDispatch(VkCommandBuffer cb, u32 x, u32 y, u32 z)
     u8* p = tq_alloc(TQ_DISPATCH, sizeof(tq_draw), cb);
     if (!p) { rvkCmdDispatch(cb, x, y, z); return; }
     tq_draw* r = (tq_draw*)p; r->a = x; r->b = y; r->c = z;
+    tq_commit(p);
+}
+static void VKAPI_CALL tq_vkCmdDrawIndexedIndirect(VkCommandBuffer cb, VkBuffer buf, VkDeviceSize off, u32 count, u32 stride)
+{
+    u8* p = tq_alloc(TQ_DRAWIDXIND, sizeof(tq_drawind), cb);
+    if (!p) { rvkCmdDrawIndexedIndirect(cb, buf, off, count, stride); return; }
+    tq_drawind* r = (tq_drawind*)p; r->buf = buf; r->off = off; r->count = count; r->stride = stride;
     tq_commit(p);
 }
 static void VKAPI_CALL tq_vkCmdSetStencilReference(VkCommandBuffer cb, VkStencilFaceFlags f, u32 ref)

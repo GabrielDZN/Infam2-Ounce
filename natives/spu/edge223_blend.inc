@@ -24,20 +24,21 @@ static int edge_blend_loop_native(spu_context* ctx)
     EgItem* it = &t_eg;
     const u128 weight = ctx->gpr[12];
     const int pending = it->state == EG_SKINNED && it->blend_pending;
-    const int fused = pending && !SPU_LS_DBG_ON && g_spu_spec_cap &&
-        it->ls == ctx->ls && delta_start == ctx->gpr[14]._u32[0] &&
+    const uint32_t bytes = count * 16u;
+    const int valid = !SPU_LS_DBG_ON && g_spu_spec_cap && count >= 4u &&
+        !(count & 3u) && count <= SPU_LS_SIZE / 16u &&
+        !((delta_start | position_start) & 15u) && delta_start == ctx->gpr[14]._u32[0] &&
+        delta_start <= SPU_LS_SIZE - bytes && position_start <= SPU_LS_SIZE - bytes;
+    const int fused = pending && valid && it->ls == ctx->ls &&
+        (count >= EDGE_BLEND_MIN_VERTICES || g_eg_blend_more) &&
         eg_blend_matches(it, count, delta_start, position_start, weight);
     if (pending) {
         it->blend_pending = 0;
         if (!fused) eg_materialize(ctx->ls, it, EGM_41F8);
     }
-    if (SPU_LS_DBG_ON || !g_spu_spec_cap || count < EDGE_BLEND_MIN_VERTICES ||
-        (count & 3u) || count > SPU_LS_SIZE / 16u ||
-        ((delta_start | position_start) & 15u) || delta_start != ctx->gpr[14]._u32[0])
-        return 0;
-    const uint32_t bytes = count * 16u;
-    if (delta_start > SPU_LS_SIZE - bytes || position_start > SPU_LS_SIZE - bytes)
-        return 0;
+    /* The CPU loop still uses the original crossover. A deferred group
+     * only needs its final four vertices for the guest registers. */
+    if (!valid || (!fused && count < EDGE_BLEND_MIN_VERTICES)) return 0;
 
     u128 delta[4], base[4], blended[4];
     const int shadow = fused && g_eg_test;

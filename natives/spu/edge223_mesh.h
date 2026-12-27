@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include <string.h>
+#include "edge223_copy.h"
 
 /* Like the upstream mesh store, split immutable mesh input from per-draw pose.
  * Keep the job's claims, DMA and downstream work. This cache only owns bytes
@@ -78,7 +79,7 @@ static inline int edge_mesh_try(EdgeMeshCache *cache, const EdgeMeshView *v, Edg
         }
         data += (9 + 3*tan)*n;
         for (unsigned j = 0; j < 2+tan; j++)
-            memcpy(v->out[j], data + 16*n*j, 16*n);
+            edge_copy_span(v->out[j], data + 16*n*j, 16*n);
         __atomic_store_n(&set->busy, 0, __ATOMIC_RELEASE);
         return 1;
     }
@@ -111,7 +112,7 @@ static inline int edge_mesh_finish(EdgeMeshClaim *claim, const EdgeMeshView *v)
         memcpy(data, v->records, 9*n);
         if (tan) memcpy(data + 9*n, v->tangent, 3*n);
         for (unsigned j = 0; j < 2+tan; j++)
-            memcpy(data + input + 16*n*j, v->out[j], 16*n);
+            edge_copy_span(data + input + 16*n*j, v->out[j], 16*n);
         set->slots[set->next] = (EdgeMeshSlot){v->key, start, end};
         set->next = (set->next + 1) % EDGE_MESH_WAYS;
         set->cursor = end;

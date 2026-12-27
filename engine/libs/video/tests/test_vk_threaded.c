@@ -113,7 +113,7 @@ void ps3_host_place_self(int role) { (void)role; }
     X(vkCmdEndRenderPass) X(vkCmdBindPipeline) X(vkCmdBindVertexBuffers) \
     X(vkCmdBindDescriptorSets) X(vkCmdPushConstants) X(vkCmdSetViewport) X(vkCmdSetScissor) \
     X(vkCmdDraw) X(vkCmdSetStencilReference) X(vkCmdBindIndexBuffer) X(vkCmdDrawIndexed) \
-    X(vkCmdSetDepthBias) X(vkCmdBlitImage) X(vkCmdCopyImage) X(vkCmdResetQueryPool) X(vkCmdDispatch) \
+    X(vkCmdSetDepthBias) X(vkCmdBlitImage) X(vkCmdCopyImage) X(vkCmdResetQueryPool) X(vkCmdDispatch) X(vkCmdDrawIndexedIndirect) \
     X(vkCmdWriteTimestamp) X(vkCmdCopyQueryPoolResults) X(vkBeginCommandBuffer) X(vkEndCommandBuffer) \
     X(vkResetCommandBuffer) X(vkQueueSubmit) X(vkUpdateDescriptorSets) X(vkDestroyImage) X(vkDestroyImageView) \
     X(vkDestroyBuffer) X(vkFreeMemory) X(vkDestroyFramebuffer) X(vkDestroySampler) X(vkDestroyPipeline) \
@@ -309,7 +309,7 @@ static u64 s_fk_on_worker, s_fk_delay_ns;
 static u64 s_fk_bad;                      /* a call that needed an empty ring and did not find one */
 enum { FK_DRAW = 1, FK_DRAWIDX, FK_BINDPIPE, FK_VIEWPORT, FK_SCISSOR, FK_PUSHC, FK_BINDDS, FK_BINDVB, FK_BARRIER, FK_UPDDS,
        FK_BEGINCB, FK_ENDCB, FK_RESETCB, FK_DESTROY_IMG, FK_DESTROY_BUF, FK_RESET_POOL, FK_SUBMIT, FK_PRESENT, FK_SREF,
-       FK_BINDIB, FK_DBIAS, FK_CLEARC, FK_BEGINRP, FK_ENDRP, FK_DISPATCH, FK_GPUDISP, FK_GPUDRAW };
+       FK_BINDIB, FK_DBIAS, FK_CLEARC, FK_BEGINRP, FK_ENDRP, FK_DISPATCH, FK_GPUDISP, FK_GPUDRAW, FK_DRAWIND };
 static u64 fk_hash(u64 h, const void* p, size_t n)
 {
     const u8* b = (const u8*)p;
@@ -487,6 +487,11 @@ static void VKAPI_CALL fk_bind_vb(VkCommandBuffer cb, u32 first, u32 n, const Vk
     u64 h = fk_hash(FK_H0, &cb, sizeof cb); h = fk_hash(h, &first, 4); h = fk_hash(h, &n, 4); h = fk_hash(h, b, sizeof *b * n); fk_add(FK_BINDVB, fk_hash(h, o, sizeof *o * n));
     if (s_edge_mode && n) fk_cbpush(cb, K_BINDVB, 0, 0, 0, 0, (u64)(uintptr_t)b[0], o[0]);
 }
+static void VKAPI_CALL fk_drawind(VkCommandBuffer cb, VkBuffer buf, VkDeviceSize off, u32 count, u32 stride)
+{
+    const u64 a[4] = { (u64)(uintptr_t)cb, (u64)(uintptr_t)buf, off, ((u64)count << 32) | stride };
+    fk_add(FK_DRAWIND, fk_hash(FK_H0, a, sizeof a));
+}
 static void VKAPI_CALL fk_dispatch(VkCommandBuffer cb, u32 x, u32 y, u32 z)
 {
     const u32 a[4] = { (u32)(uintptr_t)cb, x, y, z };
@@ -638,7 +643,10 @@ static void ring_program(u32 iters, u32 seed, int idle_us)
         s_rs.ops_total++;
         if (nosync && pick >= 93u && pick < 98u) pick = 0;
         if (pick < 22) pvkCmdDraw(cb, rp_rnd() % 9000u, 1u + rp_rnd() % 4u, rp_rnd() % 64u, rp_rnd() % 8u);
-        else if (pick < 34) pvkCmdDrawIndexed(cb, rp_rnd() % 9000u, 1u + rp_rnd() % 3u, rp_rnd() % 50u, (int32_t)(rp_rnd() % 100u) - 50, rp_rnd() % 4u);
+        else if (pick < 34) {
+            if (rp_rnd() % 4u == 0u) pvkCmdDrawIndexedIndirect(cb, (VkBuffer)(uintptr_t)(0x7000u + rp_rnd() % 200u), 4u * (rp_rnd() % 4096u), 1u + rp_rnd() % 64u, 20u);
+            else pvkCmdDrawIndexed(cb, rp_rnd() % 9000u, 1u + rp_rnd() % 3u, rp_rnd() % 50u, (int32_t)(rp_rnd() % 100u) - 50, rp_rnd() % 4u);
+        }
         else if (pick < 40) pvkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, (VkPipeline)(uintptr_t)(0x4000u + rp_rnd() % 400u));
         else if (pick < 46) {
             VkViewport v[3]; const u32 n = 1u + rp_rnd() % 3u;
@@ -795,7 +803,7 @@ static void ring_install_fakes(void)
     pvkEndCommandBuffer = fk_end; pvkResetCommandBuffer = fk_reset; pvkUpdateDescriptorSets = fk_upd;
     pvkDestroyImage = fk_destroy_img; pvkDestroyBuffer = fk_destroy_buf; pvkResetDescriptorPool = fk_reset_pool;
     pvkQueueSubmit = fk_submit;
-    pvkCmdDispatch = fk_dispatch; pvkFreeMemory = fk_free_mem;
+    pvkCmdDispatch = fk_dispatch; pvkCmdDrawIndexedIndirect = fk_drawind; pvkFreeMemory = fk_free_mem;
     fk_install_setup_fakes();
 }
 

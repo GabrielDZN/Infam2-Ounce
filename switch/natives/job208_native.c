@@ -221,7 +221,13 @@ typedef struct {
     uint32_t nlog, logcap, logbytes, logbcap;
     struct { uint32_t ea, sz, off, at; }* glog;
     uint8_t* glogb;
-    uint8_t g3[J207_G3];
+    /* in_place (PS3_NATIVE_J208_IN_PLACE=1, not in mode 2): the gather buffer is the job's own, in the local store. A GET first saves
+     * what it overwrites, per slot up to the largest GET so far, and undo_gather() puts that back when the job goes to the SPU.
+     * Otherwise g3 is g3_own: a copy of the whole buffer on entry, and back on success. */
+    uint32_t in_place, saved[3];
+    uint8_t* g3;
+    uint32_t out_ready;                /* out[0, out_ready) holds the output buffer; the rest of it is still only in the local store */
+    uint8_t g3_own[J207_G3], g3_saved[J207_G3];
     uint8_t out[J207_OUT];
 } J;
 
@@ -560,9 +566,13 @@ static int get3(J* j, uint32_t off, uint32_t ea, uint32_t sz)
     }
     static const uint8_t edge_sig[16] = { 0, 0, 0, 0, 0x05, 0x00, 0x02, 0xD0, 0xBF, 0x80, 0, 0, 0x3F, 0x80, 0, 0 };
     if (sz == 0x80 && !memcmp(vm_base + ea, edge_sig, 16)) { j->fallback |= FB_GET; return 0; }
+    const int slot = off == 0 ? 0 : off == 0x4000 ? 1 : 2;
+    if (j->in_place && sz > j->saved[slot]) {
+        memcpy(j->g3_saved + off + j->saved[slot], j->g3 + off + j->saved[slot], sz - j->saved[slot]);
+        j->saved[slot] = sz;
+    }
     memcpy(j->g3 + off, vm_base + ea, sz);
     j->used_g3 = 1;
-    const int slot = off == 0 ? 0 : off == 0x4000 ? 1 : 2;
     j->last_ea[slot] = ea; j->last_sz[slot] = sz;
     if (j->ngets < 4096) { j->gets[j->ngets].ea = ea; j->gets[j->ngets].sz = sz; j->gets[j->ngets].off = off; j->ngets++; }
     else j->ngets_over = 1;
@@ -587,7 +597,23 @@ static int get3(J* j, uint32_t off, uint32_t ea, uint32_t sz)
     return 1;
 }
 
+static void undo_gather(J* j)
+{
+    static const uint32_t slot_at[3] = { 0, 0x4000u, 0x8000u };
+    for (int k = 0; k < 3; k++) {
+        if (j->saved[k]) memcpy(j->g3 + slot_at[k], j->g3_saved + slot_at[k], j->saved[k]);
+        j->saved[k] = 0;
+    }
+}
+
 /* ---------------- output: 0x4D08 bucket sort, flushes ---------------- */
+/* out[0, end) is about to be read or written */
+static inline void out_need(J* j, uint32_t end)
+{
+    if (end <= j->out_ready) return;
+    memcpy(j->out + j->out_ready, j->ls + j->ls2 + j->out_ready, end - j->out_ready);
+    j->out_ready = end;
+}
 static void sort_into_out(J* j)
 {
     uint16_t cnt[248], off[248];
@@ -608,6 +634,7 @@ static void sort_into_out(J* j)
 static void close_batch(J* j, int flush)
 {
     if (!j->n) return;
+    out_need(j, 0x280u + (flush ? 14336u : (j->n * 8 + 127) & ~127u));
     sort_into_out(j);
     if (j->fallback) return;
     if (j->nbatch == J207_BATCHES) { j->fallback |= FB_BATCH; return; }
@@ -636,8 +663,16 @@ static inline int32_t SX4(uint32_t v) { return (int32_t)(v << 28) >> 28; }
 static __attribute__((noinline)) void walk(J* j)
 {
     const uint32_t H = j->hdr;
-    memcpy(j->g3, j->ls + j->ls3, J207_G3);
-    memcpy(j->out, j->ls + j->ls2, J207_OUT);
+    if (j->in_place) {
+        j->g3 = j->ctx->ls + j->ls3;
+        j->out_ready = 0;
+        out_need(j, 0x280u);
+    } else {
+        j->g3 = j->g3_own;
+        memcpy(j->g3, j->ls + j->ls3, J207_G3);
+        memcpy(j->out, j->ls + j->ls2, J207_OUT);
+        j->out_ready = J207_OUT;
+    }
     /* output header as 0x4134..0x418C leaves it: w0 = hdr+0x1C, w1 = hdr+0x20,
      * byte 12 = hdr+0x49, bytes 14-15 = 0 */
     P32(j->out + 0x80, FW(j, H + 0x10, 12));
@@ -765,12 +800,12 @@ static void publish(J* j)
             }
         }
     }
-    memcpy(ctx->ls + j->ls2, j->out, J207_OUT);
+    memcpy(ctx->ls + j->ls2, j->out, j->out_ready);
     for (uint32_t i = 0; i < j->maxn; i++) {
         uint8_t* it = ctx->ls + j->ls3 + 0x8040 + 16 * i;
         it[0] = j->ib[i]; P32(it + 8, j->iw2[i]); P32(it + 12, j->iw3[i]);
     }
-    if (j->used_g3) memcpy(ctx->ls + j->ls3, j->g3, J207_G3);
+    if (j->used_g3 && !j->in_place) memcpy(ctx->ls + j->ls3, j->g3, J207_G3);
     if (line) memcpy(ctx->ls + 0x80, vm_base + (line & ~127u), 128);
 }
 
@@ -779,7 +814,7 @@ static int job_init(J* j, spu_context* ctx)
     j->fallback = 0; j->bad_ea = j->bad_size = 0;
     j->n = j->maxn = 0; j->nbatch = 0; j->items_total = 0; j->used_g3 = 0; j->bsp_lo = ~0u; j->bsp_hi = 0;
     j->nlog = 0; j->logbytes = 0; j->ngets = j->ngets_over = 0;
-    for (int k = 0; k < 3; k++) j->last_ea[k] = j->last_sz[k] = 0;
+    for (int k = 0; k < 3; k++) j->last_ea[k] = j->last_sz[k] = j->saved[k] = 0;
     j->ctx = ctx; j->ls = ctx->ls;
     j->hdr = ctx->gpr[3]._u32[0] & 0x3FFFFu; j->planes = ctx->gpr[4]._u32[0] & 0x3FFFFu;
     j->list = ctx->gpr[5]._u32[0] & 0x3FFFFu; j->ls3 = ctx->gpr[6]._u32[0] & 0x3FFFFu;
@@ -873,7 +908,7 @@ static int compare(J* j, const uint8_t* ls)
 #ifndef J207_NO_RUNTIME
 static _Thread_local J* t_j;
 static _Thread_local int t_bypass;
-static int s_mode = -1;
+static int s_mode = -1, s_in_place;
 static unsigned long long s_native, s_fallback, s_cmp, s_bad, s_ns_nat, s_ns_spu, s_items, s_raced;
 /* PS3RECOMP_J207_DUMP=dir (mode 2): the first PS3RECOMP_J207_DUMP_N (16)
  * differing jobs, as dir/NNN_*: info.txt (code, registers, header fields,
@@ -956,7 +991,11 @@ static int j207_worker(spu_context* ctx)
     if (__builtin_expect(s_mode < 0, 0)) {
         const char* e = getenv("PS3RECOMP_NATIVE_J207");
         s_mode = e ? atoi(e) : 1;
-        fprintf(stderr, "[j207] native instance culler: %s\n", s_mode == 2 ? "compare with the SPU job" : s_mode ? "on" : "off");
+        const char* p = getenv("PS3_NATIVE_J208_IN_PLACE");
+        const int in_place = p && atoi(p) == 1 && s_mode != 2;      /* mode 2 runs the SPU job on the local store the model must leave alone */
+        __atomic_store_n(&s_in_place, in_place, __ATOMIC_RELAXED);
+        fprintf(stderr, "[j207] native instance culler: %s%s\n", s_mode == 2 ? "compare with the SPU job" : s_mode ? "on" : "off",
+                in_place ? ", gather buffer in place" : "");
         s_dump = getenv("PS3RECOMP_J207_DUMP");
         if (getenv("PS3RECOMP_J207_DUMP_N")) s_dump_n = atoi(getenv("PS3RECOMP_J207_DUMP_N"));
     }
@@ -971,9 +1010,11 @@ static int j207_worker(spu_context* ctx)
         if (t_lsb) memcpy(t_lsb, ctx->ls, SPU_LS_SIZE);
     }
     j->log = dumping;
+    j->in_place = (uint32_t)__atomic_load_n(&s_in_place, __ATOMIC_RELAXED);
     if (job_init(j, ctx)) { run_model(j); if (!j->fallback) check_layout(j); }
     const uint64_t t1 = now_ns();
     if (j->fallback) {
+        undo_gather(j);
         __atomic_fetch_add(&s_fallback, 1, __ATOMIC_RELAXED);
         for (int i = 0; i < J207_NREASON; i++) if (j->fallback >> i & 1) __atomic_fetch_add(&s_reason[i], 1, __ATOMIC_RELAXED);
         if (j->fallback & FB_EA) { static int nl;

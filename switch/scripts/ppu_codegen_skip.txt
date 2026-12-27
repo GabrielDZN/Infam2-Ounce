@@ -1,0 +1,3 @@
+# Functions where a part of the rewrite would lose the compiler's profile record (found by compiling the hot units both ways).
+# <part> <function>
+vmx func_00285374

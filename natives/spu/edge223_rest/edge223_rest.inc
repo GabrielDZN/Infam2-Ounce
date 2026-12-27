@@ -8,6 +8,11 @@
  *                              a total at exit); a function that touches a channel runs lifted in a check run (it cannot be run twice)
  *     PS3_NATIVE_EDGE_REST_FN  hex mask of the functions (bit n = the n-th function of EDGE_REST_FNS; default all), for an on-device A/B
  *     PS3_NATIVE_EDGE=0        turns every Edge native off, this one too
+ *     PS3_EDGE_REST_LEAN       1 runs the lean variant of the 0x5740 driver (edge223_rest_k_5740.inc compiled with K_LEAN 1: the call outs it
+ *                              lists in gen/lean254.py are done in place, without the register round trip through the context); 0 (default)
+ *                              the driver as committed. Read once; the variants share the generated text and differ only inside #if K_LEAN
+ *     PS3_EDGE_CMD_NATIVE      1 builds the vertex-format part of the command block (the call out to 0x6A40) natively, 2 a check run of that
+ *                              builder against the lifted function, 0 (default) off; see edge223_cmd.h
  * A call that does not meet an assumption is declined before anything is written and the lifted function runs: FPCR not round-toward-zero +
  * flush-to-zero, an entry assumption of the generated code (a base register not quadword aligned; for a native generated with the pool folds also a
  * stored-to base that could reach the constant pool, and the pool not holding what it held in every recording). */
@@ -109,14 +114,29 @@ static inline int K_RANGE_OK(uint32_t b, int lo, int hi)
     const int64_t a0 = (int64_t)b + lo, a1 = (int64_t)b + hi + 16;
     return a0 >= 0 && a1 <= 0x40000 && (a1 <= K_POOL_LO || a0 >= K_POOL_HI);
 }
+/* The shared host build can precede the Switch lift. On Switch a missing
+ * generated transform must still stop the build. */
+#if defined(__has_include)
+#  if __has_include("../edge223_bones.h")
+#    define EDGE_REST_HAVE_BONES 1
+#  endif
+#endif
+#if defined(__SWITCH__) || defined(EDGE_REST_HAVE_BONES)
+#  include "../edge223_lean.h"
+#  define EDGE_REST_HAVE_LEAN 1
+#else
+#  define EDGE_REST_HAVE_LEAN 0
+#endif
+#include "../edge223_cmd.h"                                 /* the native command block recorder of the 0x5740 driver (PS3_EDGE_CMD_NATIVE) */
 #include "edge223_rest_k_all.inc"                           /* the generated functions k_<addr> */
 
-typedef struct { int (*native)(spu_context*); void (*lifted)(spu_context*); } KFn;
+typedef struct { int (*native)(spu_context*); void (*lifted)(spu_context*); int (*lean)(spu_context*); } KFn;
 static const KFn k_fn[K_N] = {
-#define X(a, p) { k_##a, jobmod_d0d15ec83992_ea2a0_spu_func_0000##a },
+#define X(a, p) { k_##a, jobmod_d0d15ec83992_ea2a0_spu_func_0000##a, K_LEAN_OF_##a },
     EDGE_REST_FNS(X)
 #undef X
 };
+static int s_klean = -1;                                   /* PS3_EDGE_REST_LEAN: 1 = the drivers' lean variants (call outs done in place), 0 = the committed ones; read once */
 
 static unsigned long long s_gcmp, s_gbad;                  /* the check run's totals over all threads, printed at exit */
 /* calls and native runs of every function over all threads, printed at exit: one slot (its own cache lines) per SPU thread, written by that thread only, summed at exit.
@@ -161,6 +181,9 @@ static int k_check(spu_context* ctx, int id)
         t_kls = b0; t_knat = b1;
     }
     u128 g_in[128], g_nat[128];
+#ifdef EDGE223_IDX_SHARE_H
+    eis_fill(ctx->ls, SPU_EIS_C_FILL_CHECK_RUN);           /* both runs see the whole store */
+#endif
     memcpy(g_in, ctx->gpr, sizeof g_in);
     const uint32_t pc_in = ctx->pc, hd_in = ctx->host_depth;
     memcpy(t_kls, ctx->ls, SPU_LS_SIZE);
@@ -202,6 +225,9 @@ static int k_check(spu_context* ctx, int id)
 
 static int k_entry(spu_context* ctx, int id)
 {
+#ifdef EDGE223_IDX_SHARE_H
+    if (id == K_ID_4DF8) eis_segment_boundary(ctx->ls);    /* PS3_EDGE_IDX_SHARE: the next segment's DMA lists are built here */
+#endif
     if (t_kbypass) { s_kst[id].declined[KD_BYPASS]++; return 0; }
     if (__builtin_expect(__atomic_load_n(&s_kmode, __ATOMIC_ACQUIRE) < 0, 0)) {
         const char* e = getenv("PS3_NATIVE_EDGE_REST");
@@ -210,9 +236,13 @@ static int k_entry(spu_context* ctx, int id)
         if (all && all[0] == '0') m = 0;
         const char* f = getenv("PS3_NATIVE_EDGE_REST_FN");
         if (f && f[0]) s_kfn = strtoull(f, NULL, 16);
+        const char* lean = getenv("PS3_EDGE_REST_LEAN");
+        const int request_lean = lean && lean[0] == '1';
+        __atomic_store_n(&s_klean, request_lean && EDGE_REST_HAVE_LEAN, __ATOMIC_RELAXED);
         fprintf(stderr, "[edge-rest] native Edge Geometry remainder (image %d, %d functions; mask %llX):", EDGE_IMAGE, K_N, s_kfn & ((K_N >= 64) ? ~0ull : ((1ull << K_N) - 1)));
         for (int i = 0; i < K_N; i++) fprintf(stderr, " %s", k_info[i].name);
-        fprintf(stderr, ": %s\n", m == 2 ? "check run against the lifted code" : m ? "on" : "off");
+        fprintf(stderr, ": %s, lean drivers %s\n", m == 2 ? "check run against the lifted code" : m ? "on" : "off",
+                !request_lean ? "off" : EDGE_REST_HAVE_LEAN ? "on" : "unavailable (requires the Switch lift)");
         __atomic_store_n(&s_kmode, m, __ATOMIC_RELEASE);
     }
     if (!s_kmode || !((s_kfn >> id) & 1ull)) return 0;
@@ -230,7 +260,8 @@ static int k_entry(spu_context* ctx, int id)
     const int trace = g_edge241_enabled && id == K_ID_5740;
     if (trace) edge241_begin();
 #endif
-    const int r = k_fn[id].native(ctx);
+    int (*const driver)(spu_context*) = __atomic_load_n(&s_klean, __ATOMIC_RELAXED) > 0 && k_fn[id].lean ? k_fn[id].lean : k_fn[id].native;
+    const int r = driver(ctx);
 #ifdef EDGE223_TRACE_H
     if (trace) edge241_end();
 #endif

@@ -43,7 +43,7 @@
  * not worth more of its code than the calls (rsx_vulkan_backend.c is a PGO module and vk_eng_batch_set no longer matches the profile). */
 
 typedef struct {
-    VkBuffer            ubuf;
+    VkBuffer            vbuf, ubuf;                           /* the buffers of the vertex and pixel constant blocks (one buffer unless PS3_VK_CONST_GPU) */
     u32                 vs, ps, cube_mask, vol_mask, tex_mask, aniso;
     u32                 tex[RSX_MAX_TEXTURES];                /* the engine handle of each unit in tex_mask, else 0 */
     rsx_be_sampler_desc samp[RSX_MAX_TEXTURES];               /* the state of each unit that has a sampler, else zero */
@@ -88,10 +88,10 @@ static int vk_pset_enabled(void)
 
 static inline u32 vk_pset_life(u32 h) { return h < VK_ENG_MAX_OBJ ? s_eobj_life[h] : 0u; }
 
-static __attribute__((noinline)) void vk_pset_key_make(vk_pset_key* k, VkBuffer ubuf, u32 vs, u32 ps, int aniso, u32 sampler_mask)
+static __attribute__((noinline)) void vk_pset_key_make(vk_pset_key* k, VkBuffer vbuf, VkBuffer ubuf, u32 vs, u32 ps, int aniso, u32 sampler_mask)
 {
     memset(k, 0, sizeof *k);
-    k->ubuf = ubuf; k->vs = vs; k->ps = ps; k->aniso = (u32)aniso;
+    k->vbuf = vbuf; k->ubuf = ubuf; k->vs = vs; k->ps = ps; k->aniso = (u32)aniso;
     if (s_e2.pipeline && s_e2.pipeline <= VK_ENG_MAX_PIPE) {
         k->cube_mask = s_epipe[s_e2.pipeline - 1].cube_mask;
         k->vol_mask = s_epipe[s_e2.pipeline - 1].vol_mask;
@@ -111,7 +111,7 @@ static __attribute__((noinline)) void vk_pset_key_make(vk_pset_key* k, VkBuffer 
 
 static u64 vk_pset_hash(const vk_pset_key* k)
 {
-    u64 h = 0x9E3779B97F4A7C15ull ^ (u64)(uintptr_t)k->ubuf;
+    u64 h = 0x9E3779B97F4A7C15ull ^ (u64)(uintptr_t)k->ubuf ^ ((u64)(uintptr_t)k->vbuf * 0xC2B2AE3D27D4EB4Full);
     h = (h ^ ((u64)k->vs << 32 | k->ps)) * 0x100000001B3ull;
     h = (h ^ ((u64)k->tex_mask << 32 | k->aniso)) * 0x100000001B3ull;
     h = (h ^ ((u64)k->cube_mask << 32 | k->vol_mask)) * 0x100000001B3ull;

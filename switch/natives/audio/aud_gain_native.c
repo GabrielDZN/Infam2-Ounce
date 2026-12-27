@@ -50,6 +50,17 @@
 #include "aud_ops.h"
 #include "gen/aud_gain_block.inc"
 
+/* The second copy of the curve (label loc_00000D68) moves quadwords between its float runs, so its native (gen/aud_gain2_block.inc, blockmix.py)
+ * works on the whole registers and stores. A check run has to undo the native's stores before the lifted block runs: they are logged. */
+typedef struct { int n; uint32_t addr[3]; u128 before[3], after[3]; } AudStoreLog;
+static inline __attribute__((always_inline)) void aud_block_store(spu_context* ctx, uint32_t addr, u128 v, AudStoreLog* log)
+{
+    if (log) { log->addr[log->n] = addr; log->before[log->n] = spu_ls_read128(ctx, addr); log->after[log->n] = v; log->n++; }
+    spu_ls_write128(ctx, addr, v);
+}
+#include "gen/aud_gain2_block.inc"
+_Static_assert(AUD_GAIN2_STORES == 3, "AudStoreLog holds the block's stores");
+
 int spu_native_register(int image_id, uint32_t addr, int (*fn)(spu_context*));
 
 #define GAIN_IMAGE 318u          /* relocmod_00905b00 in relocmods_register.c (lift_post.py checks it) */
@@ -74,16 +85,34 @@ static inline unsigned long long bump(unsigned long long* p)
 
 static const unsigned char s_out[4] = { 9, 19, 20, 23 };       /* the live-out registers (lanes.py B, minlive.py) */
 
+#define GAIN2_ENTRY 0xD68u
+#define GAIN2_EXIT  0xD69u
+#define GAIN_OTHER  0x408u       /* the third copy: only counted, in a check run */
+static Stat s_st2;
+static AudLog s_log2;
+static unsigned long long s_other_passes;
+int g_aud_gain2_check;
+
 static inline u128 splat(uint32_t v) { return aud_splat(v); }
 
 /* the block on the context's registers: out[i] = word 0 of s_out[i] after it (the generated scalar function: blocktool.py) */
 static inline void gain_run(const spu_context* ctx, uint32_t out[4]) { aud_gain_block(ctx, out); }
+
+static int s_mode2 = -1;
 
 static void stats(unsigned long long n)
 {
     fprintf(stderr, "[aud-gain] 10s stats: %llu calls: native %llu, declined %llu (fpcr %llu)", n, s_st.native, s_st.calls - s_st.native,
             s_st.declined[DECL_FPCR]);
     if (s_mode == 2) fprintf(stderr, ", check: compared %llu, differ %llu", s_st.cmp, s_st.bad);
+    fputc('\n', stderr);
+}
+
+static void stats2(unsigned long long n)
+{
+    fprintf(stderr, "[aud-gain2] 10s stats: %llu calls: native %llu, declined %llu (fpcr %llu)", n, s_st2.native, s_st2.calls - s_st2.native,
+            s_st2.declined[DECL_FPCR]);
+    if (s_mode2 == 2) fprintf(stderr, ", check: compared %llu, differ %llu; passes of the copy at 0x408: %llu", s_st2.cmp, s_st2.bad, s_other_passes);
     fputc('\n', stderr);
 }
 
@@ -145,8 +174,78 @@ int aud_gain_exit(spu_context* ctx)
     return 0;
 }
 
+/* PS3_NATIVE_AUD_GAIN2 (else PS3_NATIVE_AUD): the second copy has its own switch */
+static int gain2_mode(void)
+{
+    int m = __atomic_load_n(&s_mode2, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(m < 0, 0)) {
+        m = aud_mode_from_env("GAIN2");
+        int unset = -1;
+        __atomic_store_n(&g_aud_gain2_check, m == 2, __ATOMIC_RELEASE);
+        if (__atomic_compare_exchange_n(&s_mode2, &unset, m, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            fprintf(stderr, "[aud-gain2] native second gain curve copy (image %u at 0x%X, block sha %s): %s\n", GAIN_IMAGE, GAIN2_ENTRY, AUD_GAIN2_BLOCK_SHA,
+                    m == 2 ? "check run against the lifted block" : m ? "on" : "off");
+    }
+    return m;
+}
+
+typedef struct { int valid; uint32_t w[AUD_GAIN2_NWRITTEN]; AudStoreLog stores; } Expect2;
+static _Thread_local Expect2 t_exp2;
+
+int aud_gain2_hook(spu_context* ctx)
+{
+    const int m = gain2_mode();
+    if (!m) return 0;
+    const unsigned long long call = bump(&s_st2.calls);
+    if (aud_stats_due(&s_log2, call)) stats2(call);
+    if (!aud_fp_ok()) { ADD(s_st2.declined[DECL_FPCR], 1); return 0; }
+    u128 out[AUD_GAIN2_NWRITTEN];
+    if (__builtin_expect(m == 2, 0)) {              /* keep the results and undo the stores: the lifted block runs next, the exit hook compares */
+        t_exp2.stores.n = 0;
+        aud_gain2_block(ctx, out, &t_exp2.stores);
+        for (int i = t_exp2.stores.n - 1; i >= 0; i--) spu_ls_write128(ctx, t_exp2.stores.addr[i], t_exp2.stores.before[i]);
+        for (int i = 0; i < AUD_GAIN2_NWRITTEN; i++) t_exp2.w[i] = out[i]._u32[0];
+        t_exp2.valid = 1;
+        return 0;
+    }
+    aud_gain2_block(ctx, out, NULL);
+    for (int i = 0; i < AUD_GAIN2_NWRITTEN; i++) ctx->gpr[aud_gain2_written[i]] = out[i];
+    bump(&s_st2.native);
+    if (aud_first_run(&s_log2)) fprintf(stderr, "[aud-gain2] first native run (block sha %s)\n", AUD_GAIN2_BLOCK_SHA);
+    return 1;
+}
+
+int aud_gain2_exit(spu_context* ctx)
+{
+    if (gain2_mode() != 2 || !t_exp2.valid) return 0;
+    t_exp2.valid = 0;
+    int bad_reg = -1, bad_store = -1;
+    for (int i = 0; i < AUD_GAIN2_NWRITTEN; i++)
+        if (ctx->gpr[aud_gain2_written[i]]._u32[0] != t_exp2.w[i]) { bad_reg = aud_gain2_written[i]; break; }
+    for (int i = 0; i < t_exp2.stores.n; i++) {       /* a later store of the block to the same line wins */
+        int superseded = 0;
+        for (int j = i + 1; j < t_exp2.stores.n; j++) superseded |= ((t_exp2.stores.addr[j] ^ t_exp2.stores.addr[i]) & (SPU_LS_SIZE - 16u)) == 0;
+        const u128 got = spu_ls_read128(ctx, t_exp2.stores.addr[i]);
+        if (!superseded && memcmp(&got, &t_exp2.stores.after[i], sizeof got)) { bad_store = i; break; }
+    }
+    ADD(s_st2.cmp, 1);
+    if (aud_first_run(&s_log2)) fprintf(stderr, "[aud-gain2] first check run: native and lifted block compared\n");
+    if (bad_reg >= 0 || bad_store >= 0) {
+        const unsigned long long nb = __atomic_add_fetch(&s_st2.bad, 1, __ATOMIC_RELAXED);
+        if (nb <= 12) fprintf(stderr, "[aud-gain2] check DIFFER #%llu: register %d, store %d\n", nb, bad_reg, bad_store);
+    }
+    return 0;
+}
+
+int aud_gain_other_pass(spu_context* ctx) { (void)ctx; if (gain2_mode() == 2) bump(&s_other_passes); return 0; }
+
 __attribute__((constructor)) static void aud_gain_register(void)
 {
     spu_native_register((int)GAIN_IMAGE, GAIN_ENTRY, aud_gain_hook);
     spu_native_register((int)GAIN_IMAGE, GAIN_EXIT, aud_gain_exit);
+    spu_native_register((int)GAIN_IMAGE, GAIN2_ENTRY, aud_gain2_hook);
+    spu_native_register((int)GAIN_IMAGE, GAIN2_EXIT, aud_gain2_exit);
+    spu_native_register((int)GAIN_IMAGE, GAIN_OTHER, aud_gain_other_pass);
 }
+
+#include "aud_pcm16.h"   /* last: its constructor registers after the gain entries */

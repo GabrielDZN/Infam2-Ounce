@@ -1,0 +1,91 @@
+/* One pass of the translated object loop for an object that is rejected: from the head of 0x139E8 to the
+ * next jump to 0x139E8. The two slot calculations specialise the original modulo-three loops.
+ * The pass fetches object i, inspects object i - 1 (rejected) and skips the processing of object i - 2. */
+#define G(n) ctx->gpr[n]
+static void j204s_pass(spu_context* ctx)
+{
+    /* 0x139E8, 0x13A00: next index, pipeline shift */
+    @rows 000139E8 000139E8 0 4
+    @rows 00013A00 00013A00 0 4
+    /* The fetch index is positive and below count. Only the preferred word
+     * reaches the tag rotation and transfer addresses. The inspection below
+     * replaces all other lanes and division temporaries before the next pass. */
+    @rows 00013A14 00013A14 1 1
+    G(25) = SPLW(G(96)._u32[0] % J204S_SLOTS);
+    @rows 00013A68 00013A68 11 8
+    /* 0x13AD0: fetch the instance record */
+    @rows 00013AD0 00013AD0 0 6
+    J204S_WRCH(MFC_LSA, G(32));
+    J204S_WRCH(MFC_EAL, G(31));
+    J204S_WRCH(MFC_Size, G(30));
+    J204S_WRCH(MFC_TagID, G(17));
+    J204S_GET(ctx, G(16));
+    @rows 00013AD0 00013AD0 6 1
+    /* 0x13B08, 0x13B28: fetch the pass record */
+    @rows 00013B08 00013B08 0 5
+    @rows 00013B28 00013B28 0 7
+    J204S_WRCH(MFC_LSA, G(19));
+    J204S_WRCH(MFC_EAL, G(18));
+    J204S_WRCH(MFC_Size, G(80));
+    J204S_WRCH(MFC_TagID, G(17));
+    J204S_GET(ctx, G(16));
+    @rows 00013B28 00013B28 7 1
+    /* 0x13130: the inspect index, object i - 1 */
+    @rows 00012C60 000130F0 13 13
+    /* The inspection offsets survive in all lanes. For replicated positive
+     * indices the bit-serial shifts move only zeros across word boundaries
+     * until the last iteration, whose shifted operands are dead. */
+    const uint32_t inspected = G(89)._u32[0];
+    if ((int32_t)inspected >= 0 && inspected == G(89)._u32[1] && inspected == G(89)._u32[2] && inspected == G(89)._u32[3]) {
+        G(80) = SPLW(inspected % J204S_SLOTS);
+        G(11) = spu_il(0);  /* equal signs of index and divisor */
+    } else {
+        {
+            const u128 negated_index = spu_sfi(G(89), 0), negated_divisor = spu_sfi(G(54), 0);
+            @rows 00012C60 000130F0 26 1
+            const u128 divisor_sign = spu_cgti(G(54), -1);
+            G(8) = spu_selb(negated_index, G(89), G(10));
+            G(9) = spu_selb(negated_divisor, G(54), divisor_sign);
+            const u128 index_zeros = spu_clz(G(8)), divisor_zeros = spu_clz(G(9)), one = spu_il(1);
+            @rows 00012C60 000130F0 29 1
+            G(7) = spu_sf(index_zeros, divisor_zeros);
+            @rows 00012C60 000130F0 31 1
+            G(11) = spu_xor(G(10), divisor_sign);
+            G(5) = spu_shl(one, G(7));
+            @rows 00012C60 000130F0 34 1
+        }
+        /* 0x131B0: modulo 3 again */
+        do {
+            @rows 00012C60 000131B0 0 7
+        } while (G(5)._u32[0] != 0);
+        @rows 00012C60 000131B0 7 3
+    }
+    @rows 00012C60 000131B0 10 11
+    /* 0x13218, 0x13220: wait for the records of object i - 1 */
+    @rows 00012C60 00013218 0 1
+    J204S_WRCH(MFC_WrTagMask, G(3));
+    J204S_WRCH(MFC_WrTagUpdate, G(6));
+    G(56) = J204S_TAG_STATUS(ctx);
+    @rows 00012C60 00013220 1 1
+    /* 0x13238 */
+    @rows 00012C60 00013238 0 25
+    /* 0x132A8 */
+    @rows 00012C60 00013238 25 10
+    const u128 pass_record_offset = spu_a(G(40), G(41));
+    @rows 00012C60 00013238 35 1
+    G(32) = spu_ls_read128(ctx, G(84)._u32[0] + pass_record_offset._u32[0]);
+    G(9) = spu_a(G(84), pass_record_offset);
+    @rows 00012C60 00013238 38 4
+    if (j204s_fault(6)) G(8) = spu_il(0);
+    @rows 00012C60 00013238 42 29
+    if (G(81)._u16[0] == 0) {
+        /* 0x13D70 */
+        @rows 00013D70 00013D70 0 3
+    } else {
+        @rows 00012C60 00013238 71 4
+    }
+    /* 0x13588: object i - 2 was rejected, nothing to process */
+    G(7) = spu_ceqbi(G(93), 0);
+    G(93) = spu_xsbh(G(7));
+}
+#undef G

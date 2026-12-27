@@ -23,12 +23,21 @@
  */
 #include "spu_edge_gpu.h"
 #include "edge_slots_spv.h"
+#include "edge_planes_spv.h"
+#include "edge_dual_spv.h"
 #include "rsx_vertex_compact.h"   /* rsx_vertex_cmp32_lut */
 
+#include "rsx_gpu_vertices.h"
 #define VK_EG_JOBS   RSX_EDGE_JOBS
+#include "vk_edge_reuse.h"
+#include "vk_edge_dual.h"
+#include "rsx_gpu_planes.h"
+_Static_assert(VK_EG_DUAL_WORDS*RSX_EDGE_JOBS==RSX_EDGE_JOB_WORDS, "dual Edge command size");
+_Static_assert(VK_EG_DUAL_SPEC_MASK==(1u<<RSX_EDGE_SPEC_BITS)-1u, "dual Edge slot mask");
 _Static_assert(RSX_EDGE_JOB_WORDS + RSX_EDGE_STREAM_WORDS <= (1u << (32-RSX_EDGE_SPEC_BITS)),
                "compact vertex source must fit spec[0]");
-_Static_assert(RSX_EDGE_JOB_WORDS + RSX_EDGE_BURST_WORDS <= (1u << (RSX_EDGE_OFFSET_BITS + 1)),
+_Static_assert(RSX_EDGE_BURST_WORDS < RSX_EDGE_HEADROOM_WORDS &&
+               RSX_EDGE_JOB_WORDS + RSX_EDGE_HEADROOM_WORDS <= (1u << (RSX_EDGE_OFFSET_BITS + 1)),
                "expanded snapshots must fit with one extra bit per source");
 #define VK_EG_GROUPS 65536u   /* their 64-vertex workgroups */
 #define VK_EG_PEND   8u       /* one draw's jobs (the engine's ENG_EG_JOBS) */
@@ -40,6 +49,7 @@ typedef struct {
     VkBuffer arena;           /* the vertex arena binding 3 names */
     u32 nj, ng;
     rsx_edge_stream stream;
+    vk_eg_position_hints positions;
 } vk_eg_slot;
 static struct {
     int fc;                   /* the device has fp32 RTZ + FTZ and VK_KHR_shader_float_controls is enabled */
@@ -56,15 +66,24 @@ static struct {
     rsx_be_edge_job pend[VK_EG_PEND];
     u32 npend, take;          /* the next draw's jobs; the draw being recorded's */
     unsigned long long draws, jobs, groups, dispatches, full, dropped, pre_failed;
+    unsigned long long missing_pipeline_jobs;
     unsigned long long decode_draws, decode_vertices, decode_slots, decode_bytes;
     unsigned long long default_draws, default_slots, default_vectors;
     u32 stream_epoch;
     unsigned long long stream_draws, stream_bytes, stream_full, stream_skipped, stream_all;
+    u32 headroom, peak_words;
+    unsigned long long above_burst;
     unsigned long long aux_draws, aux_vectors, aux_bytes;
     unsigned long long pair_draws, pair_rows, pair_bytes;
-    int pair;
+    int pair, gather, vertices, planes;
+    unsigned long long record_draws, record_rows, record_bytes, pitch28, pitch36, half_gathers;
+    unsigned long long plane_draws, plane_rows, plane_bytes;
     int skip_owned_rows;
     unsigned long long rows_skipped, row_bytes, row_candidates;
+    unsigned reuse_mode;
+    vk_eg_reuse_stats reuse;
+    unsigned dual_mode;
+    vk_eg_dual_stats dual;
 } s_vkeg;
 
 static int vk_eg_env(void)
@@ -82,6 +101,7 @@ static void vk_eg_shutdown(void)
     if (!s_vk.device) return;
     if (s_vkeg.on) spu_egpu_set_ring(NULL, 0);
     s_vkeg.on = 0;
+    s_vkeg.dual_mode=0;
     for (u32 k = 0; k < VK_FIF_MAX; k++) {
         vk_eg_slot* S = &s_vkeg.s[k];
         vk_destroy_idle_buffer(&S->jobs);
@@ -100,10 +120,48 @@ static void vk_eg_shutdown(void)
     /* the ring stays mapped: an SPU thread may still be writing an item into it (it is the process's to the end) */
 }
 
+static int vk_eg_select_output(int want_planes, unsigned requested);
+
+static int vk_eg_build_pipeline(const u32* code, size_t bytes)
+{
+    const VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
+                                            .codeSize = bytes, .pCode = code };
+    VkShaderModule sm;
+    if (pvkCreateShaderModule(s_vk.device, &smi, NULL, &sm) != VK_SUCCESS) return 0;
+    const VkComputePipelineCreateInfo cpi = {
+        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
+        .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT,
+                   .module = sm, .pName = "main" },
+        .layout = s_vkeg.pl };
+    VkPipeline result=VK_NULL_HANDLE;
+    const VkResult pr = pvkCreateComputePipelines(s_vk.device, VK_NULL_HANDLE, 1, &cpi, NULL, &result);
+    pvkDestroyShaderModule(s_vk.device, sm, NULL);
+    if (pr != VK_SUCCESS) {
+        if (result) pvkDestroyPipeline(s_vk.device, result, NULL);
+        return 0;
+    }
+    s_vkeg.pipe=result;
+    return 1;
+}
+
+static int vk_eg_select_pipeline(int want_planes)
+{
+    s_vkeg.planes=0;
+    if (want_planes) {
+        if (vk_eg_build_pipeline(k_edge_planes_spv,sizeof k_edge_planes_spv)) {
+            s_vkeg.planes=1;
+            return 1;
+        }
+        VK_LOG("edge-gpu: plane pipeline unavailable, using the original shader\n");
+    }
+    return vk_eg_build_pipeline(k_edge_slots_spv,sizeof k_edge_slots_spv);
+}
+
 /* Only the tail is optional. Every successful slot still owns the
  * complete job table and its own exact capacity for all later epochs. */
 static int vk_eg_allocate_jobs(vk_eg_slot* slot, u32 tail)
 {
+    if (tail > RSX_EDGE_BURST_WORDS && tail != RSX_EDGE_HEADROOM_WORDS) return 0;
     for (;;) {
         const VkDeviceSize bytes = (RSX_EDGE_JOB_WORDS + tail) * sizeof(u32);
         if (bytes <= s_vkeg.max_range) {
@@ -115,9 +173,19 @@ static int vk_eg_allocate_jobs(vk_eg_slot* slot, u32 tail)
             vk_destroy_idle_buffer(&slot->jobs);
         }
         if (!tail) return 0;
-        tail = tail > RSX_EDGE_STREAM_WORDS ? RSX_EDGE_STREAM_WORDS :
+        tail = tail > RSX_EDGE_BURST_WORDS ? RSX_EDGE_BURST_WORDS :
+               tail > RSX_EDGE_STREAM_WORDS ? RSX_EDGE_STREAM_WORDS :
                tail > RSX_EDGE_BASE_STREAM_WORDS ? RSX_EDGE_BASE_STREAM_WORDS : 0;
     }
+}
+
+static inline u32 vk_eg_tail_words(int skip, const char* compact, const char* wide,
+                                    const char* burst, const char* headroom)
+{
+    if (!skip || !compact || strcmp(compact,"1")) return 0;
+    if (burst && !strcmp(burst,"1"))
+        return headroom && !strcmp(headroom,"1") ? RSX_EDGE_HEADROOM_WORDS : RSX_EDGE_BURST_WORDS;
+    return wide && !strcmp(wide,"1") ? RSX_EDGE_STREAM_WORDS : RSX_EDGE_BASE_STREAM_WORDS;
 }
 
 static void vk_eg_init(void)
@@ -125,8 +193,13 @@ static void vk_eg_init(void)
     if (!vk_eg_env()) return;
     const char* pair = getenv("PS3_EDGE_PAIR");
     s_vkeg.pair = pair && !strcmp(pair,"1");
+    const char* gather=getenv("PS3_EDGE_GATHER");
+    const char* vertices=getenv("PS3_VK_VERTEX_GPU");
+    s_vkeg.gather=gather && !strcmp(gather,"1");
+    s_vkeg.vertices=vertices && !strcmp(vertices,"1");
     const char* rows = getenv("PS3RECOMP_VK_EDGE_ROWS");
     s_vkeg.skip_owned_rows = rows && !strcmp(rows, "1");
+    s_vkeg.reuse_mode = vk_eg_reuse_setting(getenv("PS3_VK_EDGE_REUSE"));
     if (!s_vkeg.fc) {
         VK_LOG("edge-gpu: off -- the device has no fp32 round-toward-zero + flush-to-zero (VK_KHR_shader_float_controls)\n");
         return;
@@ -161,18 +234,9 @@ static void vk_eg_init(void)
                                        .setLayoutCount = 1, .pSetLayouts = &s_vkeg.dsl,
                                        .pushConstantRangeCount = 1, .pPushConstantRanges = &pcr };
     if (pvkCreatePipelineLayout(s_vk.device, &pli, NULL, &s_vkeg.pl) != VK_SUCCESS) goto fail;
-    VkShaderModuleCreateInfo smi = { .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
-                                     .codeSize = sizeof k_edge_slots_spv, .pCode = k_edge_slots_spv };
-    VkShaderModule sm;
-    if (pvkCreateShaderModule(s_vk.device, &smi, NULL, &sm) != VK_SUCCESS) goto fail;
-    VkComputePipelineCreateInfo cpi = {
-        .sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO,
-        .stage = { .sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, .stage = VK_SHADER_STAGE_COMPUTE_BIT,
-                   .module = sm, .pName = "main" },
-        .layout = s_vkeg.pl };
-    const VkResult pr = pvkCreateComputePipelines(s_vk.device, VK_NULL_HANDLE, 1, &cpi, NULL, &s_vkeg.pipe);
-    pvkDestroyShaderModule(s_vk.device, sm, NULL);
-    if (pr != VK_SUCCESS) goto fail;
+    const char* planes=getenv("PS3_VK_VERTEX_PLANES");
+    const unsigned dual=vk_eg_dual_setting(getenv("PS3_VK_EDGE_DUAL"));
+    if (!vk_eg_select_output(s_vkeg.vertices && planes && !strcmp(planes,"1"),dual)) goto fail;
     VkDescriptorPoolSize ps = { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 5u * VK_FIF_MAX };
     VkDescriptorPoolCreateInfo dpi = { .sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
                                        .maxSets = VK_FIF_MAX, .poolSizeCount = 1, .pPoolSizes = &ps };
@@ -180,9 +244,9 @@ static void vk_eg_init(void)
     const char* compact = getenv("PS3_EDGE_STREAM");
     const char* wide = getenv("PS3_EDGE_STREAM_WIDE");
     const char* burst = getenv("PS3_EDGE_BURST");
-    const u32 requested = burst && !strcmp(burst,"1") ? RSX_EDGE_BURST_WORDS :
-                          wide && !strcmp(wide,"1") ? RSX_EDGE_STREAM_WORDS : RSX_EDGE_BASE_STREAM_WORDS;
-    const u32 tail = compact && !strcmp(compact,"1") && s_vkeg.skip_owned_rows ? requested : 0;
+    const u32 tail = vk_eg_tail_words(s_vkeg.skip_owned_rows, compact, wide, burst,
+                                      getenv("PS3_EDGE_HEADROOM"));
+    s_vkeg.headroom = tail == RSX_EDGE_HEADROOM_WORDS;
     for (u32 k = 0; k < VK_FIF_MAX; k++) {
         vk_eg_slot* S = &s_vkeg.s[k];
         if (!vk_eg_allocate_jobs(S, tail)) goto fail;
@@ -219,6 +283,25 @@ fail:
     vk_destroy_idle_buffer(&s_vkeg.ring);   /* never handed to the SPU side */
 }
 
+/* Only the pipeline that understands a second output may consume marked
+ * commands. Comparison keeps the unmodified shader and both commands. */
+static int vk_eg_select_output(int want_planes, unsigned requested)
+{
+    s_vkeg.dual_mode=0;
+    if (!s_vkeg.skip_owned_rows || s_vkeg.reuse_mode) requested=0;
+    if (requested==VK_EG_DUAL_MERGE) {
+        if (vk_eg_build_pipeline(k_edge_dual_spv,sizeof k_edge_dual_spv)) {
+            s_vkeg.planes=want_planes;
+            s_vkeg.dual_mode=VK_EG_DUAL_MERGE;
+            return 1;
+        }
+        VK_LOG("edge-gpu: dual pipeline unavailable, using separate outputs\n");
+    }
+    if (!vk_eg_select_pipeline(want_planes)) return 0;
+    if (requested==VK_EG_DUAL_CHECK) s_vkeg.dual_mode=VK_EG_DUAL_CHECK;
+    return 1;
+}
+
 /* Use the frame slot rather than the batch lifetime. A flush between
  * vertex fetch and draw must never recycle pending source bytes. */
 static u8* vk_eg_reserve_source(void* user, u32 words, rsx_edge_source* source)
@@ -240,7 +323,7 @@ static int vk_eg_valid_pair(const rsx_be_edge_job* j)
     const u32 halves=rsx_edge_half_pitch(code);
     if (!s_vkeg.pair || !j->source.word || j->aux.source.word || !j->count ||
         !code || code>7u || (j->decode&0xff00000fu)) return 0;
-    u32 covered=0;
+    u32 covered=0, half3=0;
     for (u32 slot=1;slot<6u;slot++) {
         const u32 tag=(j->decode>>(slot*4u))&15u;
         if (!tag) continue;
@@ -253,14 +336,22 @@ static int vk_eg_valid_pair(const rsx_be_edge_job* j)
             span=3u; break;
         case RSX_EDGE_HALF3_TAG:
             if (!halves) return 0;
-            span=7u; break;
+            half3=1; span=7u; break;
         default: return 0;
         }
         span<<=offset;
         if (span&covered) return 0;
         covered|=span;
     }
-    return covered==((1u<<(halves ? halves : code))-1u);
+    const u32 full=(1u<<(halves ? halves : code))-1u;
+    return covered==full || (s_vkeg.gather && half3 && !(covered&~full) &&
+        (covered&1u) && __builtin_popcount(covered)+2u==halves);
+}
+
+static inline u32 vk_eg_record_stride(const rsx_be_edge_job* job)
+{
+    if (rsx_gpu_is_planar(job)) return s_vkeg.planes ? rsx_gpu_plane_stride(job) : 0;
+    return rsx_gpu_vertex_stride(job);
 }
 
 /* rsx_draw_backend.edge_jobs */
@@ -271,11 +362,21 @@ static int vk_eng_edge_jobs(void* user, const rsx_be_edge_job* jobs, u32 n)
      * the async present submits its command buffer (tq_present_rec.eg), and PS3RECOMP_VK_BT leaves edge_jobs unset */
     if (!s_vkeg.on || s_vkeg.cpu_only || !vk_batch_on() || !vk_batch_shadow()) return 0;
     if (s_batch.varena.buf && s_batch.varena.size > s_vkeg.max_range) return 0;
-    if (!jobs) return 1;
+    if (!jobs) {
+        const int planes=s_vkeg.vertices && s_vkeg.planes && s_vkeg.skip_owned_rows && !s_vkeg.pre_failed;
+        return RSX_BE_EDGE_READY | (planes ? RSX_BE_EDGE_PLANES : 0);
+    }
     if (!n || n > VK_EG_PEND) return 0;
     const vk_eg_slot* S = &s_vkeg.s[s_fif_cur];
     for (u32 j=0; j<n; ++j) {
         const rsx_be_edge_job* e = &jobs[j];
+        if (e->hdr==RSX_GPU_RECORD) {
+            if (n!=1 || !s_vkeg.vertices || !s_vkeg.skip_owned_rows || s_vkeg.pre_failed ||
+                !vk_eg_record_stride(e) ||
+                !rsx_edge_stream_valid(&S->stream,e->source,rsx_gpu_record_words(e)))
+                return 0;
+            continue;
+        }
         if (e->interleave && (n != 1 || !vk_eg_valid_pair(e))) return 0;
         const rsx_edge_aux* aux = &e->aux;
         if (!aux->source.word) continue;
@@ -286,7 +387,7 @@ static int vk_eng_edge_jobs(void* user, const rsx_be_edge_job* jobs, u32 n)
         for (u32 k=0; k<3; ++k)
             if (e->spec[k] && (e->spec[k] >> 8) == aux->slot) return 0;
     }
-    if (jobs[0].source.word) {
+    if (jobs[0].source.word && jobs[0].hdr!=RSX_GPU_RECORD) {
         const rsx_be_edge_job* j=jobs;
         if (n!=1 || !j->decode || j->row0 || j->count>RSX_EDGE_STREAM_WORDS) return 0;
         u32 words=0;
@@ -327,8 +428,12 @@ static inline void vk_eg_drop_pending(void)
  * job can own all of them. Every valid shader spec writes a full vec4. */
 static int vk_eg_complete_rows(const rsx_be_edge_job* job, u32 vertices, u32 stride)
 {
+    if (job->hdr==RSX_GPU_RECORD)
+        return stride && job->count==vertices && stride==vk_eg_record_stride(job);
     if (!vertices || job->row0 || job->count != vertices ||
         !stride || stride > 3u * 16u || (stride & 15u)) return 0;
+    if (stride==VK_EG_POSITION_STRIDE && job->spec[0]==VK_EG_POSITION_SPEC &&
+        !(job->spec[1]|job->spec[2])) return 1;
     const u32 slots = stride / 16u;
     u32 covered = 0;
     for (u32 j = 0; j < 3; j++) {
@@ -353,19 +458,46 @@ static inline void vk_eg_group_range(u32* out, u32 first, u32 count, u32 job)
     for (u32 i=0;i<count;i++) out[i]=token;
 }
 
-static int vk_eg_append(VkDeviceSize voff, u32 stride, u32 vertices)
+/* The job and group ranges have already been checked by the caller. */
+static inline __attribute__((always_inline)) void vk_eg_append_groups(
+        vk_eg_slot* slot, u32 vertices, u32 groups)
+{
+    u32* out=(u32*)slot->grp.ptr;
+    if (s_vkeg.pair) {
+        vk_eg_group_range(out+slot->ng,slot->ng,groups,slot->nj);
+        slot->ng+=groups;
+    } else for (u32 first=0;first<vertices;first+=64u) {
+        out[2u*slot->ng]=slot->nj;
+        out[2u*slot->ng+1u]=first;
+        slot->ng++;
+    }
+    s_vkeg.groups+=groups;
+}
+
+#include "vk_edge_dual_queue.inc"
+
+/* A merged job may own all or part of a draw even though nj did not grow. */
+enum vk_eg_staging { VK_EG_CPU_COPY, VK_EG_OWNED, VK_EG_TRY_PARTIAL };
+
+static enum vk_eg_staging vk_eg_append(VkDeviceSize voff, u32 stride, u32 vertices)
 {
     const u32 n = s_vkeg.take;
     s_vkeg.take = 0;
     vk_eg_slot* S = &s_vkeg.s[s_fif_cur];
     const u32 previous = S->nj;
     u32* J = (u32*)S->jobs.ptr;
-    u32* G = (u32*)S->grp.ptr;
+    int merged=0;
+    if (s_vkeg.dual_mode) {
+        if (!previous) memset(&S->positions,0,sizeof S->positions);
+        if (n==1 && stride==VK_EG_POSITION_STRIDE && vk_eg_dual_position(S,voff,vertices)) return VK_EG_OWNED;
+    }
     for (u32 j = 0; j < n; j++) {
         const rsx_be_edge_job* e = &s_vkeg.pend[j];
         const u64 row0 = (u64)voff + e->row0;
         const u32 g = (e->count + 63u) >> 6;
-        if (S->nj >= VK_EG_JOBS || S->ng + g > VK_EG_GROUPS || (stride & 3u) || (row0 & 3u) ||
+        const int record=e->hdr==RSX_GPU_RECORD;
+        if ((record && !vk_eg_complete_rows(e,vertices,stride)) ||
+            S->nj >= VK_EG_JOBS || S->ng + g > VK_EG_GROUPS || (stride & 3u) || (row0 & 3u) ||
             row0 + (u64)e->count * stride > s_batch.varena.size) {
             s_vkeg.dropped++;
             continue;
@@ -373,7 +505,23 @@ static int vk_eg_append(VkDeviceSize voff, u32 stride, u32 vertices)
         u32* w = J + 8u * S->nj;
         w[0] = e->hdr; w[1] = e->v0; w[2] = e->count; w[3] = (u32)row0;
         w[4] = stride | (e->decode << 8u);
-        if (e->decode) {
+        if (record) {
+            w[5]=e->source.word;
+            w[6]=0;
+            w[7]=e->interleave;
+            s_vkeg.record_draws++;
+            s_vkeg.record_rows+=e->count;
+            const u32 bytes=rsx_gpu_record_words(e)*4u;
+            s_vkeg.record_bytes+=bytes;
+            if (rsx_gpu_is_planar(e)) {
+                s_vkeg.plane_draws++;
+                s_vkeg.plane_rows+=e->count;
+                s_vkeg.plane_bytes+=bytes;
+            } else {
+                s_vkeg.pitch28+=e->v0==7;
+                s_vkeg.pitch36+=e->v0==9;
+            }
+        } else if (e->decode) {
             static const u8 width[] = {0,4,8,4,4,4,6,8,4,4,8,8,12,16,0,6};
             u32 slots = 0, bytes = 0, literals = 0;
             for (u32 tags=e->decode; tags; tags>>=4) {
@@ -396,14 +544,21 @@ static int vk_eg_append(VkDeviceSize voff, u32 stride, u32 vertices)
                     (u64)bytes*e->count + literals*RSX_EDGE_DEFAULT_WORDS*sizeof(u32);
             }
         }
-        w[5] = e->spec[0] | (e->source.word << RSX_EDGE_SPEC_BITS);
-        w[6] = e->spec[1] | (e->aux.source.word << RSX_EDGE_SPEC_BITS);
-        /* Five 3-bit offsets and a 3-bit pitch occupy bits 12..29.
-         * The two source addresses extend independently above 4 MiB. */
-        w[7] = e->spec[2] | (e->interleave << RSX_EDGE_SPEC_BITS) |
-               ((e->source.word >> RSX_EDGE_OFFSET_BITS) << 30) |
-               ((e->aux.source.word >> RSX_EDGE_OFFSET_BITS) << 31);
-        if (e->interleave) {
+        if (!record) {
+            w[5] = e->spec[0] | (e->source.word << RSX_EDGE_SPEC_BITS);
+            w[6] = e->spec[1] | (e->aux.source.word << RSX_EDGE_SPEC_BITS);
+            /* Five 3-bit offsets and a 3-bit pitch occupy bits 12..29.
+             * The two source addresses extend independently above 4 MiB. */
+            w[7] = e->spec[2] | (e->interleave << RSX_EDGE_SPEC_BITS) |
+                   ((e->source.word >> RSX_EDGE_OFFSET_BITS) << 30) |
+                   ((e->aux.source.word >> RSX_EDGE_OFFSET_BITS) << 31);
+        }
+        if (!record && e->interleave) {
+            if (rsx_edge_half_pitch(e->interleave>>15)) {
+                unsigned fields=0;
+                for (u32 tags=e->decode;tags;tags>>=4) fields+=(tags&15u)!=0;
+                s_vkeg.half_gathers+=fields<((e->interleave>>15)==RSX_EDGE_PITCH_10 ? 2u : 3u);
+            }
             s_vkeg.pair_draws++;
             s_vkeg.pair_rows+=e->count;
             s_vkeg.pair_bytes+=(u64)rsx_edge_pair_words(e->interleave,e->count)*4u;
@@ -413,22 +568,22 @@ static int vk_eg_append(VkDeviceSize voff, u32 stride, u32 vertices)
             s_vkeg.aux_vectors += e->count;
             s_vkeg.aux_bytes += (u64)e->aux.words * sizeof(u32);
         }
-        if (s_vkeg.pair) {
-            vk_eg_group_range(G+S->ng,S->ng,g,S->nj);
-            S->ng+=g;
-        } else for (u32 f = 0; f < e->count; f += 64u) { G[2u * S->ng] = S->nj; G[2u * S->ng + 1u] = f; S->ng++; }
+        if (s_vkeg.dual_mode && n==1 && vk_eg_dual_material(S,e,voff,stride,vertices,w)) {
+            merged=1;
+            break;
+        }
+        vk_eg_append_groups(S,e->count,g);
         S->nj++;
         s_vkeg.jobs++;
-        s_vkeg.groups += g;
     }
     s_vkeg.draws++;
-    if (!s_vkeg.skip_owned_rows || s_vkeg.pre_failed) return 0;
+    if (!s_vkeg.skip_owned_rows || s_vkeg.pre_failed) return VK_EG_CPU_COPY;
     s_vkeg.row_candidates += (u64)vertices * stride;
-    if (n != 1 || S->nj != previous + 1 || !vk_eg_complete_rows(s_vkeg.pend, vertices, stride))
-        return 0;
+    if (n!=1 || (!merged && S->nj!=previous+1u)) return VK_EG_CPU_COPY;
+    if (!vk_eg_complete_rows(s_vkeg.pend,vertices,stride)) return VK_EG_TRY_PARTIAL;
     s_vkeg.rows_skipped++;
     s_vkeg.row_bytes += (u64)vertices * stride;
-    return 1;
+    return VK_EG_OWNED;
 }
 
 /* The frame slot's command buffer is about to be submitted: its jobs recorded into the slot's own command buffer, which goes
@@ -475,6 +630,11 @@ static void vk_eg_frame(void)
 {
     if (!s_vkeg.on) return;
     rsx_edge_stream* stream=&s_vkeg.s[s_fif_cur].stream;
+    /* Count a slot once, after its fence, before the next epoch resets it. */
+    if (s_vkeg.headroom) {
+        if (stream->used > s_vkeg.peak_words) s_vkeg.peak_words = stream->used;
+        if (stream->used > RSX_EDGE_BURST_WORDS) ++s_vkeg.above_burst;
+    }
     rsx_edge_stream_begin(stream,stream->capacity,++s_vkeg.stream_epoch);
     spu_egpu_frame();
     static int log = -1;
@@ -483,6 +643,9 @@ static void vk_eg_frame(void)
     if (log && ++frames % 60u == 0 && s_vkeg.skip_owned_rows)
         VK_LOG("[edge-rows] frame=%llu draws=%llu saved=%llu considered=%llu dropped=%llu failed=%llu\n",
                frames, s_vkeg.rows_skipped, s_vkeg.row_bytes, s_vkeg.row_candidates, s_vkeg.dropped, s_vkeg.pre_failed);
+    if (log && frames % 60u == 0 && s_vkeg.dropped)
+        VK_LOG("[edge-pipe] frame=%llu missing=%llu dropped=%llu\n",
+               frames, s_vkeg.missing_pipeline_jobs, s_vkeg.dropped);
     if (log && frames % 60u == 0)
         VK_LOG("[edge-decode] frame=%llu draws=%llu vertices=%llu slots=%llu source_bytes=%llu\n",
                frames, s_vkeg.decode_draws, s_vkeg.decode_vertices, s_vkeg.decode_slots, s_vkeg.decode_bytes);
@@ -490,9 +653,35 @@ static void vk_eg_frame(void)
         VK_LOG("[edge-stream] frame=%llu draws=%llu packed=%llu skipped=%llu whole=%llu full=%llu capacity=%u\n",
                frames,s_vkeg.stream_draws,s_vkeg.stream_bytes,s_vkeg.stream_skipped,
                s_vkeg.stream_all,s_vkeg.stream_full,stream->capacity*4u);
+    if (log && frames % 60u == 0 && s_vkeg.headroom) {
+        u32 granted=0;
+        for (u32 k=0; k<VK_FIF_MAX; ++k)
+            granted+=s_vkeg.s[k].stream.capacity==RSX_EDGE_HEADROOM_WORDS;
+        VK_LOG("[edge-room] frame=%llu peak=%u above=%llu granted=%u slots=%u\n",
+               frames,s_vkeg.peak_words*4u,s_vkeg.above_burst,granted,(u32)VK_FIF_MAX);
+    }
+    if (log && frames % 60u == 0 && (s_vkeg.vertices || s_vkeg.gather))
+        VK_LOG("[gpu-vertices] frame=%llu draws=%llu rows=%llu bytes=%llu pitch28=%llu pitch36=%llu half_gather=%llu\n",
+               frames,s_vkeg.record_draws,s_vkeg.record_rows,s_vkeg.record_bytes,
+               s_vkeg.pitch28,s_vkeg.pitch36,s_vkeg.half_gathers);
     if (log && frames % 60u == 0 && s_vkeg.pair)
         VK_LOG("[edge-pair] frame=%llu draws=%llu rows=%llu bytes=%llu groups=%llu\n",
                frames,s_vkeg.pair_draws,s_vkeg.pair_rows,s_vkeg.pair_bytes,s_vkeg.groups);
+    if (log && frames % 60u == 0 && s_vkeg.planes)
+        VK_LOG("[gpu-planes] frame=%llu draws=%llu rows=%llu bytes=%llu\n",
+               frames,s_vkeg.plane_draws,s_vkeg.plane_rows,s_vkeg.plane_bytes);
+    if (log && frames % 60u == 0 && s_vkeg.reuse_mode) {
+        const vk_eg_reuse_stats* r=&s_vkeg.reuse;
+        VK_LOG("[edge-reuse] frame=%llu mode=%u candidates=%llu matches=%llu checked=%llu encoded=%llu different=%llu "
+               "reused=%llu rows=%llu groups=%llu\n", frames, s_vkeg.reuse_mode,
+               r->candidates, r->matches, r->checked, r->encoded, r->different, r->reused, r->rows, r->groups);
+    }
+    if (log && frames % 60u == 0 && s_vkeg.dual_mode) {
+        const vk_eg_dual_stats* d=&s_vkeg.dual;
+        VK_LOG("[edge-dual] frame=%llu mode=%u candidates=%llu pairs=%llu checked=%llu merged=%llu "
+               "rows=%llu groups=%llu different=%llu\n",frames,s_vkeg.dual_mode,
+               d->candidates,d->pairs,d->checked,d->merged,d->rows,d->groups,d->different);
+    }
     if (log && frames % 60u == 0 && s_vkeg.aux_draws)
         VK_LOG("[edge-aux] frame=%llu draws=%llu vectors=%llu packed=%llu\n",
                frames,s_vkeg.aux_draws,s_vkeg.aux_vectors,s_vkeg.aux_bytes);

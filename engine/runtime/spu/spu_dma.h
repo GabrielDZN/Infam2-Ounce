@@ -28,6 +28,7 @@
 #include "../memory/guest_mem_atomic.h"
 #include "../syscalls/ps3_jobwait.h"   /* PS3_JOBWAIT_HOOK: PS3_MAIN_JOBWAIT wake on a PUT */
 #include "spu_get_observer.h"
+#include "spu_host_put.h"
 
 static inline void spu_get_copy(void* dst, const uint8_t* g, size_t n);   /* (spurt3) below: PS3_SPU_GET_WIDE */
 #include <stdint.h>
@@ -165,8 +166,10 @@ extern unsigned long g_t_desc_wide, g_t_desc_ref;
 #  define SPU_DESC_COUNT(c) ((void)0)
 #endif
 #include "spu_dma_get.h"   /* PS3_SPU_DMA_GET: the short copy of an aligned GET / PUT (default off) */
+static int spu_put_copy_skipping(uint32_t ea, uint8_t* g, const void* s, uint32_t n);
 static inline void spu_put_copy(uint32_t ea, uint8_t* g, const void* s, uint32_t n)
 {
+    if (__builtin_expect(g_spu_put_skip_hook != 0, 0) && spu_put_copy_skipping(ea, g, s, n)) return;
     if (n > 4u && spu_put_is_rsx(ea, n)) {
 #if PS3_SPU_DESC_FAST
         const int cfg = spu_desc_cfg();
@@ -187,6 +190,19 @@ static inline void spu_put_copy(uint32_t ea, uint8_t* g, const void* s, uint32_t
 #endif
         gm_copy_to(g, s, n);
     }
+}
+/* (edge-gpu) PS3_EDGE_PUT_ELIDE: the hook knows the PUT it armed (same source, EA and size) and the dead bytes of it. The rest is
+ * stored high part first, as one top-down copy would: a stamp at the start is the last thing a reader can see. */
+static __attribute__((noinline, cold, unused)) int spu_put_copy_skipping(uint32_t ea, uint8_t* g, const void* s, uint32_t n)
+{
+    spu_put_skip skip;
+    spu_put_skip_fn hook = g_spu_put_skip_hook;
+    if (!hook(s, ea, n, &skip)) return 0;
+    if (skip.skip_from >= skip.skip_to || skip.skip_to > n) return 0;
+    const uint8_t* bytes = (const uint8_t*)s;
+    if (skip.skip_to < n) spu_put_copy(ea + skip.skip_to, g + skip.skip_to, bytes + skip.skip_to, n - skip.skip_to);
+    if (skip.skip_from != 0) spu_put_copy(ea, g, bytes, skip.skip_from);
+    return 1;
 }
 
 /* PS3_SPU_PUT_COH_INLINE (default 1 under __SWITCH__ only; the PC builds keep upstream's call into
@@ -1434,13 +1450,23 @@ static inline __attribute__((always_inline)) void mfc_put_ls_hook(spu_context* s
     if (__builtin_expect(g_spu_put_ls_hook != 0, 0) && mfc_is_put(cmd)) g_spu_put_ls_hook(spu, lsa, (uint32_t)ea, size);
 }
 
+/* (edge-gpu) A replayed PUT moves no bytes: the PUT the hook armed is claimed here, so its counts match the copy's on the console. */
+static __attribute__((noinline, cold, unused)) void mfc_replay_put_skip(spu_context* spu, uint32_t lsa, uint64_t ea, uint32_t size)
+{
+    spu_put_skip skip;
+    (void)g_spu_put_skip_hook(spu->ls + (lsa & SPU_LS_MASK), (uint32_t)ea, size, &skip);
+}
+
 static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                                   uint32_t size, uint32_t cmd)
 {
     mfc_put_ls_hook(spu, lsa, ea, size, cmd);   /* (edge-gpu) */
     if (__builtin_expect(g_spu_jobrec_mode != 0, 0)) {
         int rc;
-        if (spu_jobrec_dma(spu, lsa, ea, size, cmd, &rc)) return rc;
+        if (spu_jobrec_dma(spu, lsa, ea, size, cmd, &rc)) {
+            if (g_spu_put_skip_hook && (g_spu_jobrec_mode & SPU_JOBREC_REPLAY) && mfc_is_put(cmd)) mfc_replay_put_skip(spu, lsa, ea, size);
+            return rc;
+        }
     }
     if (__builtin_expect(spu_dma_fast(), 1)) return mfc_do_transfer_lean(spu, lsa, ea, size, cmd);
     return mfc_do_transfer_raw(spu, lsa, ea, size, cmd);

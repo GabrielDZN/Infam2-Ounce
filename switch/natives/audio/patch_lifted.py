@@ -30,6 +30,8 @@ the back-branch `if (ctx->gpr[59]._u32[0] == 0) goto loc_00002AE8;`. Entry hook:
 exit hook: after the back-branch (spu_native_entry(ctx, 0x2AF9u): the check run's comparison).
 Idempotent: a file that has the hooks is left as it is. Fails (exit 1) on anything that is not the expected text.
 """
+import hashlib
+import os
 import re
 import sys
 
@@ -172,7 +174,33 @@ BLOCKS = {
     "gain": dict(module="relocmod_00905b00", image=318, fn=0x30, label="loc_00001328", done="spu_spec_done_9", chunk=0x1328, chunk_done="spu_spec_done_21",
                  key=0x1328, exit_key=0x1329, native="aud_gain_native.c", inc="gen/aud_gain_block.inc", check="g_aud_gain_check",
                  what="native channel gain curve", stops=(0x14F8, 0x1538)),
+    "gain2": dict(module="relocmod_00905b00", image=318, fn=0x30, label="loc_00000D68", done="spu_spec_done_7", chunk=0xD68, chunk_done="spu_spec_done_19",
+                  key=0xD68, exit_key=0xD69, native="aud_gain_native.c", inc="gen/aud_gain2_block.inc", check="g_aud_gain2_check",
+                  what="native second gain curve copy", stops=(0xFA8, 0xFE8), mixed=True),
 }
+
+PASS_COUNTERS = {
+    "gain408": dict(module="relocmod_00905b00", fn=0x30, label="loc_00000408", key=0x408, check="g_aud_gain2_check", native="aud_gain_native.c"),
+}
+
+
+def patch_pass_counter(src, mode):
+    """a check-run-only hook after a label that only counts the passes through it"""
+    c = PASS_COUNTERS[mode]
+    bt = _blocktool()
+    lines = src.split("\n")
+    name = "%s_spu_func_%08X" % (c["module"], c["fn"])
+    s0, e0 = bt.function_lines(lines, name)
+    hook = ("    { extern int %s; if (__builtin_expect(%s, 0)) (void)spu_native_entry(ctx, 0x%Xu); }   /* pass counter of the check run (%s) */"
+            % (c["check"], c["check"], c["key"], c["native"]))
+    labels = [i for i in range(s0, e0) if lines[i] == c["label"] + ":"]
+    if len(labels) != 1:
+        sys.exit("FAIL: %s has %d label(s) %s" % (name, len(labels), c["label"]))
+    if lines[labels[0] + 1] == hook:
+        return src
+    if any("spu_native_entry(ctx, 0x%Xu)" % c["key"] in l for l in lines[s0:e0]):
+        sys.exit("FAIL: %s already names key 0x%X in an unexpected place" % (name, c["key"]))
+    return "\n".join(lines[:labels[0] + 1] + [hook] + lines[labels[0] + 1:])
 
 
 def _blocktool():
@@ -203,6 +231,9 @@ def patch_block(src, mode, twin=False):
     import os
     inc = os.path.join(os.path.dirname(os.path.abspath(__file__)), b["inc"])
     stmts, first, last = bt.lean_block(lines, name, label, done)
+    if b.get("mixed"):
+        import re as _re
+        stmts = [t for t in stmts if not _re.match(r"spu_spec_done_\d+:;", t)]
     want = bt.digest(stmts)
     sha = __import__("re").search(r'_BLOCK_SHA "([0-9a-f]+)"', open(inc).read())
     if not sha or sha.group(1) != want:
@@ -478,6 +509,41 @@ def patch_cbook(src, twin=False):
     return src
 
 
+def pcm16_digest(lines, label_at, end):
+    """(digest of the loop at 0x168 from its first statement through the back edge, the line after the back edge)"""
+    body = [l.strip() for l in lines[label_at + 1:end]]
+    body = [l for l in body if l and not l.startswith("/*") and "spu_native_entry(" not in l]
+    back = next(i for i, l in enumerate(body) if l.endswith("goto loc_00000168;"))
+    return hashlib.sha256("\n".join(body[:back + 1]).encode()).hexdigest()[:16], body[back + 1]
+
+
+def patch_pcm16(src):
+    """the PCM16 to float loop of relocmod_008eb580 (aud_pcm16.h): inside function 0x30 and at the head of its chunk at 0x168"""
+    bt = _blocktool()
+    lines = src.split("\n")
+    mark = "switch/natives/audio/aud_pcm16.h"
+    header = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "aud_pcm16.h")).read()
+    want = re.search(r'#define AUD_PCM16_SHA "([0-9a-f]+)"', header)
+    for name, after_loop, follows in (("relocmod_008eb580_spu_func_00000030", "goto loc_000001A0;", "loc_000001A0:"),
+                                      ("relocmod_008eb580_spu_func_00000168",
+                                       "{ SPU_DIRECT(ctx, (ctx->code_base + 0x1A0u), relocmod_008eb580_spu_func_000001A0); }", None)):
+        s, e = bt.function_lines(lines, name)
+        labels = [i for i in range(s, e) if lines[i] == "loc_00000168:"]
+        if len(labels) != 1:
+            sys.exit("FAIL: %s has %d label(s) loc_00000168" % (name, len(labels)))
+        at = labels[0]
+        hook = "    if (spu_native_entry(ctx, 0x168u)) %s   /* native PCM16 to float loop (%s) */" % (after_loop, mark)
+        digest, after = pcm16_digest(lines, at, e)
+        if not want or digest != want.group(1) or after != (follows or after_loop):
+            sys.exit("FAIL: the loop at 0x168 of %s hashes to %s and is followed by %r, not what aud_pcm16.h was written for" % (name, digest, after))
+        if lines[at + 1] == hook:
+            continue
+        if any("spu_native_entry(ctx, 0x168u)" in l for l in lines[s:e]):
+            sys.exit("FAIL: %s already names key 0x168 in an unexpected place" % name)
+        lines = lines[:at + 1] + [hook] + lines[at + 1:]
+    return "\n".join(lines)
+
+
 if __name__ == "__main__":
     mode = sys.argv[1]
     if mode in ("cbook", "cbook-twin"):
@@ -491,7 +557,14 @@ if __name__ == "__main__":
                 open(p, "w").write(new)
             print("audio cbook hooks:", "already there" if new == src else "added", "in", p)
         sys.exit(0)
-    if mode == "noreverb":
+    if mode == "pcm16":
+        p = sys.argv[2]
+        src = open(p, errors="replace").read()
+        new = patch_pcm16(src)
+        if new != src:
+            open(p, "w").write(new)
+        print("audio pcm16 hooks:", "already there" if new == src else "added", "in", p)
+    elif mode == "noreverb":
         p = sys.argv[2]
         src = open(p, errors="replace").read()
         new = patch_noreverb(src)
@@ -519,6 +592,13 @@ if __name__ == "__main__":
         if new != src:
             open(p, "w").write(new)
         print("audio %s hook:" % mode, "already there" if new == src else "added", "in", p)
+    elif mode in PASS_COUNTERS:
+        p = sys.argv[2]
+        src = open(p, errors="replace").read()
+        new = patch_pass_counter(src, mode)
+        if new != src:
+            open(p, "w").write(new)
+        print("audio %s counter:" % mode, "already there" if new == src else "added", "in", p)
     elif mode in BLOCKS:
         p = sys.argv[2]
         src = open(p, errors="replace").read()

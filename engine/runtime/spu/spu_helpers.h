@@ -1215,13 +1215,97 @@ static __attribute__((constructor, used)) void spu__lifted_flag_rz(void) { g_spu
 SPU__NV_INLINE int spu__arz_ok(uint32x4_t s) {
     return vmaxvq_u32(vandq_u32(s, vdupq_n_u32(0x7FFFFFFFu))) < 0x7F7FFFFFu;
 }
+/* The RZ wrappers' extended-range fallback (2026-12-22). Job 200 normalises zero-length vectors, so whole vectors of
+ * 0x7FFFFFFF / 0x7FB50000 reach the float ops all the time, and spu__ln_*_slow redoes them lane by lane in 128-bit
+ * integers. Under round toward zero the same result comes from NEON doubles: every SPU single is exact as a double
+ * (biased exponent 255 is an ordinary binade, exponent 0 is zero), the product of two is exact, the sum rounded toward
+ * zero to 53 bits and then cut to 24 equals the exact sum cut to 24, and the result saturates to 0x7FFFFFFF above and
+ * becomes +0 below 2^-126. ONLY for the spu__arz_* wrappers: in round-to-nearest the sum is wrong.
+ * -DSPU_EXT_FLOAT_NEON=0: the integer lanes, as before. -DSPU_EXT_FLOAT_CHECK=1 (debug builds): run both, count the
+ * vectors and the differences, print the totals at exit, keep the integer lanes' result.
+ * Test: tests/test_spu_ext_float_neon.c. */
+#ifndef SPU_EXT_FLOAT_NEON
+#define SPU_EXT_FLOAT_NEON 1
+#endif
+#ifndef SPU_EXT_FLOAT_CHECK
+#define SPU_EXT_FLOAT_CHECK 0
+#endif
+#if SPU_EXT_FLOAT_NEON
+SPU__NV_INLINE float64x2_t spu__ext_widen(uint32x2_t x) {
+    const uint64x2_t w = vmovl_u32(x);
+    const uint64x2_t sign = vshlq_n_u64(vshrq_n_u64(w, 31), 63);
+    const uint64x2_t magnitude = vaddq_u64(vshlq_n_u64(vandq_u64(w, vdupq_n_u64(0x7FFFFFFFu)), 29),
+                                           vdupq_n_u64(896ull << 52));        /* 896 = 1023 - 127 */
+    const uint64x2_t nonzero = vtstq_u64(w, vdupq_n_u64(0x7F800000u));
+    float64x2_t d = vreinterpretq_f64_u64(vorrq_u64(sign, vandq_u64(magnitude, nonzero)));
+    __asm__("" : "+w"(d));
+    return d;
+}
+SPU__NV_INLINE uint32x2_t spu__ext_narrow(float64x2_t d) {
+    const uint64x2_t u = vreinterpretq_u64_f64(d);
+    const uint64x2_t t = vshrq_n_u64(vshlq_n_u64(u, 1), 30);          /* |d| cut to a 23-bit fraction */
+    const uint64x2_t under = vcltq_u64(t, vdupq_n_u64(897ull << 23));
+    uint64x2_t r = vsubq_u64(t, vdupq_n_u64(896ull << 23));
+    r = vbslq_u64(vcgtq_u64(r, vdupq_n_u64(0x7FFFFFFFu)), vdupq_n_u64(0x7FFFFFFFu), r);
+    r = vorrq_u64(r, vshlq_n_u64(vshrq_n_u64(u, 63), 31));
+    return vmovn_u64(vbicq_u64(r, under));
+}
+SPU__NV_INLINE uint32x4_t spu__ext_fa(uint32x4_t a, uint32x4_t b, uint32_t negb) {
+    const uint32x4_t y = veorq_u32(b, vdupq_n_u32(negb));
+    const float64x2_t lo = vaddq_f64(spu__ext_widen(vget_low_u32(a)), spu__ext_widen(vget_low_u32(y)));
+    const float64x2_t hi = vaddq_f64(spu__ext_widen(vget_high_u32(a)), spu__ext_widen(vget_high_u32(y)));
+    return vcombine_u32(spu__ext_narrow(lo), spu__ext_narrow(hi));
+}
+SPU__NV_INLINE uint32x4_t spu__ext_fm(uint32x4_t a, uint32x4_t b) {
+    const float64x2_t lo = vmulq_f64(spu__ext_widen(vget_low_u32(a)), spu__ext_widen(vget_low_u32(b)));
+    const float64x2_t hi = vmulq_f64(spu__ext_widen(vget_high_u32(a)), spu__ext_widen(vget_high_u32(b)));
+    return vcombine_u32(spu__ext_narrow(lo), spu__ext_narrow(hi));
+}
+SPU__NV_INLINE uint32x4_t spu__ext_fma(uint32x4_t a, uint32x4_t b, uint32x4_t c, uint32_t negp, uint32_t negc) {
+    const uint32x4_t x = veorq_u32(a, vdupq_n_u32(negp)), z = veorq_u32(c, vdupq_n_u32(negc));
+    const float64x2_t plo = vmulq_f64(spu__ext_widen(vget_low_u32(x)), spu__ext_widen(vget_low_u32(b)));
+    const float64x2_t phi = vmulq_f64(spu__ext_widen(vget_high_u32(x)), spu__ext_widen(vget_high_u32(b)));
+    const float64x2_t lo = vaddq_f64(plo, spu__ext_widen(vget_low_u32(z)));
+    const float64x2_t hi = vaddq_f64(phi, spu__ext_widen(vget_high_u32(z)));
+    return vcombine_u32(spu__ext_narrow(lo), spu__ext_narrow(hi));
+}
+#if SPU_EXT_FLOAT_CHECK
+__attribute__((weak)) unsigned long long g_spu_ext_checked, g_spu_ext_differ;
+static __attribute__((destructor, used)) void spu__ext_report(void) {
+    const unsigned long long n = __atomic_exchange_n(&g_spu_ext_checked, 0, __ATOMIC_RELAXED);
+    if (n) fprintf(stderr, "[spu-ext] checked %llu vectors, %llu differ\n", n,
+                   __atomic_load_n(&g_spu_ext_differ, __ATOMIC_RELAXED));
+}
+SPU__NV_INLINE uint32x4_t spu__ext_compare(uint32x4_t exact, uint32x4_t neon) {
+    __atomic_add_fetch(&g_spu_ext_checked, 1, __ATOMIC_RELAXED);
+    if (vminvq_u32(vceqq_u32(exact, neon)) != 0xFFFFFFFFu) __atomic_add_fetch(&g_spu_ext_differ, 1, __ATOMIC_RELAXED);
+    return exact;
+}
+#define SPU__EXT_RESULT(exact, neon) spu__ext_compare((exact), (neon))
+#else
+#define SPU__EXT_RESULT(exact, neon) (neon)
+#endif
+SPU__NV_SLOW uint32x4_t spu__arz_fa_slow(uint32x4_t a, uint32x4_t b, uint32_t negb) {
+    return SPU__EXT_RESULT(spu__ln_fa_slow(a, b, negb), spu__ext_fa(a, b, negb));
+}
+SPU__NV_SLOW uint32x4_t spu__arz_fm_slow(uint32x4_t a, uint32x4_t b) {
+    return SPU__EXT_RESULT(spu__ln_fm_slow(a, b), spu__ext_fm(a, b));
+}
+SPU__NV_SLOW uint32x4_t spu__arz_fma_slow(uint32x4_t a, uint32x4_t b, uint32x4_t c, uint32_t negp, uint32_t negc) {
+    return SPU__EXT_RESULT(spu__ln_fma_slow(a, b, c, negp, negc), spu__ext_fma(a, b, c, negp, negc));
+}
+#else
+#define spu__arz_fa_slow spu__ln_fa_slow
+#define spu__arz_fm_slow spu__ln_fm_slow
+#define spu__arz_fma_slow spu__ln_fma_slow
+#endif
 SPU__NV_INLINE u128 spu__arz_fa(u128 a, u128 b, uint32_t negb) {
     const uint32x4_t xa = vld1q_u32(a._u32), yb = vld1q_u32(b._u32);
     float32x4_t x = vreinterpretq_f32_u32(xa);
     const float32x4_t y = vreinterpretq_f32_u32(veorq_u32(yb, vdupq_n_u32(negb)));
     __asm__("" : "+w"(x));
     const uint32x4_t s = vreinterpretq_u32_f32(vaddq_f32(x, y));
-    if (__builtin_expect(!spu__arz_ok(s), 0)) return spu__nv_u128(spu__ln_fa_slow(xa, yb, negb));
+    if (__builtin_expect(!spu__arz_ok(s), 0)) return spu__nv_u128(spu__arz_fa_slow(xa, yb, negb));
     return spu__nv_u128(spu__ln_flush(s));
 }
 SPU__NV_INLINE u128 spu__arz_fm(u128 a, u128 b) {
@@ -1229,7 +1313,7 @@ SPU__NV_INLINE u128 spu__arz_fm(u128 a, u128 b) {
     float32x4_t x = vreinterpretq_f32_u32(xa);
     __asm__("" : "+w"(x));
     const uint32x4_t s = vreinterpretq_u32_f32(vmulq_f32(x, vreinterpretq_f32_u32(yb)));
-    if (__builtin_expect(!spu__arz_ok(s), 0)) return spu__nv_u128(spu__ln_fm_slow(xa, yb));
+    if (__builtin_expect(!spu__arz_ok(s), 0)) return spu__nv_u128(spu__arz_fm_slow(xa, yb));
     return spu__nv_u128(spu__ln_flush(s));
 }
 SPU__NV_INLINE u128 spu__arz_fma(u128 a, u128 b, u128 c, uint32_t negp, uint32_t negc) {
@@ -1238,7 +1322,7 @@ SPU__NV_INLINE u128 spu__arz_fma(u128 a, u128 b, u128 c, uint32_t negp, uint32_t
     const float32x4_t z = vreinterpretq_f32_u32(veorq_u32(zc, vdupq_n_u32(negc)));
     __asm__("" : "+w"(x));
     const uint32x4_t s = vreinterpretq_u32_f32(vfmaq_f32(z, x, vreinterpretq_f32_u32(yb)));
-    if (__builtin_expect(!spu__arz_ok(s), 0)) return spu__nv_u128(spu__ln_fma_slow(xa, yb, zc, negp, negc));
+    if (__builtin_expect(!spu__arz_ok(s), 0)) return spu__nv_u128(spu__arz_fma_slow(xa, yb, zc, negp, negc));
     return spu__nv_u128(spu__ln_flush(s));
 }
 #else
@@ -1683,7 +1767,12 @@ SPU__X_INLINE u128 spu__xcg_cuflt(u128 a, int i8) {
 #define SPU_A64_CVT 1
 #endif
 #if SPU_A64_CVT
-SPU__NV_INLINE u128 spu__acv_scale(uint32x4_t fb, int scale) {
+SPU__NV_INLINE u128 spu__acv_scale_from_int(uint32x4_t fb, int scale) {
+    /* Only SCVTF and UCVTF feed this helper. Every nonzero integer has
+     * magnitude >= 1, so at scale zero the result is normal or +0. */
+    if (__builtin_constant_p(scale) && scale == 0) {
+        u128 r; vst1q_u32(r._u32, fb); return r;
+    }
     const uint32x4_t s23 = vdupq_n_u32((uint32_t)scale << 23);
     const uint32x4_t keep = vcgtq_u32(vandq_u32(fb, vdupq_n_u32(0x7F800000u)), s23);
     u128 r; vst1q_u32(r._u32, vandq_u32(vsubq_u32(fb, s23), keep)); return r;
@@ -1693,14 +1782,14 @@ SPU__NV_INLINE u128 spu__acv_csflt(u128 a, int i8) {
     if (!SPU__ARZ_ON || scale < 0) return (spu_csflt)(a, i8);
     int32x4_t v = vld1q_s32(a._s32);
     __asm__("" : "+w"(v));
-    return spu__acv_scale(vreinterpretq_u32_f32(vcvtq_f32_s32(v)), scale);
+    return spu__acv_scale_from_int(vreinterpretq_u32_f32(vcvtq_f32_s32(v)), scale);
 }
 SPU__NV_INLINE u128 spu__acv_cuflt(u128 a, int i8) {
     const int scale = 155 - (i8 & 0xFF);
     if (!SPU__ARZ_ON || scale < 0) return (spu_cuflt)(a, i8);
     uint32x4_t v = vld1q_u32(a._u32);
     __asm__("" : "+w"(v));
-    return spu__acv_scale(vreinterpretq_u32_f32(vcvtq_f32_u32(v)), scale);
+    return spu__acv_scale_from_int(vreinterpretq_u32_f32(vcvtq_f32_u32(v)), scale);
 }
 #define spu_csflt(...) spu__acv_csflt(__VA_ARGS__)
 #define spu_cuflt(...) spu__acv_cuflt(__VA_ARGS__)
@@ -2268,34 +2357,66 @@ static const uint32_t spu_frsqest_fraction_lut[64] = {
     0x4180D7, 0x4180D7, 0x3E24CC, 0x3E24CC, 0x3AF4C3, 0x3AF4C3, 0x37E8BA, 0x37E8BA
 };
 
+static inline uint32_t spu__frsqest_word(uint32_t bits) {
+    const uint32_t exp = (bits >> 23) & 0xFFu;
+    const uint32_t frac_idx = (bits >> 18) & 0x3Fu;
+    const uint32_t rexp = (exp == 0u) ? 0xFFu : (190u - (exp + 1u) / 2u);
+    return (rexp << 23) | (spu_frsqest_fraction_lut[frac_idx] & 0x7FFFFFu);
+}
+/* The estimate table indexes include the low exponent bit only for
+ * frsqest. Keep the table in integer form and preserve all SPU encodings. */
+#if defined(__aarch64__) && defined(__ARM_NEON) && !defined(SPU_SCALAR_HELPERS)
+static inline uint32x4_t spu_estimate_fractions(u128 a, const uint32_t *table, uint32_t mask) {
+    const uint32x4_t words = {
+        table[(a._u32[0] >> 18) & mask], table[(a._u32[1] >> 18) & mask],
+        table[(a._u32[2] >> 18) & mask], table[(a._u32[3] >> 18) & mask]
+    };
+    return vandq_u32(words, vdupq_n_u32(0x7FFFFFu));
+}
+static inline uint32x4_t spu_estimate_exponent(uint32x4_t bits) {
+    return vandq_u32(vshrq_n_u32(bits, 23), vdupq_n_u32(255));
+}
+static inline uint32x4_t spu_estimate_bias(uint32x4_t exp, uint32x4_t biased) {
+    const uint32x4_t zero = vandq_u32(vceqzq_u32(exp), vdupq_n_u32(255));
+    return vshlq_n_u32(vorrq_u32(zero, biased), 23);
+}
+#endif
 static inline u128 spu_frsqest(u128 a) {
     u128 r;
-    for (int i = 0; i < 4; i++) {
-        uint32_t bits = a._u32[i];
-        uint32_t exp  = (bits >> 23) & 0xFFu;
-        uint32_t frac_idx = (bits >> 18) & 0x3Fu;
-        uint32_t rexp = (exp == 0u) ? 0xFFu : (190u - (exp + 1u) / 2u);
-        uint32_t fraction = spu_frsqest_fraction_lut[frac_idx];
-        uint32_t out = (rexp << 23) | (fraction & 0x7FFFFFu);
-        memcpy(&r._f32[i], &out, sizeof out);
-    }
+#if defined(__aarch64__) && defined(__ARM_NEON) && !defined(SPU_SCALAR_HELPERS)
+    const uint32x4_t exp = spu_estimate_exponent(vld1q_u32(a._u32));
+    const uint32x4_t biased = vsubq_u32(vdupq_n_u32(190), vrshrq_n_u32(exp, 1));
+    const uint32x4_t fraction = spu_estimate_fractions(a, spu_frsqest_fraction_lut, 0x3Fu);
+    vst1q_u32(r._u32, vorrq_u32(spu_estimate_bias(exp, biased), fraction));
+#else
+    for (int i = 0; i < 4; i++) r._u32[i] = spu__frsqest_word(a._u32[i]);
+#endif
     return r;
 }
 /* frest: reciprocal estimate (refined by the following spu_fi Newton step).
  * Full-precision 1/x is exact after fi and >= HW-estimate accuracy. */
+static inline uint32_t spu__frest_word(uint32_t bits) {
+    const uint32_t sign = bits & 0x80000000u;
+    const uint32_t exp = (bits >> 23) & 0xFFu;
+    const uint32_t frac_idx = (bits >> 18) & 0x1Fu;
+    /* A zero or denormal gives biased exponent 255. Exponents >= 253 give zero. */
+    const uint32_t rexp = (exp == 0u) ? 255u : (exp >= 253u) ? 0u : (253u - exp);
+    return sign | (rexp << 23) | (spu_frest_fraction_lut[frac_idx] & 0x7FFFFFu);
+}
 static inline u128 spu_frest(u128 a) {
     u128 r;
-    for (int i = 0; i < 4; i++) {
-        uint32_t bits = a._u32[i];
-        uint32_t sign = bits & 0x80000000u;
-        uint32_t exp  = (bits >> 23) & 0xFFu;
-        uint32_t frac_idx = (bits >> 18) & 0x1Fu;
-        /* result biased exponent = 253 - exp (0 for exp >= 253); exp 0 (zero/denormal) gives 255. Fraction from the
-         * hardware table. Matches RPCS3's measured spu_frest_{fraction,exponent}_lut for every input. */
-        uint32_t rexp = (exp == 0u) ? 255u : (exp >= 253u) ? 0u : (253u - exp);
-        uint32_t out = sign | (rexp << 23) | (spu_frest_fraction_lut[frac_idx] & 0x7FFFFFu);
-        memcpy(&r._f32[i], &out, sizeof out);
-    }
+#if defined(__aarch64__) && defined(__ARM_NEON) && !defined(SPU_SCALAR_HELPERS)
+    const uint32x4_t bits = vld1q_u32(a._u32);
+    const uint32x4_t sign = vandq_u32(bits, vdupq_n_u32(0x80000000u));
+    const uint32x4_t exp = spu_estimate_exponent(bits);
+    /* A saturating unsigned subtract can set FPSR.QC. Clamp in signed lanes. */
+    const int32x4_t difference = vsubq_s32(vdupq_n_s32(253), vreinterpretq_s32_u32(exp));
+    const uint32x4_t biased = vreinterpretq_u32_s32(vmaxq_s32(difference, vdupq_n_s32(0)));
+    const uint32x4_t fraction = spu_estimate_fractions(a, spu_frest_fraction_lut, 0x1Fu);
+    vst1q_u32(r._u32, vorrq_u32(sign, vorrq_u32(spu_estimate_bias(exp, biased), fraction)));
+#else
+    for (int i = 0; i < 4; i++) r._u32[i] = spu__frest_word(a._u32[i]);
+#endif
     return r;
 }
 

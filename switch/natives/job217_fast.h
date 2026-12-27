@@ -87,6 +87,49 @@ static inline __attribute__((always_inline)) u128 k_fi(u128 a, u128 b)
 }
 #define K_FI(a, b) k_fi((a), (b))
 
+/* For a shufb controlled by cbd/chd/cwd the only bytes selected from a
+ * are its low byte, halfword or word. The SPU numbers bytes in a word
+ * in the opposite order to the host. Mask off the sub-lane offset. */
+K_AI u128 k_insert(u128 a, u128 b, uint32_t pos, unsigned width)
+{
+    typedef uint8_t bytes16 __attribute__((vector_size(16)));
+    const bytes16 index = {3, 2, 1, 0, 7, 6, 5, 4, 11, 10, 9, 8, 15, 14, 13, 12};
+    const uint8_t alignment = (uint8_t)(16 - width);
+    const bytes16 select = (bytes16)((index & alignment) == (uint8_t)(pos & alignment));
+    bytes16 replacement, original;
+    __builtin_memcpy(&original, &b, 16);
+    if (width == 1) {
+        replacement = (bytes16){0} + a._u8[0];
+    } else if (width == 2) {
+        typedef uint16_t halves8 __attribute__((vector_size(16)));
+        replacement = (bytes16)((halves8){0} + a._u16[0]);
+    } else {
+        replacement = (bytes16)((kv4){0} + a._u32[0]);
+    }
+    return K_U((kv4)((replacement & select) | (original & ~select)));
+}
+
+/* Every fraction entry in spu_frest_fraction_lut and spu_frsqest_fraction_lut
+ * has base >= step. Thus step * y <= base * (2^19 - 1) and the subtraction
+ * cannot borrow, even if a differs from the original estimate operand.
+ * The rsqrt estimate always has exponent 62..189 or 255. A reciprocal
+ * estimate can have exponent zero, which must produce +0 in either sign. */
+K_AI u128 k_fi_estimate(u128 a, u128 b, int is_rsqrt)
+{
+    const kv4 est = K_V(b);
+    const kv4 y = K_V(a) & 0x7ffffu;
+    const kv4 high = (est << 9) & 0xfff80000u;
+    const kv4 fraction = (high - (est & 0x3ffu) * y) >> 9;
+    kv4 result = (est & 0xff800000u) | fraction;
+    if (!is_rsqrt)
+        result &= (kv4)((est & 0x7f800000u) != 0u);
+#ifdef K_VERIFY
+    const u128 full = k_fi(a, b);
+    if (memcmp(&result, &full, sizeof full)) abort();
+#endif
+    return K_U(result);
+}
+
 /* ---- the constant pool of 0x46D0 / 0x6740 (the three quadwords of k_pool in job217_native.c) compared on the store's own byte order: three loads, no byte swap ---- */
 static inline int K_POOL_OK_F(const spu_context* ctx)
 {
@@ -102,6 +145,98 @@ static inline int K_POOL_OK_F(const spu_context* ctx)
         d |= (a ^ c) | (b ^ e);
     }
     return d == 0;
+}
+
+_Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__, "job 217 fast paths need little-endian lanes");
+
+/* The pool contains three complete quadwords. A narrowed store sets the
+ * same flag as a full write to its containing quad. */
+K_AI void k_mark_pool_write(uint32_t* dirty, uint32_t offset)
+{
+    enum { POOL_FIRST = 0x9BE0u, POOL_BYTES = sizeof(k_pool) };
+    *dirty |= (uint32_t)(offset - POOL_FIRST < POOL_BYTES);
+}
+
+/* The curve's SHUFB masks select byte 3 of the rotated quad. The rotate
+ * count is base + 13 + channel. Do not equate step with channel, since
+ * the original quad fetch uses a separate register for its offset. */
+K_AI u128 k_curve_byte(const spu_context* ctx, uint32_t base, uint32_t step,
+                       unsigned channel, u128 previous)
+{
+    const uint32_t quad = (base + step) & (SPU_LS_SIZE - 16u);
+    previous._u8[SPU_W(channel)] = ctx->ls_store[quad | ((base + channel) & 15u)];
+    return previous;
+}
+
+/* The geometry inserts take a single word or halfword from the first
+ * lane. CWD/CHD select a naturally aligned field even for odd positions.
+ * The private fast-path store has no observers between load and insert. */
+K_AI void k_store_vertex_word(spu_context* ctx, uint32_t at, uint32_t word, uint32_t* dirty)
+{
+    const uint32_t offset = at & (SPU_LS_SIZE - 4u);
+    k_mark_pool_write(dirty, offset);
+    const uint32_t value = SPU_BSWAP32(word);
+    __builtin_memcpy(ctx->ls_store + offset, &value, sizeof(value));
+}
+
+K_AI void k_store_vertex_half(spu_context* ctx, uint32_t at, uint32_t lane, uint32_t* dirty)
+{
+    const uint32_t offset = at & (SPU_LS_SIZE - 2u);
+    k_mark_pool_write(dirty, offset);
+    ctx->ls_store[offset] = (uint8_t)(lane >> 8);
+    ctx->ls_store[offset + 1u] = (uint8_t)lane;
+}
+
+/* The four low bytes replace only the first word of the spilled colour.
+ * The other words are live if a later load aliases that frame slot. */
+K_AI u128 k_pack_rgba(u128 channels, u128 previous)
+{
+    previous._u32[0] = (channels._u32[0] << 24) | ((channels._u32[1] & 255u) << 16) |
+                       ((channels._u32[2] & 255u) << 8) | (channels._u32[3] & 255u);
+    return previous;
+}
+
+/* Preserve the first read made before the stack spills. Subsequent byte
+ * inserts reload the preceding store with no other local-store access
+ * between them. */
+K_AI void k_store_rgba(spu_context* ctx, uint32_t at, u128 first, uint32_t rgba, uint32_t* dirty)
+{
+    const uint32_t quad = at & (SPU_LS_SIZE - 16u);
+    k_mark_pool_write(dirty, quad);
+    if (!(at & 3u)) {
+        first._u32[(at >> 2) & 3u] = rgba;
+        spu_ls_write128(ctx, at, first);
+        return;
+    }
+    first._u8[SPU_W(at & 15u)] = (uint8_t)(rgba >> 24);
+    spu_ls_write128(ctx, at, first);
+    const uint32_t last = (at + 3u) & (SPU_LS_SIZE - 16u);
+    k_mark_pool_write(dirty, last);
+    ctx->ls_store[(at+1u) & (SPU_LS_SIZE-1u)] = (uint8_t)(rgba >> 16);
+    ctx->ls_store[(at+2u) & (SPU_LS_SIZE-1u)] = (uint8_t)(rgba >> 8);
+    ctx->ls_store[(at+3u) & (SPU_LS_SIZE-1u)] = (uint8_t)rgba;
+}
+
+/* Use one table read only at sites with identical lane bits. Match the
+ * estimate instructions, including exponent zero and signed inputs. */
+K_AI u128 k_frest_splat(u128 value)
+{
+#ifdef K_VERIFY
+    const uint32_t bits = value._u32[0];
+    K_VER_C(value, bits, bits, bits, bits, "46D0 reciprocal broadcast");
+#endif
+    const uint32_t result = spu__frest_word(value._u32[0]);
+    return K128(result, result, result, result);
+}
+
+K_AI u128 k_frsqest_splat(u128 value)
+{
+#ifdef K_VERIFY
+    const uint32_t bits = value._u32[0];
+    K_VER_C(value, bits, bits, bits, bits, "46D0 reciprocal root broadcast");
+#endif
+    const uint32_t result = spu__frsqest_word(value._u32[0]);
+    return K128(result, result, result, result);
 }
 
 #endif /* JOB217_FAST_H */

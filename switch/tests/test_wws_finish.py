@@ -32,10 +32,14 @@ static void advance_locked(mgr_state *m,uint32_t slot){
  * producer descriptors or sleeping consumers in the fixture. */
 static void claim_locked(mgr_state *m){}
 static int want_met_locked(mgr_state *m){return 0;}
+/* The fixture has one array and no guest producer. An attempt to read it is a failure. */
+static int s_help_prev;
+#define G32(addr) (abort(), 0u)
 """
 unit+=body('static __thread int t_pop_next;', '/* the claim after a job')
 unit+=body('static __attribute__((noinline)) int sticky_pop(', '/* ---- running a job')
-unit+=body('#define POOL_MAX', 'static void run_one(')
+unit+=body('static inline int producer_current_is(', 'static int want_can_help_locked(')
+unit+=body('static volatile uint64_t s_pool_since[', 'static void run_one(')
 unit+=body('static __attribute__((noinline)) uint64_t pool_since_after_job(', 'static void* pool_main(')
 unit+=r"""
 static int late;

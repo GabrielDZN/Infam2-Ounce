@@ -20,6 +20,7 @@ import os
 import re
 import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fold217 as F
 from fold217 import w0mod16, shuf_plan
 
 X, C, R = 0, 1, 2
@@ -94,8 +95,11 @@ def step(nd, st, cv):
             if op == "spu_rotqbyi":
                 amt = int(args[1], 0) & 15
             else:
-                m = w0mod16(cv.get(args[1]) if is_name(args[1]) else None)
+                cva = cv.get(args[1]) if is_name(args[1]) else None
+                m = w0mod16(cva)
                 amt = m[0] if m else None
+                if amt is not None and F.SFX and cva[0] == "C" and cva[3] == "pool":
+                    amt = None                                  # (a pool amount has no guard in the generated code: the lifted helper runs)
             if amt is not None and amt % 4 == 0:
                 ta, ma = get(args[0]); q = amt // 4
                 val = (tuple(ta[(j + q) & 3] for j in range(4)), ma)
@@ -104,7 +108,7 @@ def step(nd, st, cv):
         elif op == "spu_selb":
             c = cv.get(args[2]) if is_name(args[2]) else None
             (ta, ma), (tb, mb) = get(args[0]), get(args[1])
-            if c and c[0] == "C" and all(w in (0, 0xFFFFFFFF) for w in c[1]):
+            if c and c[0] == "C" and all(w in (0, 0xFFFFFFFF) for w in c[1]) and not (F.SFX and c[3] == "pool"):
                 val = (tuple((tb if w else ta)[j] for j, w in enumerate(c[1])), ma and mb)
             elif get(args[2])[1] and not lanemask(get(args[2])[0]):
                 t = []
@@ -128,6 +132,12 @@ def step(nd, st, cv):
                 val = (ALLX, True)
             elif op in MASK_LOGIC and all(get(a)[1] for a in args if is_name(a)):
                 val = (ALLX, True)
+        if F.SFX and val == (ALLX, False) and cv is not None:
+            # (0x5E58) a constant that is a canonical float in every lane (no -0, no denormal) is a lane a flush leaves alone: C, not data. Joined with a raw lane
+            # (a select between such a zero and a float result) the lane stays raw, flushed once where something can see it, not on the edge.
+            v = F.eval_asg(nd, cv)
+            if v and v[0] == "C" and v[3] is None and all(w == 0 or (w & 0x7F800000) for w in v[1]):
+                val = (ALLC, False)
     elif nd.kind == "st":
         need_clean(names_of(nd.addr) + [nd.args[0]])
     elif nd.kind == "cgoto":

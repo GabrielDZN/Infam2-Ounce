@@ -822,10 +822,14 @@ static int s_empty_204_mode;
 static int s_direct_204_mode;
 #if PS3_SPU_XFER_LEAN
 static int s_direct_204_preflight;
+/* PS3_WWS_204_EMPTY_LISTS=1: the direct path also completes lists that draw nothing. They have their own
+ * verification and their own latch: a difference there leaves the lists that draw on the direct path. */
+static int s_direct_204_empty_lists;
 #endif
 static uint64_t s_empty_204_examined, s_empty_204_candidates, s_empty_204_verified;
 static uint64_t s_empty_204_mismatch, s_empty_204_skipped;
-static uint64_t s_direct_204_candidates, s_direct_204_verified, s_direct_204_mismatch, s_direct_204_run;
+typedef struct { uint64_t candidates, verified, mismatch, run, differed_once; } direct_204_counts;
+static direct_204_counts s_direct_204, s_direct_204_empty;
 _Thread_local job204_empty_shadow* wws_job204_shadow;
 _Thread_local job204_direct_shadow* wws_job204_direct_shadow;
 static const uint8_t s_empty_204_zero[WWS_JOB204_RESULT_SIZE];
@@ -855,12 +859,27 @@ void wws_job204_configure(int empty_mode, int direct_mode, int staging_check)
         if (direct_mode == 1 || direct_mode == 2) s_direct_204_mode = direct_mode;
         const char* preflight = getenv("PS3_WWS_204_PREFLIGHT");
         s_direct_204_preflight = preflight && !strcmp(preflight, "1");
+        const char* empty_lists = getenv("PS3_WWS_204_EMPTY_LISTS");
+        s_direct_204_empty_lists = s_direct_204_mode && empty_lists && !strcmp(empty_lists, "1");
 #endif
     }
     fprintf(stderr, "[j204-empty] mode %d (0 normal, 1 shortcut with shadow, 2 shadow only); requested %d\n",
             s_empty_204_mode, empty_mode);
     fprintf(stderr, "[j204-direct] mode %d (0 staged, 1 direct with shadow, 2 shadow only); requested %d\n",
             s_direct_204_mode, direct_mode);
+#if PS3_SPU_XFER_LEAN
+    fprintf(stderr, "[j204-direct] lists that draw nothing: %s\n", s_direct_204_empty_lists ? "direct" : "staged");
+#endif
+}
+
+static void print_direct_204(const char* what, const direct_204_counts* n)
+{
+    fprintf(stderr, "[j204-direct%s] candidates %llu verified %llu mismatch %llu published %llu differed once %llu\n", what,
+            (unsigned long long)__atomic_load_n(&n->candidates, __ATOMIC_RELAXED),
+            (unsigned long long)__atomic_load_n(&n->verified, __ATOMIC_RELAXED),
+            (unsigned long long)__atomic_load_n(&n->mismatch, __ATOMIC_RELAXED),
+            (unsigned long long)__atomic_load_n(&n->run, __ATOMIC_RELAXED),
+            (unsigned long long)__atomic_load_n(&n->differed_once, __ATOMIC_RELAXED));
 }
 
 void wws_job204_stats(void)
@@ -871,11 +890,10 @@ void wws_job204_stats(void)
             (unsigned long long)__atomic_load_n(&s_empty_204_verified, __ATOMIC_RELAXED),
             (unsigned long long)__atomic_load_n(&s_empty_204_mismatch, __ATOMIC_RELAXED),
             (unsigned long long)__atomic_load_n(&s_empty_204_skipped, __ATOMIC_RELAXED));
-    if (s_direct_204_mode) fprintf(stderr, "[j204-direct] candidates %llu verified %llu mismatch %llu published %llu\n",
-            (unsigned long long)__atomic_load_n(&s_direct_204_candidates, __ATOMIC_RELAXED),
-            (unsigned long long)__atomic_load_n(&s_direct_204_verified, __ATOMIC_RELAXED),
-            (unsigned long long)__atomic_load_n(&s_direct_204_mismatch, __ATOMIC_RELAXED),
-            (unsigned long long)__atomic_load_n(&s_direct_204_run, __ATOMIC_RELAXED));
+    if (s_direct_204_mode) print_direct_204("", &s_direct_204);
+#if PS3_SPU_XFER_LEAN
+    if (s_direct_204_empty_lists) print_direct_204("-none", &s_direct_204_empty);
+#endif
 }
 
 static const uint8_t* read_job204_guest(void* memory, uint32_t ea, uint32_t size)
@@ -916,11 +934,18 @@ static bool wws_complete_empty_204(wws_worker* w, const wws_job204_empty* job, w
 }
 
 #if PS3_SPU_XFER_LEAN
+static bool direct_204_takes_empty_lists(void)
+{
+    return s_direct_204_empty_lists && !__atomic_load_n(&s_direct_204.mismatch, __ATOMIC_ACQUIRE) &&
+           !__atomic_load_n(&s_direct_204_empty.mismatch, __ATOMIC_ACQUIRE);
+}
+
 /* Return true after either direct publication or a normal run used as a shadow reference. */
 static bool wws_try_direct_204(wws_worker* w, const wws_job* j, wws_result* out)
 {
     if (!s_direct_204_mode || !spu_host_put_allowed(w->ctx) || !spu_dma_fast() ||
-        __atomic_load_n(&s_direct_204_mismatch, __ATOMIC_ACQUIRE)) return false;
+        __atomic_load_n(&s_direct_204.mismatch, __ATOMIC_ACQUIRE)) return false;
+    const bool empty_lists = direct_204_takes_empty_lists();
     wws_job204_inputs inputs;
     if (!wws_job204_decode(j->desc_ea, read_job204_guest, vm_base, &inputs)) return false;
     const uint8_t* image = read_job204_guest(vm_base, inputs.code_ea, 32);
@@ -933,7 +958,7 @@ static bool wws_try_direct_204(wws_worker* w, const wws_job* j, wws_result* out)
     if (s_direct_204_preflight) {
         spu_get_copy(material, inputs.material, JOB204_HEADER_BYTES);
         spu_get_copy(partition, inputs.partition, sizeof partition);
-        if (!job204_direct_shape(material, partition)) {
+        if (!job204_direct_shape(material, partition, empty_lists)) {
             static _Thread_local unsigned rejected;
             if (!(++rejected & 0x3fffu))
                 fprintf(stderr, "[j204-preflight] worker rejected=%u\n", rejected);
@@ -947,33 +972,42 @@ static bool wws_try_direct_204(wws_worker* w, const wws_job* j, wws_result* out)
         spu_get_copy(material, inputs.material, sizeof material);
         spu_get_copy(partition, inputs.partition, sizeof partition);
     }
-    job204_render_product* product = job204_prepare_direct(input, material, partition);
+    job204_render_product* product = job204_prepare_direct(input, material, partition, empty_lists);
     if (!product) return false;
 
-    const uint64_t candidate = __atomic_add_fetch(&s_direct_204_candidates, 1, __ATOMIC_RELAXED);
+    direct_204_counts* const count = job204_direct_is_empty(product) ? &s_direct_204_empty : &s_direct_204;
+    const uint64_t candidate = __atomic_add_fetch(&count->candidates, 1, __ATOMIC_RELAXED);
     if (s_direct_204_mode == 1 && candidate % DIRECT_204_SHADOW_INTERVAL != 0 &&
-        __atomic_load_n(&s_direct_204_verified, __ATOMIC_ACQUIRE) >= DIRECT_204_WARMUP &&
-        !__atomic_load_n(&s_direct_204_mismatch, __ATOMIC_ACQUIRE)) {
+        __atomic_load_n(&count->verified, __ATOMIC_ACQUIRE) >= DIRECT_204_WARMUP &&
+        !__atomic_load_n(&count->mismatch, __ATOMIC_ACQUIRE)) {
         job204_publish_direct(product, w->ctx, inputs.output_ea, DIRECT_204_CARRY_LSA);
         wws_retire_direct_204(w, inputs.code_ea, out);
-        __atomic_add_fetch(&s_direct_204_run, 1, __ATOMIC_RELAXED);
+        __atomic_add_fetch(&count->run, 1, __ATOMIC_RELAXED);
         return true;
     }
 
     job204_direct_shadow shadow = {
         .product = product, .out_ea = inputs.output_ea, .carry_lsa = DIRECT_204_CARRY_LSA,
+        .empty_lists = empty_lists,
     };
     wws_job204_direct_shadow = &shadow;
     wws_native_run(w, j, out);
     wws_job204_direct_shadow = NULL;
     const bool record_matches = job204_direct_result_matches(product, vm_base + inputs.output_ea);
-    if (shadow.main_matches && shadow.destination_matches && record_matches &&
-        out->ok && out->module == 204 && out->n_deps == 0) {
-        __atomic_add_fetch(&s_direct_204_verified, 1, __ATOMIC_RELEASE);
-    } else if (__atomic_fetch_add(&s_direct_204_mismatch, 1, __ATOMIC_ACQ_REL) == 0) {
-        fprintf(stderr, "[j204-direct] shadow mismatch; disabling at manager %08X:%u #%u desc %08X "
+    bool passed = shadow.main_matches && shadow.destination_matches && record_matches &&
+                  out->ok && out->module == 204 && out->n_deps == 0;
+    if (passed && !shadow.differed_once) {
+        __atomic_add_fetch(&count->verified, 1, __ATOMIC_RELEASE);
+    } else if (passed) {
+        const uint64_t repeats = __atomic_add_fetch(&count->differed_once, 1, __ATOMIC_RELAXED);
+        passed = job204_direct_repeats_are_rare(repeats, __atomic_load_n(&count->verified, __ATOMIC_RELAXED));
+        if (!passed) fprintf(stderr, "[j204-direct] difference: too many checks matched only when repeated (%llu)\n", (unsigned long long)repeats);
+    }
+    if (!passed && __atomic_fetch_add(&count->mismatch, 1, __ATOMIC_ACQ_REL) == 0) {
+        if (!shadow.compared) fprintf(stderr, "[j204-direct] difference: the staged run did not reach the native comparison\n");
+        fprintf(stderr, "[j204-direct%s] shadow mismatch; disabling at manager %08X:%u #%u desc %08X "
                         "(builder %d, destination %d, record %d, module %d, dependencies %u)\n",
-                j->ctrl_ea, j->slot, j->index, j->desc_ea, shadow.main_matches,
+                count == &s_direct_204_empty ? "-none" : "", j->ctrl_ea, j->slot, j->index, j->desc_ea, shadow.main_matches,
                 shadow.destination_matches, record_matches, out->module, out->n_deps);
     }
     return true;
@@ -990,6 +1024,11 @@ void wws_native_run_204(wws_worker* w, const wws_job* j, wws_result* out)
     }
 #if PS3_SPU_XFER_LEAN
     if (wws_try_direct_204(w, j, out)) return;
+    if (direct_204_takes_empty_lists() && spu_host_put_allowed(w->ctx) && spu_dma_fast()) {
+        /* the empty list test below would only repeat the search */
+        wws_native_run(w, j, out);
+        return;
+    }
 #endif
     if (!s_empty_204_mode ||
         __atomic_load_n(&s_empty_204_mismatch, __ATOMIC_ACQUIRE)) {

@@ -190,6 +190,82 @@ static void vnst_op_round(const vnst_op* op, const uint8_t* a, const uint8_t* b,
         }
 }
 
+/* ---- the forms with known facts: every combination of facts that is true for the operands, against the scalar form ---- */
+#if ((PPU_VMX_NEON_OPS) & (256 | 8 | 4 | 1)) == (256 | 8 | 4 | 1)
+#define VNST_HAS_CG 1
+static unsigned vnst_facts(const uint8_t* v, uint32_t vscr) {
+    unsigned f = VMXN_FL | VMXN_CN | VMXN_QN;
+    for (int l = 0; l < 4; l++) {
+        const uint32_t w = vmx_w(v, l);
+        if (vmx_flush(w, vscr) != w) f &= ~VMXN_FL;
+        if ((w & 0x7FFFFFFFu) > 0x7F800000u) {
+            if (w != 0x7FC00000u) f &= ~VMXN_CN;
+            if (!(w & 0x00400000u)) f &= ~VMXN_QN;
+        }
+    }
+    return f;
+}
+#define VNST_SUBSETS(s, all) for (unsigned s = (all), s##_more = 1; s##_more; s##_more = s != 0, s = (s - 1) & (all))
+typedef void (*vnst_tri_cg)(void*, const void*, const void*, const void*, uint32x4_t, unsigned, unsigned, unsigned);
+typedef void (*vnst_bin_cg)(void*, const void*, const void*, uint32x4_t, unsigned, unsigned);
+typedef void (*vnst_un_cg)(void*, const void*, uint32x4_t, unsigned);
+typedef uint32_t (*vnst_cmp_cg)(void*, const void*, const void*, uint32x4_t, unsigned, unsigned);
+
+static void vnst_cg_round(const uint8_t* a, const uint8_t* b, const uint8_t* c, uint32_t vscr) {
+    static const struct { const char* name; void (*sc)(void*, const void*, const void*, const void*, uint32_t); vnst_tri_cg cg; } tri[] = {
+        { "vmaddfp facts", vnst_sc_vmaddfp, vmx_vmaddfp_cg }, { "vnmsubfp facts", vnst_sc_vnmsubfp, vmx_vnmsubfp_cg } };
+    static const struct { const char* name; void (*sc)(void*, const void*, const void*, uint32_t); vnst_bin_cg cg; } bin[] = {
+        { "vaddfp facts", vnst_sc_vaddfp, vmx_vaddfp_cg }, { "vsubfp facts", vnst_sc_vsubfp, vmx_vsubfp_cg } };
+    static const struct { const char* name; void (*sc)(void*, const void*, uint32_t); vnst_un_cg cg; } un[] = {
+        { "vrefp facts", vnst_sc_vrefp, vmx_vrefp_cg }, { "vrsqrtefp facts", vnst_sc_vrsqrtefp, vmx_vrsqrtefp_cg } };
+    static const struct { const char* name; uint32_t (*sc)(void*, const void*, const void*, uint32_t); vnst_cmp_cg cg; } cmp[] = {
+        { "vcmpeqfp facts", vnst_sc_vcmpeqfp, vmx_vcmpeqfp_cg }, { "vcmpgefp facts", vnst_sc_vcmpgefp, vmx_vcmpgefp_cg },
+        { "vcmpgtfp facts", vnst_sc_vcmpgtfp, vmx_vcmpgtfp_cg } };
+    const uint32x4_t keep = vmxn_keep(vscr);
+    const unsigned fa = vnst_facts(a, vscr), fb = vnst_facts(b, vscr), fc = vnst_facts(c, vscr);
+    const unsigned arith = VMXN_FL | VMXN_CN;
+    uint8_t want[16], got[16];
+    for (int o = 0; o < 2; o++) {
+        tri[o].sc(want, a, b, c, vscr);
+        VNST_SUBSETS(x, fa & arith) VNST_SUBSETS(y, fb & arith) VNST_SUBSETS(z, fc & arith) {
+            tri[o].cg(got, a, b, c, keep, x, y, z);
+            vnst_checked++;
+            if (memcmp(want, got, 16)) vnst_report(tri[o].name, a, b, want, got, x, y, z, 0, vscr, 0, "facts");
+        }
+        memcpy(got, a, 16);
+        tri[o].cg(got, got, b, c, keep, fa, fb, fc);
+        if (memcmp(want, got, 16)) vnst_report(tri[o].name, a, b, want, got, fa, fb, fc, 0, vscr, 0, "destination aliases an operand");
+    }
+    for (int o = 0; o < 2; o++) {
+        bin[o].sc(want, a, b, vscr);
+        VNST_SUBSETS(x, fa & arith) VNST_SUBSETS(y, fb & arith) {
+            bin[o].cg(got, a, b, keep, x, y);
+            vnst_checked++;
+            if (memcmp(want, got, 16)) vnst_report(bin[o].name, a, b, want, got, x, y, 0, 0, vscr, 0, "facts");
+        }
+        memcpy(got, a, 16);
+        bin[o].cg(got, got, b, keep, fa, fb);
+        if (memcmp(want, got, 16)) vnst_report(bin[o].name, a, b, want, got, fa, fb, 0, 0, vscr, 0, "destination aliases an operand");
+    }
+    for (int o = 0; o < 2; o++) {
+        un[o].sc(want, b, vscr);
+        VNST_SUBSETS(y, fb & (VMXN_FL | VMXN_QN)) {
+            un[o].cg(got, b, keep, y);
+            vnst_checked++;
+            if (memcmp(want, got, 16)) vnst_report(un[o].name, a, b, want, got, 0, y, 0, 0, vscr, 0, "facts");
+        }
+    }
+    for (int o = 0; o < 3; o++) {
+        const uint32_t cr = cmp[o].sc(want, a, b, vscr);
+        VNST_SUBSETS(x, fa & VMXN_FL) VNST_SUBSETS(y, fb & VMXN_FL) {
+            const uint32_t cr2 = cmp[o].cg(got, a, b, keep, x, y);
+            vnst_checked++;
+            if (cr != cr2 || memcmp(want, got, 16)) vnst_report(cmp[o].name, a, b, want, got, x, y, cr, cr2, vscr, 0, "facts");
+        }
+    }
+}
+#endif
+
 static long ppu_vmx_neon_selftest(long rounds, long* lanes_checked) {
     uint8_t a[16], b[16], c[16];
     vnst_bad = 0; vnst_checked = 0;
@@ -204,6 +280,10 @@ static long ppu_vmx_neon_selftest(long rounds, long* lanes_checked) {
             for (int l = 0; l < 4; l++) vnst_put(c, l, vnst_special[(i * 5 + j * 11 + l * 17) % VNST_NSPECIAL]);
             for (int o = 0; o < VNST_NOPS; o++)
                 vnst_op_round(&vnst_ops[o], a, b, c, 0, (unsigned)(i * 7 + j * 3 + o) % 32u);
+#ifdef VNST_HAS_CG
+            vnst_cg_round(a, b, c, 0);
+            vnst_cg_round(a, b, c, VMX_NJ);
+#endif
         }
     for (long k = 0; k < rounds; k++) {
         for (int o = 0; o < VNST_NOPS; o++) {
@@ -217,6 +297,11 @@ static long ppu_vmx_neon_selftest(long rounds, long* lanes_checked) {
             if ((k & 7) == 0) memcpy(b, a, 16);                       /* a*c + a: the cancellation shapes */
             vnst_op_round(op, a, b, c, 0, vnst_next() % 32u);
         }
+#ifdef VNST_HAS_CG
+        for (int l = 0; l < 4; l++) { vnst_put(a, l, vnst_operand()); vnst_put(b, l, vnst_operand()); vnst_put(c, l, vnst_operand()); }
+        vnst_cg_round(a, b, c, 0);
+        vnst_cg_round(a, b, c, VMX_NJ);
+#endif
     }
     *lanes_checked = vnst_checked;
     return vnst_bad;

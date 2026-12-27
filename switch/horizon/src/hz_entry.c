@@ -20,6 +20,7 @@
 #include <hz_menu_trace.h>
 #include <hz_target.h>
 #include "hz_log_batch.h"
+#include "hz_log_retention.h"
 #include "hz_wsi_diag.h"
 #include "../../../engine/include/ps3emu/rsx_ref_wake.h"
 #include "../../../engine/include/ps3emu/hz_light_wake.h"
@@ -461,7 +462,8 @@ static void start_log_writer(void)
 static int open_log_sink(int channel, const char *path)
 {
     if (s_quiet || !path || !*path) return -1;
-    int fd = open(path, O_CREAT | O_TRUNC | O_WRONLY, 0666);
+    int fd = channel == LOG_ERR ? hz_open_retained_log(path, HZ_APP "/logs/stderr.log.prev")
+                                : open(path, O_CREAT | O_TRUNC | O_WRONLY, 0666);
     if (fd >= 0) {
         s_logs[channel] = hz_log_create(fd);
         if (!s_logs[channel]) { close(fd); return -1; }
@@ -720,6 +722,7 @@ static int report_combo_mask(void)
 alignas(16) u8 __nx_exception_stack[0x8000];
 u64 __nx_exception_stack_size = sizeof __nx_exception_stack;
 static int s_fault_fd = -1;
+static int s_append_fault;
 enum { HZ_RUNNING, HZ_WRITING_FAULT, HZ_FAULT_READY };
 static int s_faulted;
 /* One writer, published to the owner of the text console only after the
@@ -729,12 +732,26 @@ static void fault_write(const char *p, size_t len)
 {
     unsigned retries = 0;
     if (s_fault_fd < 0) return;
+    if (s_append_fault) {
+        static const char marker[] = "\n--- new launch, previous fault retained in place ---\n";
+        s_append_fault = 0;
+        (void)write(s_fault_fd, marker, sizeof marker - 1);
+    }
     while (len) {
         ssize_t n = write(s_fault_fd, p, len);
         if (n < 0 && errno == EINTR && retries++ < 3) continue;
         if (n <= 0) return;
         p += n;
         len -= (size_t)n;
+    }
+}
+static void open_fault_log(void)
+{
+    if (s_fault_fd >= 0) return;
+    s_fault_fd = hz_open_retained_log(HZ_APP "/logs/fault.log", HZ_APP "/logs/fault.log.prev");
+    if (s_fault_fd < 0) {
+        s_fault_fd = open(HZ_APP "/logs/fault.log", O_WRONLY | O_CREAT | O_APPEND, 0666);
+        s_append_fault = s_fault_fd >= 0;
     }
 }
 static char *fault_field(char *p, const char *label, uint64_t value, unsigned digits)
@@ -788,6 +805,51 @@ void __libnx_exception_handler(ThreadExceptionDump *ctx)
                (unsigned long long)(hz_mman_stats[0] >> 20), (unsigned long long)hz_mman_stats[1],
                (unsigned long long)hz_mman_stats[2]);
     fault_line("*** stopped. Logs are in " HZ_APP "/logs. Press HOME to leave.\n");
+    if (s_fault_fd >= 0) fsync(s_fault_fd);
+    for (;;) svcSleepThread(1000000000ull);
+}
+
+/* abort() closes the title without a crash report, and the queued log lines are lost with it. This one records the caller, the
+ * code addresses on its stack and the queued lines, then stops as a fault does (HOME leaves). */
+void abort(void)
+{
+    enum { ABORT_SCAN_BYTES = 0x10000, ABORT_MAX_ADDRESSES = 96 };
+    const uintptr_t caller = (uintptr_t)__builtin_return_address(0), sp = (uintptr_t)__builtin_frame_address(0);
+    int running = HZ_RUNNING;
+    if (!__atomic_compare_exchange_n(&s_faulted, &running, HZ_WRITING_FAULT, false,
+                                     __ATOMIC_ACQ_REL, __ATOMIC_RELAXED))
+        for (;;) svcSleepThread(1000000000ull);
+    open_fault_log();   /* main opens it, but a constructor can abort before that */
+    char *p = fault_field(s_fault_summary, "*** ABORT lr ", caller, 16);
+    p = fault_field(p, "  thread ", threadGetCurHandle(), 8);
+    p = fault_field(p, "\n    sp ", sp, 16);
+    p = fault_field(p, "  code base ref ", (uintptr_t)&__libnx_exception_handler, 16);
+    *p++ = '\n';
+    *p = 0;
+    fault_write(s_fault_summary, (size_t)(p - s_fault_summary));
+    if (s_fault_fd >= 0) fsync(s_fault_fd);
+    __atomic_store_n(&s_faulted, HZ_FAULT_READY, __ATOMIC_RELEASE);
+    /* A call that never returns can be the last instruction of its function, so the address after it can belong to the next one. */
+    fault_line("    these are return addresses: look up each one minus 4\n");
+    MemoryInfo code, stack;
+    u32 page_info;
+    if (R_SUCCEEDED(svcQueryMemory(&code, &page_info, caller)) && R_SUCCEEDED(svcQueryMemory(&stack, &page_info, sp))) {
+        const uintptr_t stack_end = stack.addr + stack.size;
+        const uintptr_t end = stack_end - sp > ABORT_SCAN_BYTES ? sp + ABORT_SCAN_BYTES : stack_end;
+        unsigned found = 0;
+        for (uintptr_t at = sp & ~(uintptr_t)7; at + 8 <= end && found < ABORT_MAX_ADDRESSES; at += 8) {
+            const uintptr_t value = *(const uintptr_t *)at;
+            if (value - code.addr >= code.size) continue;
+            fault_line("    sp+%05lx %016lx\n", (unsigned long)(at - sp), (unsigned long)value);
+            ++found;
+        }
+    }
+    if (s_fault_fd >= 0) fsync(s_fault_fd);
+    fflush(stdout);
+    fflush(stderr);
+    flush_logs();
+    fault_line("*** stopped by abort(). %s Press HOME to leave.\n",
+               s_quiet ? "This launcher keeps no logs: use the one with logs for the reason." : "The reason is near the end of stderr.log.");
     if (s_fault_fd >= 0) fsync(s_fault_fd);
     for (;;) svcSleepThread(1000000000ull);
 }
@@ -944,7 +1006,7 @@ int __wrap_main(int argc, char **argv)
     s_log_stdout = stdout;
     stream_to_log(stdout, open_log_sink(LOG_OUT, HZ_APP "/logs/stdout.log"));
     stream_to_log(stderr, open_log_sink(LOG_ERR, HZ_APP "/logs/stderr.log"));
-    s_fault_fd = open(HZ_APP "/logs/fault.log", O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    open_fault_log();
     if (!s_quiet) {
         const char *playlog = getenv("PS3RECOMP_PLAYLOG");
         open_log_sink(LOG_PLAY, playlog);
@@ -1080,6 +1142,10 @@ int __wrap_main(int argc, char **argv)
     hz_action_configure(input_async ? NULL : getenv("HZ_ACTION_REAL"));
     hz_direct_configure(input_async ? NULL : getenv("HZ_ACTION_DIRECT"));
     hz_input_configure(s_quiet || input_async ? NULL : getenv("HZ_INPUT_PROBE"));
+    extern void hz_trace241_configure(const char *setting);
+    hz_trace241_configure(s_quiet || input_async || !hz_input_enabled() ? NULL : getenv("PS3_HZ_TRACE241"));
+    extern void hz_scene283_configure(const char *setting);
+    hz_scene283_configure(s_quiet || input_async ? NULL : getenv("PS3_HZ_SCENE_TRACE"));
     hz_mission_configure(s_quiet || input_async || !hz_input_enabled() ? NULL : getenv("HZ_MISSION_TRACE"));
     hz_anim_configure(s_quiet ? NULL : getenv("HZ_ANIM_CALLS"));
     hz_jump_configure(s_quiet || input_async ? NULL : getenv("HZ_JUMP_TRACE"));

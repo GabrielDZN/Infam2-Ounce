@@ -21,7 +21,7 @@ typedef struct {
 
 /* Called whenever offsets can acquire a new owner, including a slot swap
  * and an arena replacement without any commands recorded. */
-static __attribute__((noinline,no_profile_instrument_function)) void
+static __attribute__((noinline)) void
 vk_index_stage_retire_if(vk_index_stage_cache* cache, int retiring_index_arena)
 {
     if (retiring_index_arena && ++cache->arena_generation == 0)
@@ -30,7 +30,7 @@ vk_index_stage_retire_if(vk_index_stage_cache* cache, int retiring_index_arena)
 
 /* reserve can flush and change the active frame slot. Select against its
  * returned offset and current epoch. The coherent GPU arena is CPU-uncached. */
-static __attribute__((noinline,no_profile_instrument_function)) size_t
+static __attribute__((noinline)) size_t
 vk_select_index_slice(vk_index_stage_cache* cache, uint64_t* cursor, uint64_t* offset,
                       const uint32_t* indices, uint32_t count)
 {

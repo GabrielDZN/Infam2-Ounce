@@ -116,6 +116,10 @@ void hz_input_packet(unsigned buttons, unsigned left_y)
         event_ns = (rises & ~L3) ? hz_input_now_ns() : 0;
         next = ((uint_fast64_t)id << 16) | keys;
     } while (!atomic_compare_exchange_weak(&input_packet_state, &old, next));
+    /* Only the thread whose compare-and-swap published the edge logs it.
+     * L3 also captures a paused frame, so it has no separate event ID. */
+    const uint64_t observed_ns = (rises & L3) ? hz_input_now_ns() : 0;
+    const unsigned pulse_frame = (rises & L3) ? (unsigned)(hz_input_stamp() >> 32) : 0;
     if (pause_enabled && (rises & START)) {
         const uint64_t frame=(hz_input_stamp()>>32)+1;
         atomic_store(&pause_request, !other && !hz_input_paused() ? (frame<<32)|id : 0);
@@ -128,7 +132,12 @@ void hz_input_packet(unsigned buttons, unsigned left_y)
         if (rises & START) hz_jump_cancel();
         else if ((rises & CROSS) && !hz_input_paused()) hz_jump_arm(id);
     }
-    if ((rises & L3) && hz_input_paused()) atomic_store(&input_capture, 1);
+    if (rises & L3) {
+        const int paused = hz_input_paused();
+        if (paused) atomic_store(&input_capture, 1);
+        fprintf(stderr, "[input-l3] f=%u mono=%llu buttons=%04x paused=%d e=%u rising=%04x ly=%u\n",
+                pulse_frame, (unsigned long long)observed_ns, buttons, paused, id, rises, left_y);
+    }
     if (rises & ~L3)
         fprintf(stderr, "[input-event] id=%u mono=%llu buttons=%04x ly=%u rising=%04x\n",
                 id, (unsigned long long)event_ns, buttons, left_y, rises & ~L3);
@@ -154,6 +163,9 @@ void hz_input_frame(double game_clock_time, int paused)
     if (!input_enabled) return;
     const unsigned frame = (unsigned)(hz_input_stamp() >> 32) + 1;
     const unsigned event = (unsigned)(atomic_load(&input_packet_state) >> 16);
+#ifdef HZ_TRACE241_BOUNDARY
+    hz_trace241_rollover(frame-1);
+#endif
     atomic_store(&input_frame_stamp, ((uint64_t)frame << 32) | event);
     if (hz_flow_enabled) flow_flip(frame);
     if (pause_enabled) pause_confirm(frame,paused);

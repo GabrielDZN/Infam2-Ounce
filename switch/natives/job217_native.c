@@ -259,7 +259,7 @@ enum { K_ID_46D0 = 0, K_ID_6740, K_ID_5E58, K_N };
 static const struct { uint32_t addr; const char* name; } k_info[K_N] = { { 0x46D0u, "0x46D0" }, { 0x6740u, "0x6740" }, { 0x5E58u, "0x5E58" } };
 static unsigned char k_spec_fail[256];                     /* the speculative float runs' failure counts (the lifted module's spu_spec_fail, kept apart) */
 enum { KD_BYPASS = 0, KD_FPCR, KD_PRE, KD_N };             /* declines: re-entered by a check run; FPCR not round-toward-zero + flush-to-zero; an entry assumption */
-typedef struct { unsigned long long calls, native, declined[KD_N], cmp, bad_reg, bad_ls, bad_all, t_n, t_nc, t_l, t_nw; } KStat;
+typedef struct { unsigned long long calls, native, hand, declined[KD_N], cmp, bad_reg, bad_ls, bad_all, t_n, t_nc, t_l, t_nw; } KStat;
 static _Thread_local KStat s_kst[K_N];
 #define K_PRE_FAIL(id) (s_kst[(id)].declined[KD_PRE]++)
 static int s_kmode = -1;                                   /* PS3_NATIVE_J217_K */
@@ -315,9 +315,42 @@ static inline int K_RANGE_OK(uint32_t b, int lo, int hi)
  * same order; the local-store accesses of an entry base + a constant through a pointer made once (no per-access mask), the speculation gate through locals, a cheaper spu_fi.
  * Default off (the kernels above run). They are included after the three base .inc files (the helpers, the 0x5E58 pool and the header macros come from there). */
 #include "job217_fast.h"
+
+/* The three vertex jitter draws have only register arithmetic between them.
+ * A later draw may select the same slot, so exchange each word immediately.
+ * Only the state vector and the last rotated quad can wait until the end. */
+static inline void j217_draw_three(spu_context* ctx, u128 draws[3])
+{
+    if (__builtin_expect((spu_ls_read128(ctx, 0x9F60u)._u32[0] >> 24) == 0, 0)) {
+        for (int i = 0; i < 3; i++) {
+            j217_model(ctx);
+            draws[i] = ctx->gpr[3];
+        }
+        return;
+    }
+    kv4 state = K_V(spu_ls_read128(ctx, 0x9E50u));
+    u128 last = spu_ls_read128(ctx, 0x9F70u);
+    for (int i = 0; i < 3; i++) {
+        const uint32_t offset = 4u * (last._u32[0] & 31u);
+        const uint32_t slot = 0x9F80u + offset;
+        last = spu_rotqby(spu_ls_read128(ctx, slot), spu_make_preferred_u32(offset));
+        draws[i] = K_U(K_V(last) & 0x3FFFFFFFu);
+        state = state * LCG_A + LCG_C;
+        const uint32_t replacement = __builtin_bswap32(state[0]);
+        memcpy(SPU_LS_BASE(ctx) + slot, &replacement, sizeof replacement);
+    }
+    spu_ls_write128(ctx, 0x9E50u, K_U(state));
+    spu_ls_write128(ctx, 0x9F70u, last);
+    ctx->gpr[3] = draws[2];
+}
+
 #include "job217_f_46D0.inc"
 #include "job217_f_6740.inc"
 #include "job217_f_5E58.inc"
+/* the hand-written kernels (PS3_J217_FAST bits 3..5; bit 6 keeps the points of an arc between frames): the same results with the loops written from what they compute, not from the SPU statements */
+#include "job217_arc.h"
+#include "job217_arc_cache.h"
+#include "job217_h_6740.inc"
 
 extern void jobmod_a8878f357356_e58a0_spu_func_000046D0(spu_context* ctx);
 extern void jobmod_a8878f357356_e58a0_spu_func_00006740(spu_context* ctx);
@@ -327,8 +360,14 @@ static const KFn k_fn[K_N] = { { k_46D0, jobmod_a8878f357356_e58a0_spu_func_0000
                                { k_5E58, jobmod_a8878f357356_e58a0_spu_func_00005E58 } };
 
 static int (*const kf_fn[K_N])(spu_context*) = { k_46D0f, k_6740f, k_5E58f };
-static unsigned s_kfast;                                   /* PS3_J217_FAST: hex mask of the kernels that run their fast variant (bit 0 0x46D0, 1 0x6740, 2 0x5E58); default 0 */
-static inline int k_native(spu_context* ctx, int id) { return ((s_kfast >> id) & 1u) ? kf_fn[id](ctx) : k_fn[id].native(ctx); }
+static int (*const kh_fn[K_N])(spu_context*) = { NULL, k_6740h, NULL };       /* the hand-written ones; NULL = none */
+static const unsigned kh_bit[K_N] = { 16u, 8u, 32u };
+static unsigned s_kfast;                                   /* PS3_J217_FAST: hex mask. Fast variants: 1 0x46D0, 2 0x6740, 4 0x5E58; hand-written: 8 0x6740; 0x40 the arc table of 8; default 0 */
+static inline int k_native(spu_context* ctx, int id)
+{
+    if ((s_kfast & kh_bit[id]) && kh_fn[id] && kh_fn[id](ctx)) { s_kst[id].hand++; return 1; }      /* a hand-written kernel that declines has changed nothing */
+    return ((s_kfast >> id) & 1u) ? kf_fn[id](ctx) : k_fn[id].native(ctx);
+}
 
 static unsigned long long s_gcmp, s_gbad;                  /* the check run's totals over all threads, printed at exit */
 #ifndef J217_K_SAMPLE
@@ -361,6 +400,10 @@ static void kstats(int id)
     fprintf(stderr, "[j217k] (this SPU thread) kernel %s: calls %llu, native %llu, declined %llu (bypass %llu, fpcr %llu, entry assumptions %llu)",
             k_info[id].name, t->calls, t->native, t->declined[KD_BYPASS] + t->declined[KD_FPCR] + t->declined[KD_PRE],
             t->declined[KD_BYPASS], t->declined[KD_FPCR], t->declined[KD_PRE]);
+    if (s_kfast & kh_bit[id]) fprintf(stderr, ", taken by the hand-written kernel %llu", t->hand);   /* runs, so a check or timing call counts more than once */
+    if (id == K_ID_6740 && s_arc_cache_on)
+        fprintf(stderr, ", arc table: lookups %llu, found %llu, stored %llu, not stored (count %llu, busy %llu)", t_arc_cache.lookups, t_arc_cache.found,
+                t_arc_cache.stored, t_arc_cache.over_count, t_arc_cache.busy);
     if (s_kmode >= 2) fprintf(stderr, ", compared %llu, differ %llu (registers %llu, local store %llu)", t->cmp, t->bad_all, t->bad_reg, t->bad_ls);
     if (t->t_n) {                                           /* the timing run: the same call, three runs in a row on the same inputs (see j217k_check) */
         const double us = k_tick_us(), n = (double)t->t_n;
@@ -470,8 +513,9 @@ static int j217k_entry(spu_context* ctx, int id)
         const char* f = getenv("PS3_NATIVE_J217_K_FN");
         if (f && f[0]) s_kfn = (unsigned)strtoul(f, NULL, 16) & ((1u << K_N) - 1u);
         const char* fa = getenv("PS3_J217_FAST");              /* hex mask of the kernels that run their fast variant (job217_f_<addr>.inc); unset / 0 = none */
-        if (fa && fa[0]) s_kfast = (unsigned)strtoul(fa, NULL, 16) & ((1u << K_N) - 1u);
-        if (s_kfast) fprintf(stderr, "[j217k] fast kernel variants (PS3_J217_FAST mask %X: bit 0 0x46D0, bit 1 0x6740, bit 2 0x5E58): %s\n", s_kfast, m ? "on" : "set, but the native kernels are off (PS3_NATIVE_J217_K=0)");
+        if (fa && fa[0]) s_kfast = (unsigned)strtoul(fa, NULL, 16) & 0x7Fu;
+        s_arc_cache_on = (s_kfast & (64u | kh_bit[K_ID_6740])) == (64u | kh_bit[K_ID_6740]);
+        if (s_kfast) fprintf(stderr, "[j217k] fast kernel variants (PS3_J217_FAST mask %X: 1 0x46D0, 2 0x6740, 4 0x5E58, 8 0x6740 hand-written, 40 its arc table): %s\n", s_kfast, m ? "on" : "set, but the native kernels are off (PS3_NATIVE_J217_K=0)");
         fprintf(stderr, "[j217k] native enemy kernels (image %d, 0x46D0 0x6740 0x5E58; mask %X): %s\n", J217_IMAGE, s_kfn,
                 m == 3 ? "on, and every 64th call of a kernel a check run against the lifted code with timing" : m == 2 ? "check run against the lifted code" : m ? "on" : "off");
         __atomic_store_n(&s_kmode, m, __ATOMIC_RELEASE);

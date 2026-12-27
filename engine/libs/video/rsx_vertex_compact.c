@@ -711,9 +711,8 @@ static inline __attribute__((always_inline)) void rsx_vertex_fetch_partial_half_
     }
 }
 
-/* Select once per span. Keeping this outside the profiled parent preserves
- * the live dock-to-tower counters on the rest of the format dispatcher. */
-static __attribute__((noinline,no_profile_instrument_function)) void rsx_vertex_fetch_fixed_half(
+/* Select once per span. */
+static __attribute__((noinline)) void rsx_vertex_fetch_fixed_half(
     const u8* base, u8* out, u32 count, u32 source_stride, u32 output_stride, u32 components)
 {
     switch (components) {

@@ -1,0 +1,147 @@
+#version 450
+/*
+ * (247g) PS3_VK_CONST_GPU: the vertex-shader constant windows, written by the GPU.
+ *
+ * One workgroup per chunk of 128 window records (rsx_const_gpu.h). It loads the chunk's snapshot of the 512 constant rows into
+ * shared memory, then walks its records in order: it applies the log entries between the previous record's log position and its
+ * own, writes the rows the record names to the window buffer, and writes the record's viewport tail beside them.
+ *
+ * Within one record's slice of the log every row appears at most once (the host diffs each window's rows against the mirror once
+ * per row), so the threads write their entries without ordering among themselves; the barriers order the records. A record's tail
+ * lies behind its rows (the host checks it), so the two never write the same word.
+ *
+ * meta words: records (8 each: log_end, window byte offset, span ref, span count, tail word offset, tail word count, 2 unused),
+ * the tail pool (16 words a record), the sparse span words, the snapshots (2048 words each), the log's row indexes, the log's
+ * values (4 words each). The region bases come in as push constants.
+ *
+ * fill_words != 0: no replay; the whole dispatch writes the poison word over the first fill_words words of the window buffer
+ * (verify mode, so that a comparison can only pass for bytes this pass wrote).
+ *
+ * Every write to the window buffer is bounded by the buffer's own length (the range the descriptor names), whatever the host
+ * list says, and every read of the list is bounded by the counts the host passes in the push constants: a record cannot name a log
+ * position past the log, more than 8 spans, or a span word past the span words. A corrupt list therefore changes what is written,
+ * never how long the dispatch runs or what it reads.
+ */
+layout(local_size_x = 128) in;
+
+layout(std430, set = 0, binding = 0) readonly buffer Meta { uint meta[]; };
+layout(std430, set = 0, binding = 1) writeonly buffer Window { uint window[]; };
+
+layout(push_constant) uniform Push {
+    uint record_count;
+    uint records_base;
+    uint tails_base;
+    uint spans_base;
+    uint snapshots_base;
+    uint log_rows_base;
+    uint log_values_base;
+    uint fill_words;
+    uint log_count;
+    uint span_words;
+} pc;
+
+const uint THREADS = 128u;
+const uint CHUNK = 128u;
+const uint ROWS = 512u;
+const uint ROW_WORDS = 4u;
+const uint SNAPSHOT_WORDS = ROWS * ROW_WORDS;
+const uint RECORD_WORDS = 8u;
+const uint TAIL_WORDS_MAX = 16u;
+const uint SPANS_MAX = 8u;
+const uint SPAN_FIRST_MASK = 0xFFFFu;
+const uint SPAN_COUNT_SHIFT = 16u;
+const uint POISON_WORD = 0xDEDEDEDEu;
+
+shared uint state[SNAPSHOT_WORDS];
+
+void sync_workgroup()
+{
+    memoryBarrierShared();
+    barrier();
+}
+
+void store_window_word(uint index, uint value)
+{
+    if (index < uint(window.length())) window[index] = value;
+}
+
+uint read_span_word(uint index)
+{
+    return index < pc.span_words ? meta[pc.spans_base + index] : 0u;
+}
+
+uint read_log_end(uint record_index)
+{
+    return min(meta[pc.records_base + record_index * RECORD_WORDS], pc.log_count);
+}
+
+void copy_span(uint window_word, uint span_first, uint span_count, uint tid)
+{
+    const uint first = min(span_first, ROWS);
+    const uint rows = min(span_count, ROWS - first);
+    const uint at = first * ROW_WORDS;
+    const uint words = rows * ROW_WORDS;
+    for (uint i = tid; i < words; i += THREADS)
+        store_window_word(window_word + at + i, state[at + i]);
+}
+
+void copy_tail(uint window_word, uint record, uint record_index, uint tid)
+{
+    const uint tail_word = meta[record + 4u];
+    const uint tail_words = min(meta[record + 5u], TAIL_WORDS_MAX);
+    const uint tail_pool = pc.tails_base + record_index * TAIL_WORDS_MAX;
+    for (uint i = tid; i < tail_words; i += THREADS)
+        store_window_word(window_word + tail_word + i, meta[tail_pool + i]);
+}
+
+void fill_with_poison()
+{
+    const uint stride = gl_NumWorkGroups.x * THREADS;
+    const uint words = min(pc.fill_words, uint(window.length()));
+    for (uint i = gl_WorkGroupID.x * THREADS + gl_LocalInvocationID.x; i < words; i += stride)
+        window[i] = POISON_WORD;
+}
+
+void main()
+{
+    if (pc.fill_words != 0u) {
+        fill_with_poison();
+        return;
+    }
+
+    const uint tid = gl_LocalInvocationID.x;
+    const uint first_record = gl_WorkGroupID.x * CHUNK;
+    const uint end_record = min(first_record + CHUNK, pc.record_count);
+    const uint snapshot = pc.snapshots_base + gl_WorkGroupID.x * SNAPSHOT_WORDS;
+
+    for (uint i = tid; i < SNAPSHOT_WORDS; i += THREADS) state[i] = meta[snapshot + i];
+    sync_workgroup();
+
+    uint applied = first_record == 0u ? 0u : read_log_end(first_record - 1u);
+    for (uint r = first_record; r < end_record; r++) {
+        const uint record = pc.records_base + r * RECORD_WORDS;
+        const uint log_end = read_log_end(r);
+        const uint window_word = meta[record + 1u] >> 2;
+        const uint ref = meta[record + 2u];
+        const uint span_count = min(meta[record + 3u], SPANS_MAX);
+
+        for (uint entry = applied + tid; entry < log_end; entry += THREADS) {
+            const uint row = meta[pc.log_rows_base + entry] & (ROWS - 1u);
+            const uint value = pc.log_values_base + entry * ROW_WORDS;
+            for (uint k = 0u; k < ROW_WORDS; k++) state[row * ROW_WORDS + k] = meta[value + k];
+        }
+        applied = log_end;
+        sync_workgroup();
+
+        if (span_count == 0u) {
+            copy_span(window_word, ref & SPAN_FIRST_MASK, ref >> SPAN_COUNT_SHIFT, tid);
+        } else {
+            for (uint s = 0u; s < span_count; s++) {
+                const uint span = read_span_word(ref + s);
+                copy_span(window_word, span & SPAN_FIRST_MASK, span >> SPAN_COUNT_SHIFT, tid);
+            }
+        }
+        copy_tail(window_word, record, r, tid);
+        sync_workgroup();
+    }
+}

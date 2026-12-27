@@ -14,14 +14,19 @@ def section(name, first, last):
 gpu = 'vk_edge_gpu.inc'
 backend = 'rsx_vulkan_backend.c'
 src = r"""
+#undef NDEBUG
 #include <assert.h>
 #include <string.h>
 #include <vulkan/vulkan.h>
 #include "rsx_draw_engine.h"
 #include "rsx_edge_decode.h"
+#include "rsx_gpu_vertices.h"
+#include "vk_staging_copy.h"
 #define VK_FIF_MAX 2
 typedef struct { void* ptr; VkBuffer buf; VkDeviceSize size; int coherent; } vk_buffer;
 static unsigned s_fif_cur;
+static struct { int verify, stream; } s_fdb;
+static struct { int on; } s_fdc;
 #define vk_batch_on() 1
 #define vk_batch_shadow() 1
 """
@@ -45,7 +50,154 @@ src+=section(gpu,'static u8* vk_eg_reserve_source','/* The frame slot\'s vertex 
 src+=section(gpu,'static int vk_eg_complete_rows','/* The frame slot\'s command buffer')
 src+=section(backend,'static inline void vk_edge_host_slots','enum { VK_VERTEX_ARENA_BASE')
 src+=r"""
+#include "vk_edge_reuse.inc"
 static u32 jobs[RSX_EDGE_JOB_WORDS + (5u<<18)], groups[32];
+static void check_position_queue(void)
+{
+    u8 destination[2*65*16], source[65*16]={0};
+    rsx_be_edge_job job={.hdr=0,.v0=3,.count=65,.spec={0x30u}};
+    u32 original[8], original_groups[4];
+    for (unsigned compact=0;compact<=1;compact++) for (unsigned mode=0;mode<=2;mode++) {
+        memset(&s_vkeg,0,sizeof s_vkeg);
+        memset(jobs,0xb7,16*sizeof(u32));
+        memset(groups,0xb7,sizeof groups);
+        s_vkeg.on=s_vkeg.skip_owned_rows=1;
+        s_vkeg.pair=compact;
+        s_vkeg.reuse_mode=mode;
+        s_batch.varena.ptr=destination;
+        s_batch.varena.size=s_vkeg.max_range=sizeof destination;
+        vk_eg_slot* slot=&s_vkeg.s[0];
+        slot->jobs.ptr=jobs;
+        slot->grp.ptr=groups;
+        for (u32 draw=0;draw<2;draw++) {
+            assert(vk_eng_edge_jobs(NULL,&job,1));
+            s_vkeg.take=s_vkeg.npend;
+            s_vkeg.npend=0;
+            const VkDeviceSize voff=draw*sizeof source;
+            assert(vk_stage_draw_vertices(source,voff,65,16,sizeof source)==(mode==1 ? 0 : voff));
+        }
+        assert(slot->nj==(mode==1 ? 1u : 2u) && slot->ng==2*slot->nj);
+        assert(s_vkeg.draws==2 && !s_vkeg.dropped && !s_vkeg.reuse.different);
+        assert(s_vkeg.reuse.reused==(mode==1) && s_vkeg.reuse.checked==(mode==2));
+        const size_t group_bytes=(compact ? 2 : 4)*sizeof(u32);
+        if (!mode) {
+            memcpy(original,jobs,sizeof original);
+            memcpy(original_groups,groups,group_bytes);
+        } else {
+            assert(!memcmp(original,jobs,sizeof original));
+            assert(!memcmp(original_groups,groups,group_bytes));
+        }
+    }
+    enum { STALE, COLLISION, EXTRA_DECODE, TRIALS };
+    vk_eg_slot* slot=&s_vkeg.s[0];
+    s_vkeg.reuse_mode=VK_EG_REUSE;
+    slot->nj=slot->ng=0;
+    job.hdr=128;
+    job.v0=0;
+    const rsx_be_edge_job other={.hdr=161304,.v0=2216,.count=65,.spec={0x30u}};
+    const u32 h1=vk_eg_position_hash(&job),h2=vk_eg_position_hash(&other);
+    assert(vk_eg_position_hint(h1,0)==vk_eg_position_hint(h2,0) && !((h1^h2)&(VK_EG_HINTS-1u)));
+    for (unsigned trial=0;trial<TRIALS;trial++) {
+        slot->nj=slot->ng=0;
+        const vk_eg_reuse_stats before=s_vkeg.reuse;
+        s_vkeg.pend[0]=job;
+        s_vkeg.take=1;
+        assert(vk_stage_draw_vertices(source,0,65,16,sizeof source)==0);
+        assert(s_vkeg.reuse.candidates==before.candidates+1 && slot->nj==1);
+        assert(slot->positions.recent[h1&(VK_EG_HINTS-1u)]==vk_eg_position_hint(h1,0));
+        if (trial==STALE) slot->nj=slot->ng=0;
+        s_vkeg.pend[0]=trial==COLLISION ? other : job;
+        if (trial==EXTRA_DECODE) s_vkeg.pend[0].decode=1;
+        s_vkeg.take=1;
+        const VkDeviceSize result=vk_stage_draw_vertices(source,sizeof source,65,16,sizeof source);
+        assert(s_vkeg.reuse.candidates==before.candidates+1+(trial!=EXTRA_DECODE));
+        assert(result==sizeof source);
+        assert(s_vkeg.reuse.matches==before.matches && s_vkeg.reuse.reused==before.reused);
+        assert(slot->nj==(trial==STALE ? 1u : 2u));
+    }
+    memset(&s_vkeg,0,sizeof s_vkeg);
+    memset(&s_batch,0,sizeof s_batch);
+    memset(jobs,0,sizeof jobs);
+    memset(groups,0,sizeof groups);
+}
+static void check_dual_rejections(void)
+{
+    assert(!vk_eg_dual_setting(NULL) && !vk_eg_dual_setting("") && !vk_eg_dual_setting("0"));
+    assert(!vk_eg_dual_setting(" 1") && !vk_eg_dual_setting("10") && !vk_eg_dual_setting("3"));
+    assert(vk_eg_dual_setting("1")==VK_EG_DUAL_MERGE && vk_eg_dual_setting("2")==VK_EG_DUAL_CHECK);
+    const u32 p[]={128,0,65,0,16,0x30,0,0}, m[]={128,0,65,1040,48,0x30,0x153,0x254};
+    u32 a[8],b[8],original[8];
+    enum { UNALIGNED, REVERSED, OVERLAP, FIRST, COUNT, FULL, NARROW, WIDE, MARKED, COLLISION, LIMIT, CASES };
+    for (unsigned test=0;test<CASES;test++) {
+        memcpy(a,p,sizeof p);
+        memcpy(b,m,sizeof m);
+        switch(test) {
+            case UNALIGNED: b[3]+=4; break;
+            case REVERSED: a[3]=8192; break;
+            case OVERLAP: b[3]-=16; break;
+            case FIRST: a[1]=b[1]=65536; break;
+            case COUNT: a[2]=b[2]=65536; b[3]=65536u*16u; break;
+            case FULL: memcpy(a,m,sizeof m); a[3]=0; b[3]=65*48; break;
+            case NARROW: b[4]=16; break;
+            case WIDE: b[4]=112; break;
+            case MARKED: assert(vk_eg_dual_encode(a,b,4160)); b[3]=8192; break;
+            case COLLISION: b[0]=161304; b[1]=2216; break;
+        }
+        memcpy(original,a,sizeof a);
+        assert(!vk_eg_dual_encode(a,b,test==LIMIT?4159u:UINT32_MAX));
+        assert(!memcmp(original,a,sizeof a));
+    }
+}
+static void check_dual_outputs(void)
+{
+    enum { ROWS=65, POSITION=ROWS*16, MATERIAL=ROWS*80, START=65552 };
+    static u8 destination[START+POSITION+MATERIAL], source[MATERIAL];
+    memset(source,0x39,sizeof source);
+    const rsx_be_edge_job p={.hdr=128,.v0=7,.count=ROWS,.spec={0x30u}};
+    const rsx_be_edge_job m={.hdr=128,.v0=7,.count=ROWS,.spec={0x30u,0x153u,0x454u}};
+    for (unsigned compact=0;compact<=1;compact++) for (unsigned mode=0;mode<=2;mode++)
+        for (unsigned pos_first=0;pos_first<=1;pos_first++) {
+            memset(&s_vkeg,0,sizeof s_vkeg);
+            memset(&s_batch,0,sizeof s_batch);
+            memset(destination,0xee,sizeof destination);
+            vk_eg_slot* slot=&s_vkeg.s[0];
+            slot->jobs.ptr=jobs;
+            slot->grp.ptr=groups;
+            s_batch.varena.ptr=destination;
+            s_batch.varena.size=s_vkeg.max_range=sizeof destination;
+            s_vkeg.on=s_vkeg.skip_owned_rows=s_batch.edge_partial.enabled=1;
+            s_vkeg.dual_mode=mode;
+            s_vkeg.pair=compact;
+            const u32 po=START+(pos_first?0:MATERIAL), mo=START+(pos_first?POSITION:0);
+            for (unsigned draw=0;draw<2;draw++) {
+                const int narrow=pos_first!=draw;
+                const u32 off=narrow?po:mo, stride=narrow?16:80;
+                assert(vk_eng_edge_jobs(NULL,narrow?&p:&m,1));
+                s_vkeg.take=s_vkeg.npend;
+                s_vkeg.npend=0;
+                assert(vk_stage_draw_vertices(source,off,ROWS,stride,stride*ROWS)==off);
+            }
+            assert(slot->nj==(mode==1?1u:2u) && slot->ng==2*slot->nj);
+            assert(s_vkeg.dual.checked==(mode==2) && s_vkeg.dual.merged==(mode==1));
+            assert(!s_vkeg.dual.different && s_vkeg.dual.pairs==(mode!=0));
+            assert(s_vkeg.rows_skipped==1 && s_batch.edge_partial.draws==1 && !s_batch.edge_partial.fallback);
+            for (unsigned i=0;i<MATERIAL;i++)
+                assert(destination[mo+i]==(i%80>=32 && i%80<64?0x39:0xee));
+            for (unsigned i=0;i<POSITION;i++) assert(destination[po+i]==0xee);
+            if (mode==1) {
+                const u32 expected[]={128,7u|(po<<16u),ROWS|(po&0xffff0000u),mo+1u,80,0x30,0x153,0x454};
+                assert(!memcmp(jobs,expected,sizeof expected));
+            } else {
+                const u32* position=jobs+(pos_first?0:8);
+                const u32* material=jobs+(pos_first?8:0);
+                assert(position[3]==po && position[4]==16 && material[3]==mo && material[4]==80);
+            }
+        }
+    memset(&s_vkeg,0,sizeof s_vkeg);
+    memset(&s_batch,0,sizeof s_batch);
+    memset(jobs,0,sizeof jobs);
+    memset(groups,0,sizeof groups);
+}
 static void check_stream_capacity(void)
 {
     vk_eg_slot slot={0};
@@ -229,6 +381,9 @@ static void check_half_pair(u32 pitch, u32 count)
 }
 int main(void)
 {
+    check_position_queue();
+    check_dual_rejections();
+    check_dual_outputs();
     check_paired();
     check_half_pair(10,3); check_half_pair(10,2);
     check_half_pair(14,3); check_half_pair(14,2);

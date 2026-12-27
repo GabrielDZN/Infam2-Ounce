@@ -8,7 +8,7 @@
  *   test_k223 bench <dir> <passes> [maxfiles]            time of the lifted function and of the native over the captured states
  *   test_k223 check <dir> <maxfiles>                     the native's own check run (PS3_NATIVE_EDGE_REST=2) through k_entry on the states
  *
- * KERNEL=<hex address> selects the function. Compared after each call: r0, r1, r3, r80..r127 (the ABI-visible registers), the whole 256 KB local
+ * KERNEL=<hex address> selects the function; LEAN=1 runs its lean variant (the generated function compiled with K_LEAN 1). Compared after each call: r0, r1, r3, r80..r127 (the ABI-visible registers), the whole 256 KB local
  * store, pc. A native that declines must have changed nothing at all (every register, the store). The reference is the lifted function closure of
  * the module with no hook (mkref.py), compiled with a read log for the fuzzer. x86-64 AVX2, MXCSR round-to-zero + flush-to-zero as the Switch's FPCR. */
 #define _GNU_SOURCE
@@ -57,6 +57,22 @@ int g_rl_n, g_rl_on;
 
 #include "edge223_rest.inc"
 
+/* The command block recorder (edge223_cmd.h) replaces the lifted callee 0x6A40. For a table format that callee takes two computed jumps through the
+ * trampoline, one after the other: its stride selector (0x83C8) and then its layout block. A run in which the recorder took the call has that one pair of
+ * dispatches fewer, and nothing else. */
+static unsigned long long edge_cmd_native_calls(void) { edge_cmd_stat total; edge_cmd_total_stat(&total); return total.native; }
+static void drop_dispatch_pair_of_replaced_callee(void)
+{
+    static const uint32_t pairs[][2] = { { 0x844C, 0x6DDC }, { 0x8444, 0x6CC4 }, { 0x843C, 0x6C20 }, { 0x843C, 0x6D3C }, { 0x8434, 0x6BF4 } };
+    for (int i = 0; i + 1 < s_refdispn; i++)
+        for (size_t k = 0; k < sizeof pairs / sizeof pairs[0]; k++)
+            if (s_refdisp[i] == pairs[k][0] && s_refdisp[i + 1] == pairs[k][1]) {
+                memmove(&s_refdisp[i], &s_refdisp[i + 2], sizeof(uint32_t) * (size_t)(s_refdispn - i - 2));
+                s_refdispn -= 2;
+                return;
+            }
+}
+
 static int g_id = 0;
 static const char* g_pfx;
 static char g_pfxbuf[16];
@@ -76,6 +92,8 @@ static spu_context* alloc_ctx(void)
 static int g_bail = 0;       /* BAIL=1: stop_request set, every const branch-indirect takes the lifted trampoline (the bail-out path) */
 static int g_event = 0;      /* EVENT=1: an event is pending and enabled, so every bie (interrupt enable) takes the trampoline, every bid does not */
 static int g_scrub = 1;      /* SCRUB=0: leave the dead stack below r1 as it was captured */
+static int g_lean = 0;       /* LEAN=1: run the lean variant of the generated function (K_LEAN 1: in-place call outs) instead of the plain one */
+#define K_DRIVER(id) (g_lean && k_fn[id].lean ? k_fn[id].lean : k_fn[id].native)
 static void copy_ctx(spu_context* d, const spu_context* s) { memcpy(d, s, sizeof *d); d->ls = d->ls_store; }
 static void scenario(spu_context* c)
 {
@@ -202,8 +220,10 @@ static void run_one(const spu_context* orig, spu_context* a, spu_context* b, Tal
     int took;
     if (sigsetjmp(s_jb, 1)) { disarm(); t->cases++; t->differ++; fprintf(stderr, "%s: the native ran past the time limit where the lifted run finished\n", tag); return; }
     arm(1500);
-    took = k_fn[g_id].native(a);
+    const unsigned long long cmd_native_before = edge_cmd_native_calls();
+    took = K_DRIVER(g_id)(a);
     disarm();
+    if (edge_cmd_native_calls() != cmd_native_before) drop_dispatch_pair_of_replaced_callee();
     t->cases++; t->kinds[kind & 7]++;
     if (g_halted || g_badbr || g_stopped) { t->differ++; fprintf(stderr, "%s: the native halted / stopped / branched nowhere where the lifted run did not\n", tag); return; }
     if (!took) {
@@ -244,6 +264,7 @@ int main(int argc, char** argv)
     g_bail = getenv("BAIL") && getenv("BAIL")[0] == '1';
     g_event = getenv("EVENT") && getenv("EVENT")[0] == '1';
     g_scrub = !(getenv("SCRUB") && getenv("SCRUB")[0] == '0');
+    g_lean = getenv("LEAN") && getenv("LEAN")[0] == '1';
     if (getenv("MATCHED")) { for (const char* m = getenv("MATCHED"); *m; ) { char* e; const long v = strtol(m, &e, 10); if (e == m) break; if (v >= 0 && v < 64) g_matched |= 1ull << v; m = *e == ',' ? e + 1 : e; } }
     const char* kn = getenv("KERNEL");
     if (!kn) { fprintf(stderr, "set KERNEL=<hex address>\n"); return 2; }
@@ -350,7 +371,7 @@ int main(int argc, char** argv)
         for (int p = 0; p < passes; p++) {
             for (int i = 0; i < nf; i++) {
                 copy_ctx(a, st[i]); double t0 = now_s(); g_ref(a); tl += now_s() - t0;
-                copy_ctx(a, st[i]); t0 = now_s(); const int r = k_fn[g_id].native(a); tn += now_s() - t0; took += r;
+                copy_ctx(a, st[i]); t0 = now_s(); const int r = K_DRIVER(g_id)(a); tn += now_s() - t0; took += r;
                 n++;
             }
         }

@@ -486,6 +486,8 @@ const rsx_draw_backend* rsx_replay_wrap(const rsx_draw_backend* real)
     RR_SET(draw) RR_SET(draw_vbuf) RR_SET(draw_vbuf_ib) RR_SET(draw_vbuf_ib_again)
     RR_SET(clear_color) RR_SET(clear_depth_stencil)
 #undef RR_SET
+    s_rrp.be.draw_again = NULL;   /* the engine refuses the streamed short tail while a replay records */
+    s_rrp.be.draw_vertices_ib_again = NULL;
     s_rrp.attached = 1;
     if (!s_rrp.final_registered) { s_rrp.final_registered = 1; atexit(rr_final); }
     return &s_rrp.be;

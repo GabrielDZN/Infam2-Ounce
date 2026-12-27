@@ -11,12 +11,14 @@ import subprocess
 import sys
 
 spu = sys.argv[1]
+generator = os.path.join(os.path.dirname(os.path.abspath(__file__)), "generate_natives.py")
+subprocess.run([sys.executable, "-IB", generator, spu], check=True)
 want = {   # module -> the hooks (spu_native_entry) its lift must carry
-    "jobmod_3af9ed8fe0d4_e14ff0": ["0x12C60u"],
+    "jobmod_3af9ed8fe0d4_e14ff0": ["0x12C60u", "0x139E8u", "0x69B0u"],
     "jobmod_d0d15ec83992_ea2a0": ["0xD0A8u", "0xA3C8u", "0xA798u", "0x4448u", "0x99E8u", "0xC7B8u",
                                   "0x5740u",    # 2026-11-27: + the per-segment driver (natives/spu/edge223_rest)
                                   "0x4DF8u",    # 2026-11-27: + the per-segment prefetch (same generator, bit 1 of PS3_NATIVE_EDGE_REST_FN)
-                                  "0x9780u", "0x9950u", "0x41F8u"],   # 2026-12-05: + the GPU skinning's (natives/spu/edge223_gpu.h)
+                                  "0x9780u", "0x9950u", "0x41F8u", "0x5428u", "0x5FD0u", "0x61D8u"],   # 2026-12-05: + the GPU skinning's (natives/spu/edge223_gpu.h)
     "jobmod_867e5d2348b3_e2898": ["0x4358u", "0x698Cu"],
     "jobmod_7393701cbd39_e1390": ["0x4030u"],
     "jobmod_867e48f161e0_e10e8": ["0x4030u"],
@@ -92,6 +94,9 @@ for mode, module, image, what in (
         ("biquad", "relocmod_00907980", 319, "the biquad filter bank, function 0x30 (aud_biquad_native.c)"),
         ("flt4", "relocmod_008f4300", 312, "the four-state filter, function 0x30 (aud_flt4_native.c)"),
         ("gain", "relocmod_00905b00", 318, "the channel gain curve, the float block at loc_00001328 of function 0x30 (aud_gain_native.c)"),
+        ("gain2", "relocmod_00905b00", 318, "the second gain curve copy, the block at loc_00000D68 of function 0x30 (aud_gain_native.c)"),
+        ("gain408", "relocmod_00905b00", 318, "the check run's pass counter of the third copy at loc_00000408 (aud_gain_native.c)"),
+        ("pcm16", "relocmod_008eb580", 306, "the PCM16 to float loop at loc_00000168 (aud_pcm16.h, part of aud_gain_native.c)"),
         ("allpass", "relocmod_0090ce80", 322, "the two all-pass loops of the reverb at loc_00003428 / loc_00003278 of function 0x16D8 (aud_allpass_native.c)"),
         ("noreverb", "relocmod_0090ce80", 322, "the PS3_AUD_NOREVERB skip before the no-frames test of function 0x16D8 (aud_noreverb_skip in aud_fdn_native.c)"),
         ("tabmul", "relocmod_008f7300", 314, "the table-gain loop at loc_00002568 of function 0x2320 (aud_tabmul_native.c)"),

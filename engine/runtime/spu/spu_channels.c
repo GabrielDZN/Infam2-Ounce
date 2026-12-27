@@ -701,6 +701,7 @@ int spu_run_with_halt(void (*entry)(spu_context*), spu_context* ctx)
               fflush(stderr); } }
         SPU_DRAIN(ctx);
     }
+    if (__builtin_expect(g_spu_run_end_hook != 0, 0)) g_spu_run_end_hook(ctx->ls);
     spu_float_mode_leave(float_outer);
     yz_lockstep_unregister(ctx);   /* leave the ring; hand the token onward */
     s_spu_halt_armed = outer_armed;
@@ -2719,7 +2720,7 @@ static int spu_ch_spin(spu_context* ctx, uint32_t channel)
 }
 
 /* The re-poll of a sleeping wait, in ms (the safety net under every wake). Never changed in a title build; the lock-line stress test
- * (codex-work/2026-11-27/spu-atomic/host/atom_stress.c) sets it very large so that a wake that is not delivered is a hang it can see
+ * sets it very large so that a wake that is not delivered is a hang it can see
  * instead of a 10 ms delay. */
 #ifndef PS3_CH_POLL_MS
 #define PS3_CH_POLL_MS 10
@@ -4088,6 +4089,7 @@ static inline int ovl_cannot_match(uint32_t ea, const uint8_t* ls, uint32_t lsa,
     return 1;
 }
 
+#include "spu_edge_get_log.inc"
 static void spu_overlay_note_get_full(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint32_t size);
 static void ovl_candidates(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint32_t lsa, uint32_t size);
 static int  ovl_evict_walk(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint32_t lsa, uint32_t size, int fastscan);
@@ -4246,6 +4248,7 @@ static __attribute__((noinline, cold)) int spu_ovl_fast_init(void)
 
 void spu_overlay_note_get(spu_context* ctx, uint32_t ea, const uint8_t* ls, uint32_t size)
 {
+    if (__builtin_expect(__atomic_load_n(&g_spu_edge_get_image, __ATOMIC_RELAXED) != 0, 0)) spu_edge_get_note(ctx, ea, ls, size);
     if (__builtin_expect(__atomic_load_n(&s_ovl_quick, __ATOMIC_RELAXED) > 0, 1) && ovl_quick_none(ctx, ea, ls, size)) return;
     spu_overlay_note_get_slow(ctx, ea, ls, size);
 }

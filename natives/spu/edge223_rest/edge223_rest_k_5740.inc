@@ -128,8 +128,19 @@ extern void jobmod_d0d15ec83992_ea2a0_spu_func_0000D0A8(spu_context* ctx);
 #define edge_probe_note_blend() ((void)0)
 #define edge_probe_segment_end() ((void)0)
 #endif
+#ifndef K254_OPEN /* k254 */
+#define K254_FLAG() 0 /* k254 */
+#define K254_OPEN(flag) ((void)0) /* k254 */
+#define K254_CLOSE(flag, slot) ((void)0) /* k254 */
+#define K254_INNER_BEGIN(flag) ((void)0) /* k254 */
+#define K254_INNER_END(flag, slot) ((void)0) /* k254 */
+#endif /* k254 */
+#ifndef K_LEAN /* k254 */
+#define K_LEAN 0 /* k254 */
+#endif /* k254 */
 static int k_5740(spu_context* ctx)
 {
+    const int __attribute__((unused)) k_trace = K254_FLAG(); /* k254 */
     u128 R[128];
     u128 __attribute__((unused)) L10_1, L11_4, L12_3, L13_5, L14_6, L15_20, L18_15, L19_17, L20_18, L26_16, L30_23, L45_13;
     u128 __attribute__((unused)) L4_26, L50_14, L50_9, L53_12, L54_24, L5_10, L5_11, L5_27, L60_8, L61_7, L67_19, L6_25;
@@ -808,6 +819,7 @@ c1_ret:;
     K_VER_S(R[5], E_r7, 0x00000000U, "n325");
 #endif
     R[0] = spu_link(0x5898);
+    K254_OPEN(k_trace); /* k254 */
     {   /* call out to the lifted function 0x4448 (it, or the native hooked at its head): its registers go through the context */
         ctx->gpr[0] = R[0];
         ctx->gpr[1] = R[1];
@@ -877,7 +889,9 @@ c1_ret:;
         ctx->gpr[126] = R[126];
         ctx->gpr[127] = R[127];
         const int32_t si_c = (int32_t)ctx->image_id;
+        K254_INNER_BEGIN(k_trace); /* k254 */
         ctx->host_depth++; jobmod_d0d15ec83992_ea2a0_spu_func_00004448(ctx); spu_drain_call(ctx, 0x5898); ctx->host_depth--; spu_img_restore(ctx, si_c);
+        K254_INNER_END(k_trace, EDGE254_DECODE); /* k254 */
         R[0] = ctx->gpr[0];
         R[1] = ctx->gpr[1];
         R[6] = ctx->gpr[6];
@@ -936,6 +950,7 @@ c1_ret:;
         R[119] = ctx->gpr[119];
         R[120] = ctx->gpr[120];
     }
+    K254_CLOSE(k_trace, EDGE254_DECODE); /* k254 */
     R[2] = spu_il(1);
 #ifdef K_VERIFY
     K_VER_C(R[2], 0x00000001U, 0x00000001U, 0x00000001U, 0x00000001U, "n328");
@@ -1030,8 +1045,10 @@ loc_000058B0:;
     }
 loc_000058B8:;
     spu_wrch(ctx, MFC_WrTagMask, R[4]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_WrTagUpdate, R[5]);
     R[8] = spu_rdch(ctx, MFC_RdTagStat);
+    K254_CLOSE(k_trace, EDGE254_TAG_WAIT); /* k254 */
     R[6] = spu_ila(0x58D0);
 #ifdef K_VERIFY
     K_VER_C(R[6], 0x000058D0U, 0x000058D0U, 0x000058D0U, 0x000058D0U, "n339");
@@ -1129,6 +1146,26 @@ loc_000058D0:;
     R[4] = spu_shlqbyi(R[82], 0);
     R[5] = spu_ori(R[81], 0);
     R[0] = spu_link(0x5900);
+#if K_LEAN /* k254 */
+    {   /* the bone palette transform (0x5490) in place: its lifted statements over locals, no register round trip through the context */ /* k254 */
+        EdgeBonesRegs k_bones; /* k254 */
+        K254_OPEN(k_trace); /* k254 */
+        K254_INNER_BEGIN(k_trace); /* k254 */
+        edge_bones_5490_run(ctx, R[4], R[5], &k_bones); /* k254 */
+        K254_INNER_END(k_trace, EDGE254_BONES); /* k254 */
+        R[10] = k_bones.r10; /* k254 */
+        R[12] = k_bones.r12; /* k254 */
+        R[13] = k_bones.r13; /* k254 */
+        R[14] = k_bones.r14; /* k254 */
+        R[15] = k_bones.r15; /* k254 */
+        R[16] = k_bones.r16; /* k254 */
+        R[17] = k_bones.r17; /* k254 */
+        R[18] = k_bones.r18; /* k254 */
+        R[19] = k_bones.r19; /* k254 */
+        K254_CLOSE(k_trace, EDGE254_BONES); /* k254 */
+    } /* k254 */
+#else /* k254 */
+    K254_OPEN(k_trace); /* k254 */
     {   /* call out to the lifted function 0x5490 (it, or the native hooked at its head): its registers go through the context */
         ctx->gpr[0] = R[0];
         ctx->gpr[1] = R[1];
@@ -1192,7 +1229,9 @@ loc_000058D0:;
         ctx->gpr[126] = R[126];
         ctx->gpr[127] = R[127];
         const int32_t si_c = (int32_t)ctx->image_id;
+        K254_INNER_BEGIN(k_trace); /* k254 */
         ctx->host_depth++; jobmod_d0d15ec83992_ea2a0_spu_func_00005490(ctx); spu_drain_call(ctx, 0x5900); ctx->host_depth--; spu_img_restore(ctx, si_c);
+        K254_INNER_END(k_trace, EDGE254_BONES); /* k254 */
         R[10] = ctx->gpr[10];
         R[12] = ctx->gpr[12];
         R[13] = ctx->gpr[13];
@@ -1203,6 +1242,8 @@ loc_000058D0:;
         R[18] = ctx->gpr[18];
         R[19] = ctx->gpr[19];
     }
+    K254_CLOSE(k_trace, EDGE254_BONES); /* k254 */
+#endif /* k254 */
     R[67] = spu_ila(0xFFFF);
 #ifdef K_VERIFY
     K_VER_C(R[67], 0x0000FFFFU, 0x0000FFFFU, 0x0000FFFFU, 0x0000FFFFU, "n354");
@@ -1249,6 +1290,7 @@ loc_000058D0:;
     L5_11 = spu_addx(R[50], R[51], L5_10);
     R[5] = spu_rotmi(L5_11, -5);
     R[0] = spu_link(0x5980);
+    K254_OPEN(k_trace); /* k254 */
     {   /* call out to the lifted function 0xD0A8 (it, or the native hooked at its head): its registers go through the context */
         ctx->gpr[0] = R[0];
         ctx->gpr[1] = R[1];
@@ -1314,7 +1356,9 @@ loc_000058D0:;
         ctx->gpr[126] = R[126];
         ctx->gpr[127] = R[127];
         const int32_t si_c = (int32_t)ctx->image_id;
+        K254_INNER_BEGIN(k_trace); /* k254 */
         ctx->host_depth++; jobmod_d0d15ec83992_ea2a0_spu_func_0000D0A8(ctx); spu_drain_call(ctx, 0x5980); ctx->host_depth--; spu_img_restore(ctx, si_c);
+        K254_INNER_END(k_trace, EDGE254_SKIN); /* k254 */
         R[1] = ctx->gpr[1];
         R[10] = ctx->gpr[10];
         R[12] = ctx->gpr[12];
@@ -1353,6 +1397,7 @@ loc_000058D0:;
         R[106] = ctx->gpr[106];
         R[107] = ctx->gpr[107];
     }
+    K254_CLOSE(k_trace, EDGE254_SKIN); /* k254 */
 loc_00005980:;
     R[73] = spu_ls_read128(ctx, R[85]._u32[0] + 0x10);
     R[3] = spu_rotqbyi(R[73], 6);
@@ -1380,6 +1425,7 @@ c5_ret:;
     R[4] = spu_ori(R[3], 0);
     R[3] = spu_shlqbyi(R[84], 0);
     R[0] = spu_link(0x59A8);
+    K254_OPEN(k_trace); /* k254 */
     {   /* call out to the lifted function 0x41F8 (it, or the native hooked at its head): its registers go through the context */
         ctx->gpr[0] = R[0];
         ctx->gpr[1] = R[1];
@@ -1445,7 +1491,9 @@ c5_ret:;
         ctx->gpr[126] = R[126];
         ctx->gpr[127] = R[127];
         const int32_t si_c = (int32_t)ctx->image_id;
+        K254_INNER_BEGIN(k_trace); /* k254 */
         ctx->host_depth++; jobmod_d0d15ec83992_ea2a0_spu_func_000041F8(ctx); spu_drain_call(ctx, 0x59A8); ctx->host_depth--; spu_img_restore(ctx, si_c);
+        K254_INNER_END(k_trace, EDGE254_BLEND); /* k254 */
         R[1] = ctx->gpr[1];
         R[8] = ctx->gpr[8];
         R[10] = ctx->gpr[10];
@@ -1462,6 +1510,7 @@ c5_ret:;
         R[81] = ctx->gpr[81];
         R[82] = ctx->gpr[82];
     }
+    K254_CLOSE(k_trace, EDGE254_BLEND); /* k254 */
 loc_000059A8:;
     R[88] = spu_il(8);
 #ifdef K_VERIFY
@@ -1472,6 +1521,7 @@ loc_000059A8:;
     R[76] = spu_ls_read128(ctx, R[81]._u32[0] + R[88]._u32[0]);
     R[4] = spu_rotqby(R[76], R[77]);
     R[0] = spu_link(0x59C0);
+    K254_OPEN(k_trace); /* k254 */
     {   /* call out to the lifted function 0xD030 (it, or the native hooked at its head): its registers go through the context */
         ctx->gpr[0] = R[0];
         ctx->gpr[1] = R[1];
@@ -1537,7 +1587,9 @@ loc_000059A8:;
         ctx->gpr[126] = R[126];
         ctx->gpr[127] = R[127];
         const int32_t si_c = (int32_t)ctx->image_id;
+        K254_INNER_BEGIN(k_trace); /* k254 */
         ctx->host_depth++; jobmod_d0d15ec83992_ea2a0_spu_func_0000D030(ctx); spu_drain_call(ctx, 0x59C0); ctx->host_depth--; spu_img_restore(ctx, si_c);
+        K254_INNER_END(k_trace, EDGE254_INDEX); /* k254 */
         R[1] = ctx->gpr[1];
         R[8] = ctx->gpr[8];
         R[10] = ctx->gpr[10];
@@ -1553,6 +1605,7 @@ loc_000059A8:;
         R[80] = ctx->gpr[80];
         R[81] = ctx->gpr[81];
     }
+    K254_CLOSE(k_trace, EDGE254_INDEX); /* k254 */
     R[5] = spu_il(0);
 #ifdef K_VERIFY
     K_VER_C(R[5], 0x00000000U, 0x00000000U, 0x00000000U, 0x00000000U, "n418");
@@ -1566,6 +1619,7 @@ loc_000059A8:;
     R[74] = spu_rotqbyi(R[75], 7);
     R[4] = spu_andi(R[74], 255);
     R[0] = spu_link(0x59F0);
+    K254_OPEN(k_trace); /* k254 */
     {   /* call out to the lifted function 0xA798 (it, or the native hooked at its head): its registers go through the context */
         ctx->gpr[0] = R[0];
         ctx->gpr[1] = R[1];
@@ -1632,7 +1686,9 @@ loc_000059A8:;
         ctx->gpr[126] = R[126];
         ctx->gpr[127] = R[127];
         const int32_t si_c = (int32_t)ctx->image_id;
+        K254_INNER_BEGIN(k_trace); /* k254 */
         ctx->host_depth++; jobmod_d0d15ec83992_ea2a0_spu_func_0000A798(ctx); spu_drain_call(ctx, 0x59F0); ctx->host_depth--; spu_img_restore(ctx, si_c);
+        K254_INNER_END(k_trace, EDGE254_A798); /* k254 */
         R[1] = ctx->gpr[1];
         R[3] = ctx->gpr[3];
         R[8] = ctx->gpr[8];
@@ -1641,6 +1697,7 @@ loc_000059A8:;
         R[80] = ctx->gpr[80];
         R[81] = ctx->gpr[81];
     }
+    K254_CLOSE(k_trace, EDGE254_A798); /* k254 */
     R[82] = spu_ori(R[3], 0);
     if (R[3]._u32[0] == 0) goto loc_00005A50;
     R[4] = spu_ori(R[3], 0);
@@ -1659,6 +1716,81 @@ loc_000059A8:;
     R[12] = spu_rotqbyi(R[13], 1);
     R[4] = spu_andi(R[12], 255);
     R[0] = spu_link(0x6E40);
+#if K_LEAN /* k254 */
+    {   /* the vertex format stride (0x83C8) in place; a case the in-place form does not model runs the call out */ /* k254 */
+        u128 k_format; /* k254 */
+        K254_OPEN(k_trace); /* k254 */
+        K254_INNER_BEGIN(k_trace); /* k254 */
+        const int k_format_done = edge_format_83C8_run(ctx, R[0], R[3], R[4], &k_format); /* k254 */
+        K254_INNER_END(k_trace, EDGE254_FORMAT); /* k254 */
+        if (k_format_done) { /* k254 */
+            R[3] = k_format; /* k254 */
+        } else /* k254 */
+        {   /* call out to the lifted function 0x83C8 (it, or the native hooked at its head): its registers go through the context */ /* k254 */
+            ctx->gpr[0] = R[0]; /* k254 */
+            ctx->gpr[1] = R[1]; /* k254 */
+            ctx->gpr[3] = R[3]; /* k254 */
+            ctx->gpr[4] = R[4]; /* k254 */
+            ctx->gpr[8] = R[8]; /* k254 */
+            ctx->gpr[10] = R[10]; /* k254 */
+            ctx->gpr[80] = R[80]; /* k254 */
+            ctx->gpr[81] = R[81]; /* k254 */
+            ctx->gpr[82] = R[82]; /* k254 */
+            ctx->gpr[83] = R[83]; /* k254 */
+            ctx->gpr[84] = R[84]; /* k254 */
+            ctx->gpr[85] = R[85]; /* k254 */
+            ctx->gpr[86] = R[86]; /* k254 */
+            ctx->gpr[87] = R[87]; /* k254 */
+            ctx->gpr[88] = R[88]; /* k254 */
+            ctx->gpr[89] = R[89]; /* k254 */
+            ctx->gpr[90] = R[90]; /* k254 */
+            ctx->gpr[91] = R[91]; /* k254 */
+            ctx->gpr[92] = R[92]; /* k254 */
+            ctx->gpr[93] = R[93]; /* k254 */
+            ctx->gpr[94] = R[94]; /* k254 */
+            ctx->gpr[95] = R[95]; /* k254 */
+            ctx->gpr[96] = R[96]; /* k254 */
+            ctx->gpr[97] = R[97]; /* k254 */
+            ctx->gpr[98] = R[98]; /* k254 */
+            ctx->gpr[99] = R[99]; /* k254 */
+            ctx->gpr[100] = R[100]; /* k254 */
+            ctx->gpr[101] = R[101]; /* k254 */
+            ctx->gpr[102] = R[102]; /* k254 */
+            ctx->gpr[103] = R[103]; /* k254 */
+            ctx->gpr[104] = R[104]; /* k254 */
+            ctx->gpr[105] = R[105]; /* k254 */
+            ctx->gpr[106] = R[106]; /* k254 */
+            ctx->gpr[107] = R[107]; /* k254 */
+            ctx->gpr[108] = R[108]; /* k254 */
+            ctx->gpr[109] = R[109]; /* k254 */
+            ctx->gpr[110] = R[110]; /* k254 */
+            ctx->gpr[111] = R[111]; /* k254 */
+            ctx->gpr[112] = R[112]; /* k254 */
+            ctx->gpr[113] = R[113]; /* k254 */
+            ctx->gpr[114] = R[114]; /* k254 */
+            ctx->gpr[115] = R[115]; /* k254 */
+            ctx->gpr[116] = R[116]; /* k254 */
+            ctx->gpr[117] = R[117]; /* k254 */
+            ctx->gpr[118] = R[118]; /* k254 */
+            ctx->gpr[119] = R[119]; /* k254 */
+            ctx->gpr[120] = R[120]; /* k254 */
+            ctx->gpr[121] = R[121]; /* k254 */
+            ctx->gpr[122] = R[122]; /* k254 */
+            ctx->gpr[123] = R[123]; /* k254 */
+            ctx->gpr[124] = R[124]; /* k254 */
+            ctx->gpr[125] = R[125]; /* k254 */
+            ctx->gpr[126] = R[126]; /* k254 */
+            ctx->gpr[127] = R[127]; /* k254 */
+            const int32_t si_c = (int32_t)ctx->image_id; /* k254 */
+            K254_INNER_BEGIN(k_trace); /* k254 */ /* k254 */
+            ctx->host_depth++; jobmod_d0d15ec83992_ea2a0_spu_func_000083C8(ctx); spu_drain_call(ctx, 0x6E40); ctx->host_depth--; spu_img_restore(ctx, si_c); /* k254 */
+            K254_INNER_END(k_trace, EDGE254_FORMAT); /* k254 */ /* k254 */
+            R[3] = ctx->gpr[3]; /* k254 */
+        } /* k254 */
+        K254_CLOSE(k_trace, EDGE254_FORMAT); /* k254 */
+    } /* k254 */
+#else /* k254 */
+    K254_OPEN(k_trace); /* k254 */
     {   /* call out to the lifted function 0x83C8 (it, or the native hooked at its head): its registers go through the context */
         ctx->gpr[0] = R[0];
         ctx->gpr[1] = R[1];
@@ -1715,9 +1847,13 @@ loc_000059A8:;
         ctx->gpr[126] = R[126];
         ctx->gpr[127] = R[127];
         const int32_t si_c = (int32_t)ctx->image_id;
+        K254_INNER_BEGIN(k_trace); /* k254 */
         ctx->host_depth++; jobmod_d0d15ec83992_ea2a0_spu_func_000083C8(ctx); spu_drain_call(ctx, 0x6E40); ctx->host_depth--; spu_img_restore(ctx, si_c);
+        K254_INNER_END(k_trace, EDGE254_FORMAT); /* k254 */
         R[3] = ctx->gpr[3];
     }
+    K254_CLOSE(k_trace, EDGE254_FORMAT); /* k254 */
+#endif /* k254 */
     R[11] = spu_ai(R[80], 7);
     R[9] = spu_ls_read128(ctx, R[81]._u32[0] + 0x0);
     R[0] = spu_ls_read128(ctx, R[1]._u32[0] + 0x50);
@@ -2025,7 +2161,9 @@ c11_loc_00007970:;
     spu_wrch(ctx, MFC_EAL, R[86]);
     spu_wrch(ctx, MFC_Size, R[29]);
     spu_wrch(ctx, MFC_TagID, R[28]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_Cmd, R[27]);
+    K254_CLOSE(k_trace, EDGE254_DMA_COMMAND); /* k254 */
     R[5] = spu_rdch(ctx, MFC_RdAtomicStat);
     R[26] = spu_ls_read128(ctx, 0xF880);
     R[25] = spu_ls_read128(ctx, 0xF880);
@@ -2345,7 +2483,9 @@ c12_loc_00006824:;
     spu_wrch(ctx, MFC_EAL, R[24]);
     spu_wrch(ctx, MFC_Size, R[26]);
     spu_wrch(ctx, MFC_TagID, R[43]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_Cmd, R[27]);
+    K254_CLOSE(k_trace, EDGE254_DMA_COMMAND); /* k254 */
     R[38] = K128(0x10111213U, 0x14151617U, 0x00010203U, 0x1C1D1E1FU);
 #ifdef K_VERIFY
     K_VER_C(R[38], 0x10111213U, 0x14151617U, 0x00010203U, 0x1C1D1E1FU, "n734");
@@ -2354,8 +2494,10 @@ c12_loc_00006824:;
     R[41] = K_ROTW(R[42], 1);
     R[40] = spu_shl(R[28], R[41]);
     spu_wrch(ctx, MFC_WrTagMask, R[40]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_WrTagUpdate, R[25]);
     R[3] = spu_rdch(ctx, MFC_RdTagStat);
+    K254_CLOSE(k_trace, EDGE254_TAG_WAIT); /* k254 */
     R[39] = spu_ls_read128(ctx, R[11]._u32[0] + 0x0);
     R[37] = spu_ls_read128(ctx, R[12]._u32[0] + R[35]._u32[0]);
     R[7] = spu_rotqby(R[39], R[11]);
@@ -2474,7 +2616,9 @@ c11_loc_00007A18:;
     spu_wrch(ctx, MFC_EAL, R[86]);
     spu_wrch(ctx, MFC_Size, R[76]);
     spu_wrch(ctx, MFC_TagID, R[75]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_Cmd, R[74]);
+    K254_CLOSE(k_trace, EDGE254_DMA_COMMAND); /* k254 */
     R[3] = spu_rdch(ctx, MFC_RdAtomicStat);
 c11_loc_00007A50:;
     R[56] = spu_andi(R[88], 1);
@@ -2635,7 +2779,9 @@ c13_loc_0000692C:;
     spu_wrch(ctx, MFC_EAL, R[18]);
     spu_wrch(ctx, MFC_Size, R[22]);
     spu_wrch(ctx, MFC_TagID, R[21]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_Cmd, R[23]);
+    K254_CLOSE(k_trace, EDGE254_DMA_COMMAND); /* k254 */
     R[40] = spu_rdch(ctx, MFC_RdAtomicStat);
     R[39] = spu_andi(R[40], 1);
     R[38] = spu_ceqbi(R[39], 0);
@@ -2727,7 +2873,9 @@ c13_loc_0000695C:;
     spu_wrch(ctx, MFC_Size, R[22]);
     R[12] = spu_ai(R[9], 20);
     spu_wrch(ctx, MFC_TagID, R[21]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_Cmd, R[24]);
+    K254_CLOSE(k_trace, EDGE254_DMA_COMMAND); /* k254 */
     R[2] = spu_rdch(ctx, MFC_RdAtomicStat);
     R[13] = spu_cwd(R[9], 12);
     R[8] = spu_cwd(R[9], 4);
@@ -3010,7 +3158,9 @@ c14_loc_0000692C:;
     spu_wrch(ctx, MFC_EAL, R[18]);
     spu_wrch(ctx, MFC_Size, R[22]);
     spu_wrch(ctx, MFC_TagID, R[21]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_Cmd, R[23]);
+    K254_CLOSE(k_trace, EDGE254_DMA_COMMAND); /* k254 */
     R[40] = spu_rdch(ctx, MFC_RdAtomicStat);
     R[39] = spu_andi(R[40], 1);
     R[38] = spu_ceqbi(R[39], 0);
@@ -3102,7 +3252,9 @@ c14_loc_0000695C:;
     spu_wrch(ctx, MFC_Size, R[22]);
     R[12] = spu_ai(R[9], 20);
     spu_wrch(ctx, MFC_TagID, R[21]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_Cmd, R[24]);
+    K254_CLOSE(k_trace, EDGE254_DMA_COMMAND); /* k254 */
     R[2] = spu_rdch(ctx, MFC_RdAtomicStat);
     R[13] = spu_cwd(R[9], 12);
     R[8] = spu_cwd(R[9], 4);
@@ -3468,7 +3620,9 @@ c15_loc_00006824:;
     spu_wrch(ctx, MFC_EAL, R[24]);
     spu_wrch(ctx, MFC_Size, R[26]);
     spu_wrch(ctx, MFC_TagID, R[43]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_Cmd, R[27]);
+    K254_CLOSE(k_trace, EDGE254_DMA_COMMAND); /* k254 */
     R[38] = K128(0x10111213U, 0x14151617U, 0x00010203U, 0x1C1D1E1FU);
 #ifdef K_VERIFY
     K_VER_C(R[38], 0x10111213U, 0x14151617U, 0x00010203U, 0x1C1D1E1FU, "n1189");
@@ -3477,8 +3631,10 @@ c15_loc_00006824:;
     R[41] = K_ROTW(R[42], 1);
     R[40] = spu_shl(R[28], R[41]);
     spu_wrch(ctx, MFC_WrTagMask, R[40]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_WrTagUpdate, R[25]);
     R[3] = spu_rdch(ctx, MFC_RdTagStat);
+    K254_CLOSE(k_trace, EDGE254_TAG_WAIT); /* k254 */
     R[39] = spu_ls_read128(ctx, R[11]._u32[0] + 0x0);
     R[37] = spu_ls_read128(ctx, R[12]._u32[0] + R[35]._u32[0]);
     R[7] = spu_rotqby(R[39], R[11]);
@@ -3973,7 +4129,9 @@ c17_loc_00007E30:;
     R[40] = spu_xsbh(R[46]);
     spu_wrch(ctx, MFC_Size, R[43]);
     spu_wrch(ctx, MFC_TagID, R[42]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_Cmd, R[41]);
+    K254_CLOSE(k_trace, EDGE254_DMA_COMMAND); /* k254 */
     if (R[40]._u16[0] != 0) goto c17_loc_00007CD8;
     R[2] = spu_ila(0x7EB8);
 #ifdef K_VERIFY
@@ -4404,7 +4562,9 @@ c22_loc_000080D8:;
     spu_wrch(ctx, MFC_Size, R[3]);
     R[12] = spu_xsbh(R[17]);
     spu_wrch(ctx, MFC_TagID, R[9]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_Cmd, R[14]);
+    K254_CLOSE(k_trace, EDGE254_DMA_COMMAND); /* k254 */
     if (R[12]._u16[0] != 0) goto c22_ret;
     R[2] = spu_ila(0x8110);
 #ifdef K_VERIFY
@@ -4877,6 +5037,7 @@ loc_00005A98:;
     R[4] = spu_shlqbyi(R[82], 0);
     R[6] = spu_ai(R[1], 64);
     R[0] = spu_link(0x5AB0);
+    K254_OPEN(k_trace); /* k254 */
     {   /* call out to the lifted function 0x7570 (it, or the native hooked at its head): its registers go through the context */
         ctx->gpr[0] = R[0];
         ctx->gpr[1] = R[1];
@@ -4935,7 +5096,9 @@ loc_00005A98:;
         ctx->gpr[126] = R[126];
         ctx->gpr[127] = R[127];
         const int32_t si_c = (int32_t)ctx->image_id;
+        K254_INNER_BEGIN(k_trace); /* k254 */
         ctx->host_depth++; jobmod_d0d15ec83992_ea2a0_spu_func_00007570(ctx); spu_drain_call(ctx, 0x5AB0); ctx->host_depth--; spu_img_restore(ctx, si_c);
+        K254_INNER_END(k_trace, EDGE254_INDEX_PUT); /* k254 */
         R[1] = ctx->gpr[1];
         R[8] = ctx->gpr[8];
         R[10] = ctx->gpr[10];
@@ -4947,9 +5110,11 @@ loc_00005A98:;
         R[85] = ctx->gpr[85];
         R[86] = ctx->gpr[86];
     }
+    K254_CLOSE(k_trace, EDGE254_INDEX_PUT); /* k254 */
     R[4] = spu_ori(R[81], 0);
     R[3] = spu_shlqbyi(R[84], 0);
     R[0] = spu_link(0x5AC0);
+    K254_OPEN(k_trace); /* k254 */
     {   /* call out to the lifted function 0x42E8 (it, or the native hooked at its head): its registers go through the context */
         ctx->gpr[0] = R[0];
         ctx->gpr[1] = R[1];
@@ -5006,7 +5171,9 @@ loc_00005A98:;
         ctx->gpr[126] = R[126];
         ctx->gpr[127] = R[127];
         const int32_t si_c = (int32_t)ctx->image_id;
+        K254_INNER_BEGIN(k_trace); /* k254 */
         ctx->host_depth++; jobmod_d0d15ec83992_ea2a0_spu_func_000042E8(ctx); spu_drain_call(ctx, 0x5AC0); ctx->host_depth--; spu_img_restore(ctx, si_c);
+        K254_INNER_END(k_trace, EDGE254_ENCODE); /* k254 */
         R[1] = ctx->gpr[1];
         R[8] = ctx->gpr[8];
         R[10] = ctx->gpr[10];
@@ -5014,10 +5181,12 @@ loc_00005A98:;
         R[81] = ctx->gpr[81];
         R[82] = ctx->gpr[82];
     }
+    K254_CLOSE(k_trace, EDGE254_ENCODE); /* k254 */
     R[5] = spu_ori(R[86], 0);
     R[3] = spu_shlqbyi(R[84], 0);
     R[4] = spu_ori(R[83], 0);
     R[0] = spu_link(0x5AD0);
+    K254_OPEN(k_trace); /* k254 */
     {   /* call out to the lifted function 0x76C0 (it, or the native hooked at its head): its registers go through the context */
         ctx->gpr[0] = R[0];
         ctx->gpr[1] = R[1];
@@ -5075,7 +5244,9 @@ loc_00005A98:;
         ctx->gpr[126] = R[126];
         ctx->gpr[127] = R[127];
         const int32_t si_c = (int32_t)ctx->image_id;
+        K254_INNER_BEGIN(k_trace); /* k254 */
         ctx->host_depth++; jobmod_d0d15ec83992_ea2a0_spu_func_000076C0(ctx); spu_drain_call(ctx, 0x5AD0); ctx->host_depth--; spu_img_restore(ctx, si_c);
+        K254_INNER_END(k_trace, EDGE254_VERTEX_PUT); /* k254 */
         R[1] = ctx->gpr[1];
         R[80] = ctx->gpr[80];
         R[81] = ctx->gpr[81];
@@ -5087,6 +5258,7 @@ loc_00005A98:;
         R[87] = ctx->gpr[87];
         R[88] = ctx->gpr[88];
     }
+    K254_CLOSE(k_trace, EDGE254_VERTEX_PUT); /* k254 */
     R[6] = spu_ori(R[83], 0);
     R[5] = spu_ls_read128(ctx, R[85]._u32[0] + 0x0);
     R[7] = spu_il(1);
@@ -5519,7 +5691,9 @@ c26_loc_00007E30:;
     R[40] = spu_xsbh(R[46]);
     spu_wrch(ctx, MFC_Size, R[43]);
     spu_wrch(ctx, MFC_TagID, R[42]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_Cmd, R[41]);
+    K254_CLOSE(k_trace, EDGE254_DMA_COMMAND); /* k254 */
     if (R[40]._u16[0] != 0) goto c26_loc_00007CD8;
     R[2] = spu_ila(0x7EB8);
 #ifdef K_VERIFY
@@ -5618,6 +5792,11 @@ c26_ret:;
     R[21] = spu_shufb(R[56], R[22], R[57]);
     spu_ls_write128(ctx, R[1]._u32[0] + 0xD0, R[21]);
     R[0] = spu_link(0x5B18);
+    K254_OPEN(k_trace); /* k254 */
+    if (__builtin_expect(edge_cmd_mode_fast() != EDGE_CMD_OFF, 0)) { /* cmd268 */
+        const edge_cmd_args cmd268_in = { R[0], R[1], R[3]._u32[0], R[4]._u32[0], R[5]._u32[0], { R[80], R[81], R[82], R[83], R[84], R[85], R[86] } }; /* cmd268 */
+        if (edge_cmd_enter(ctx, &cmd268_in)) goto cmd268_done; /* cmd268 */
+    } /* cmd268 */
     {   /* call out to the lifted function 0x6A40 (it, or the native hooked at its head): its registers go through the context */
         ctx->gpr[0] = R[0];
         ctx->gpr[1] = R[1];
@@ -5675,7 +5854,9 @@ c26_ret:;
         ctx->gpr[126] = R[126];
         ctx->gpr[127] = R[127];
         const int32_t si_c = (int32_t)ctx->image_id;
+        K254_INNER_BEGIN(k_trace); /* k254 */
         ctx->host_depth++; jobmod_d0d15ec83992_ea2a0_spu_func_00006A40(ctx); spu_drain_call(ctx, 0x5B18); ctx->host_depth--; spu_img_restore(ctx, si_c);
+        K254_INNER_END(k_trace, EDGE254_COMMAND_BUILD); /* k254 */
         R[1] = ctx->gpr[1];
         R[2] = ctx->gpr[2];
         R[80] = ctx->gpr[80];
@@ -5685,6 +5866,9 @@ c26_ret:;
         R[85] = ctx->gpr[85];
         R[86] = ctx->gpr[86];
     }
+    if (__builtin_expect(edge_cmd_mode_fast() == EDGE_CMD_CHECK, 0)) edge_cmd_leave(ctx); /* cmd268 */
+    cmd268_done:; /* cmd268 */
+    K254_CLOSE(k_trace, EDGE254_COMMAND_BUILD); /* k254 */
     L53_12 = spu_ilhu(0x4);
 #ifdef K_VERIFY
     K_VER_C(L53_12, 0x00040000U, 0x00040000U, 0x00040000U, 0x00040000U, "n2076");
@@ -6321,7 +6505,9 @@ c32_loc_000080D8:;
     spu_wrch(ctx, MFC_Size, R[3]);
     R[12] = spu_xsbh(R[17]);
     spu_wrch(ctx, MFC_TagID, R[9]);
+    K254_OPEN(k_trace); /* k254 */
     spu_wrch(ctx, MFC_Cmd, R[14]);
+    K254_CLOSE(k_trace, EDGE254_DMA_COMMAND); /* k254 */
     if (R[12]._u16[0] != 0) goto c32_ret;
     R[2] = spu_ila(0x8110);
 #ifdef K_VERIFY

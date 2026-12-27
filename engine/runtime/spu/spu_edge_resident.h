@@ -2,21 +2,34 @@
  * storage buffer. The CPU mirror keeps comparisons off uncached GPU memory. */
 #pragma once
 enum {
-    MESH_SETS = 8, MESH_SMALL = 6, MESH_LARGE = 5, MESH_WAYS = MESH_SMALL + MESH_LARGE,
+    MESH_SETS = 32, MESH_SMALL = 6, MESH_LARGE = 5, MESH_WAYS = MESH_SMALL + MESH_LARGE,
     MESH_SLOT_BYTES = 64u << 10, MESH_HALF = MESH_SLOT_BYTES / 2,
     MESH_SET_BYTES = MESH_SMALL * MESH_HALF + MESH_LARGE * MESH_SLOT_BYTES,
     MESH_BLOCK_BYTES = 8192, MESH_PACKED_WAYS = 24,
     MESH_CAPACITY = MESH_SETS * MESH_SET_BYTES,
     MESH_DENSE_BLOCK = 4096, MESH_DENSE_WAYS = 64, MESH_BUCKETS = 64,
     MESH_DENSE_BYTES = 64 * MESH_DENSE_BLOCK, MESH_DENSE_SETS = MESH_CAPACITY / MESH_DENSE_BYTES,
-    MESH_MIN_RING = 128u << 20, MESH_STREAMS = 9, MESH_HEADER_BYTES = SPU_EGPU_HDR_WORDS*4
+    MESH_MIN_RING = 128u << 20, MESH_STREAMS = 9, MESH_HEADER_BYTES = SPU_EGPU_HDR_WORDS*4,
+    MESH_PREDEC_INDEX = 16384, MESH_PREDEC_BUDGET = 16u << 20
 };
+
+/* The decoder inputs that produced a resident mesh's decoded streams. It lives and dies with its slot. */
+typedef struct {
+    spu_egpu_predec_key key;
+    uint32_t hash, outputs, record_bytes, tangent_bytes;
+    spu_egpu_proof records_proof, tangents_proof;   /* PS3_EDGE_RECORD: the guest origin of the stored inputs */
+    uint32_t field[SPU_EGPU_PREDEC_OUTPUTS];
+    uint8_t tail[SPU_EGPU_PREDEC_OUTPUTS][16];
+    uint8_t bytes[];
+} eg_predec;
 
 typedef struct {
     uint32_t key, last_gen, stream_mask, count;
     unsigned readers; /* protects the immutable CPU mirror between defer and PUT */
     uint32_t offsets[MESH_STREAMS];
     uint8_t first_block, blocks, bucket;
+    eg_predec *predec;
+    spu_egpu_proof weights_proof;   /* PS3_EDGE_RECORD: the guest origin of the stored influence stream (field 7) */
 } eg_mesh;
 typedef struct {
     unsigned busy;
@@ -35,7 +48,8 @@ typedef struct {
     uint32_t start, packed, dense, set_count, block_bytes, ways;
     unsigned long long borrowed, reused, saved;
     unsigned long long hits, inserts, declines, contention, original_bytes, upload_bytes;
-    unsigned long long rechecks_saved, full_skips, comparisons;
+    unsigned long long rechecks_saved, full_skips, comparisons, predec_bytes;
+    uint64_t predec_index[MESH_PREDEC_INDEX]; /* hash -> (set, slot); only a hint, the slot's copy of the inputs decides */
     eg_mesh_set sets[MESH_DENSE_SETS];
     _Alignas(16) uint8_t mirror[MESH_CAPACITY];
 } eg_mesh_cache;
@@ -44,6 +58,23 @@ typedef struct {
     uint8_t *ring;
     eg_mesh_cache *cache;
 } eg_upload_storage;
+
+/* The cache's event counts. In APPEND mode (spu_edge_append.inc) a thread counts into a block of its own and the report adds the
+ * blocks up; otherwise EGPU_MESH_ADD is SPU_EGPU_COUNT on the cache's counter (the shared atomic add the counters always
+ * were, or a per-thread batched add while PS3_EDGE_RECORD is on). */
+typedef struct {
+    unsigned long long borrowed, reused, saved;
+    unsigned long long hits, inserts, declines, contention, original_bytes, upload_bytes;
+    unsigned long long rechecks_saved, full_skips, comparisons;
+} eg_mesh_counts;
+static eg_mesh_counts *egpu_mesh_thread_counts(void);
+static void egpu_mesh_counts_total(const eg_mesh_cache *cache, eg_mesh_counts *total);
+#define EGPU_MESH_ADD(cache, field, n)                                                                \
+    do {                                                                                              \
+        eg_mesh_counts *const thread_counts_ = egpu_mesh_thread_counts();                             \
+        if (thread_counts_) __atomic_store_n(&thread_counts_->field, thread_counts_->field + (n), __ATOMIC_RELAXED); \
+        else SPU_EGPU_COUNT(&(cache)->field, (n));                                                    \
+    } while (0)
 static uint64_t s_mesh_binding;
 
 static void eg_mesh_reset(eg_upload_storage *storage, uint8_t *ring, uint32_t bytes)
@@ -51,6 +82,10 @@ static void eg_mesh_reset(eg_upload_storage *storage, uint8_t *ring, uint32_t by
     /* Called only on a fresh binding with quiescent workers. Closing the
      * process-lifetime buffer only stops new reservations. */
     ++s_mesh_binding;
+    spu_egpu_counters_release_targets();
+    if (storage->cache)
+        for (unsigned i=0;i<storage->cache->set_count;i++)
+            for (unsigned j=0;j<MESH_DENSE_WAYS;j++) free(storage->cache->sets[i].slots[j].predec);
     free(storage->cache);
     storage->cache = NULL;
     storage->ring = ring;
@@ -150,18 +185,52 @@ static int eg_mesh_match(const eg_mesh *slot, const uint8_t *data, const eg_mesh
     return 1;
 }
 
-static void eg_mesh_report(const eg_mesh_cache *cache, uint32_t gen)
+enum { MESH_WORKING_SET_FRAMES = 4 };
+
+static uint32_t eg_mesh_slot_bytes(const eg_mesh_cache *cache, const eg_mesh *slot, unsigned index)
+{
+    if (cache->packed) return slot->blocks*cache->block_bytes;
+    return index<MESH_SMALL ? MESH_HALF : MESH_SLOT_BYTES;
+}
+
+/* Bytes of resident slots used in the last MESH_WORKING_SET_FRAMES generations. A set a worker holds is
+ * skipped and counted, never waited for, so a nonzero `skipped` marks the figure as a lower bound. */
+static unsigned long long eg_mesh_working_set(eg_mesh_cache *cache, uint32_t gen, unsigned *skipped)
+{
+    unsigned long long bytes=0;
+    *skipped=0;
+    for (unsigned i=0;i<cache->set_count;i++) {
+        eg_mesh_set *set=&cache->sets[i];
+        if (__atomic_exchange_n(&set->busy,1u,__ATOMIC_ACQUIRE)) {
+            ++*skipped;
+            continue;
+        }
+        for (unsigned j=0;j<cache->ways;j++) {
+            const eg_mesh *slot=&set->slots[j];
+            if (slot->count && gen-slot->last_gen<MESH_WORKING_SET_FRAMES) bytes+=eg_mesh_slot_bytes(cache,slot,j);
+        }
+        __atomic_store_n(&set->busy,0u,__ATOMIC_RELEASE);
+    }
+    return bytes;
+}
+
+static void eg_mesh_report(eg_mesh_cache *cache, uint32_t gen)
 {
     if (!cache) return;
-#define MESH_READ(field) __atomic_load_n(&cache->field,__ATOMIC_RELAXED)
+    eg_mesh_counts counts;
+    egpu_mesh_counts_total(cache,&counts);
+#define MESH_READ(field) counts.field
     if (cache->dense)
         fprintf(stderr,"[edge-dense] frame=%u rechecks_saved=%llu full_skips=%llu comparisons=%llu\n",
                 gen,MESH_READ(rechecks_saved),MESH_READ(full_skips),MESH_READ(comparisons));
     if (MESH_READ(borrowed))
         fprintf(stderr,"[edge-snapshot] frame=%u borrowed=%llu reused=%llu live_bytes=%llu\n",
                 gen,MESH_READ(borrowed),MESH_READ(reused),MESH_READ(saved));
-    fprintf(stderr,"[edge-resident] frame=%u hits=%llu inserts=%llu declines=%llu busy=%llu original=%llu uploaded=%llu\n",
+    unsigned skipped_sets;
+    const unsigned long long working_set=eg_mesh_working_set(cache,gen,&skipped_sets);
+    fprintf(stderr,"[edge-resident] frame=%u hits=%llu inserts=%llu declines=%llu busy=%llu original=%llu uploaded=%llu"
+                   " used4_bytes=%llu used4_skipped_sets=%u capacity=%u\n",
             gen,MESH_READ(hits),MESH_READ(inserts),MESH_READ(declines),MESH_READ(contention),
-            MESH_READ(original_bytes),MESH_READ(upload_bytes));
+            MESH_READ(original_bytes),MESH_READ(upload_bytes),working_set,skipped_sets,(unsigned)MESH_CAPACITY);
 #undef MESH_READ
 }

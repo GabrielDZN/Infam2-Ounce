@@ -61,7 +61,7 @@
  * here; main.cpp sets the first two to 1; PS3RECOMP_NATIVE_EDGE=0 still turns
  * everything off).
  *
- * Built like the lifted SPU sources (-march=x86-64-v4): it needs AVX-512. 
+ * Built like the lifted SPU sources (-march=x86-64-v4): it needs AVX-512.
  * Thiago's LICENSE (MIT): Permission is hereby granted, free of charge, to any person
  * obtaining a copy of this software and associated documentation files (the "Software"),
  * to deal in the Software without restriction, including without limitation the rights to
@@ -2411,6 +2411,8 @@ static NOINL unsigned dec_fast_uv_pass_y(uint8_t* ls, uint32_t rec, uint32_t str
 }
 #include "edge_vector_reuse.h"
 #include "edge223_mesh.h"
+#include "edge223_predec.h"
+#include "edge223_record.h"
 #include "edge223_trace.h"
 /* Allocated once by edge_init, shared for the lifetime of the fixed decoder tables. */
 typedef struct {
@@ -2609,6 +2611,7 @@ static void dec_memo_key(EmCall* em, const uint8_t* ls, const Dec* k, Q slots0, 
 static int edge_dec_core(u128* gpr, uint8_t* ls)
 {
     const uint32_t S = gpr[3]._u32[0], T = gpr[4]._u32[0], D = gpr[5]._u32[0], sp = gpr[1]._u32[0];
+    if (unlikely(g_predec_mode)) t_predec_capture.valid = 0;
     if ((sp & 15) || sp < 0x400 || sp + 0x20 > SPU_LS_SIZE || (S & 15) || S + 0x180 > SPU_LS_SIZE) DEC_FALLBACK(DEC_FB_OTHER);
     /* the special format pair, tested on the aligned quads as the job does */
     const uint32_t F = word_at(ls, D + 44), F2 = word_at(ls, D + 0x30);
@@ -2681,6 +2684,8 @@ static int edge_dec_core(u128* gpr, uint8_t* ls)
     /* the memo (edge223_memo.h): after every guard, so a hit is taken only where this kernel would run. A hit does the prologue and
      * epilogue stores of the stack frame below itself (they depend on registers that are not in the key) and writes the entry's extents. */
     EmCall em; em.state = EM_NONE;
+    EdgePredecDecode predec;
+    int predec_check = 0;
     if (unlikely(em_mode())) {
         dec_memo_key(&em, ls, &k, slots0, S, T, D, F, F2, numv, b, sp);
         em.core = (EmCore)edge_dec_core;
@@ -2724,6 +2729,21 @@ static int edge_dec_core(u128* gpr, uint8_t* ls)
         EdgeMeshView mesh;
         if (g_decode_cache && g_decode_cache->mesh && b <= 16 && em.state == EM_NONE &&
             edge_mesh_view(&mesh, ls, &k, b, csr)) {
+            if (unlikely(g_predec_mode)) {
+                predec = (EdgePredecDecode){ .key = { k.n2, k.tan, b, csr, { k.X._u32[0], k.X._u32[1], k.X._u32[2], k.X._u32[3] }, numv },
+                                             .S = S, .records = k.P, .tangent_records = k.P2, .descriptor = D, .U = { k.U1, k.U2, k.U3 } };
+                const int admitted = edge_predec_admit(&predec);
+                if (admitted) edge_record_segment_begin(ls, D);
+                if (admitted && g_predec_mode == EDGE_PREDEC_ON && edge_predec_try_lazy(ls, &predec)) {
+                    if (k.tan) {
+                        sq(ls, k.U3 + 16 * k.n2, splat4(0));
+                        sq(ls, k.U3 + 16 * k.n2 + 16, splat4(0));
+                    }
+                    goto decoded;
+                }
+                if (admitted) edge_predec_capture(ls, &predec);
+                predec_check = g_predec_mode == EDGE_PREDEC_CHECK && t_predec_capture.valid;
+            }
             if (edge_mesh_try(&g_decode_cache->data.meshes, &mesh, &claim)) {
                 if (unlikely(t_edge241.sampling)) t_edge241.window.mesh += k.n2 * (32u + 16u * k.tan);
                 if (k.tan) {
@@ -2752,6 +2772,7 @@ static int edge_dec_core(u128* gpr, uint8_t* ls)
         }
     }
 decoded:
+    if (unlikely(predec_check)) edge_predec_check(ls, &predec);
     gpr[80] = lq(ls, sp - 0x10); gpr[81] = lq(ls, sp - 0x20); gpr[82] = lq(ls, sp - 0x30);
     gpr[0] = lq(ls, sp + 0x10);
     if (unlikely(em.state != EM_NONE)) em_leave(&em, ls, gpr);
@@ -3103,8 +3124,7 @@ static int idx_tables_ok(const uint8_t* ls)
 unsigned long long edge_idx_tab_hash(const uint8_t* ls) { return idx_tab_hash(ls + IDX_TAB_LO); }
 #endif
 /* Limits of the host buffers (real segments are far below them). */
-#define IDX_MAXL 4096u                       /* flag bytes: up to 16 * 2048 list entries */
-#define IDX_MAXT 8192u                       /* triangles: 1024 groups */
+#include "edge223_idx_shape.h"
 #define IDX_MAXV (8192u + 16 * IDX_MAXL + 64)   /* values: 32 * 256 unpacked, or as many as the flags */
 #define IDX_MAXE (8 * IDX_MAXL + 24 * (IDX_MAXT / 8) + 64)
 #define IDX_BUF_BYTES (2 * (IDX_MAXV + IDX_MAXE + IDX_MAXT / 8 + 64))
@@ -3131,6 +3151,7 @@ static void idx_pair_tri(int code, const uint16_t* p, uint16_t next, uint16_t* t
 }
 #include "edge_index_unpack.h"
 #include "edge_index_reuse.h"
+#include "edge223_idx.h"   /* PS3_EDGE_IDX_GPU */
 static IndexReuse* g_index_reuse;
 static void idx_tables_init(void)
 {
@@ -3165,9 +3186,6 @@ static void idx_tables_init(void)
 }
 static inline uint32_t ls_rd16(const uint8_t* ls, uint32_t a) { return (uint32_t)ls[a] << 8 | ls[a + 1]; }
 static inline void ls_wr16(uint8_t* ls, uint32_t a, uint32_t v) { ls[a] = (uint8_t)(v >> 8); ls[a + 1] = (uint8_t)v; }
-static inline int idx_disjoint(uint32_t alo, uint32_t ahi, uint32_t blo, uint32_t bhi) { return ahi <= blo || bhi <= alo; }
-/* Why the index kernel left a call to the lifted code (the stats line). */
-enum { IDX_FB_SHAPE, IDX_FB_OVERLAP, IDX_FB_TABLES, IDX_FB_N };
 static const char* const k_idx_fb_name[IDX_FB_N] = { "unmodelled shape", "overlap", "module data" };
 static unsigned long long g_idx_fb[IDX_FB_N];
 #ifdef EDGE_HARNESS
@@ -3296,55 +3314,57 @@ static void idx_memo_key(EmCall* em, const uint8_t* ls, uint32_t S, uint32_t B, 
     em->u[0] = c; em->u[1] = bias; em->u[2] = BS; em->u[3] = OUT; em->u[4] = nb; em->u[5] = qt; em->u[6] = kreal; em->u[7] = L; em->u[8] = LIST; em->u[9] = B;
     if (EM_MUT == 13) em->u[7] = L & ~1u;                                                        /* mutant: the last list quad is not rebuilt */
 }
+/* The decoded list in LS is already in output byte order. The pair
+ * controls permute whole halfwords, so the four joins can stay in that
+ * order. LIST >= B + 48*(groups-1) + 16: only the last group's stores
+ * can touch the list. Fetch all four pairs before writing that group.
+ * LIST + 48*groups + 64 was checked for the lookahead of the last join. */
+static uint32_t edge_emit_index_groups(uint8_t *dst, const uint8_t *list, const uint8_t *codes, uint32_t groups)
+{
+    uint16_t pair[4][8];
+    memset(pair[3], 0, sizeof pair[3]);
+    uint32_t consumed = 0;
+    for (uint32_t group = 0; group < groups; ++group, dst += 48) {
+        const uint32_t word = ls_rd16(codes, 2 * group);
+#pragma GCC unroll 4
+        for (unsigned i = 0; i < 4; ++i) {
+            const unsigned nib = (word >> (12 - 4*i)) & 15;
+            edge_join_indices(pair[i], pair[(i + 3) & 3], (const uint16_t *)(list + 2*consumed), idx_pair_ctl[nib]);
+            consumed += k_idx_take[nib];
+        }
+        /* Each pair has twelve useful bytes. The next store replaces the
+         * spare word of the preceding pair, staying inside the 48-byte group. */
+        memcpy(dst,      pair[0], 16);
+        memcpy(dst + 12, pair[1], 16);
+        memcpy(dst + 24, pair[2], 16);
+        memcpy(dst + 36, pair[3], 12);
+    }
+    return consumed;
+}
+
 static int edge_idx_core(u128* gpr, uint8_t* ls)
 {
     const uint32_t S = gpr[3]._u32[0], B = gpr[4]._u32[0], sp = gpr[1]._u32[0];
     if ((S & 15) || (B & 15) || (sp & 15) || S + 0x1B0 > SPU_LS_SIZE || B + 16 > SPU_LS_SIZE) IDX_FALLBACK(IDX_FB_SHAPE);
-    const uint32_t T = (uint32_t)((int32_t)(int16_t)ls_rd16(ls, S + 0x1A0) * (int32_t)(int16_t)0xAAAB) & 0xFFFF;
-    const uint32_t N0 = ls_rd16(ls, B), bias = ls_rd16(ls, B + 2), L = ls_rd16(ls, B + 4), c = ls[B + 6];
-    /* The unpack loop keeps its byte offset in 16-bit products (mpy), which
-     * wrap past N0 = 32 * 32768 / (4c); real segments have a few hundred. */
-    if (!T || !L || c > 15 || (c && !N0) || N0 > 8192 || L > IDX_MAXL || T > IDX_MAXT) IDX_FALLBACK(IDX_FB_SHAPE);
-    const uint32_t CB = (2 * T + 7) >> 3;
-    const uint32_t BS = B + 8 + L + CB, OUT = B + ((8 + L + CB + 15) & ~15u);
-    const uint32_t nb = (N0 + 31) >> 5;
-    const uint32_t LIST = B + ((6 * T + 15) & ~15u), it = (8 * L + 15) >> 4, nl = 16 * it;
-    const uint32_t CODES = LIST + 32 * it, q3 = (CB + 15) >> 4, CSRC = B + 8 + L;
-    const uint32_t G = (T + 7) >> 3, END = B + 48 * G;
-    /* Every span inside the LS (the lift would wrap; such a call is not a real one). */
-    const uint32_t v_end = OUT + 64 * nb;     /* c = 0 zeroes ceil(N0 / 8) <= 4 nb quads of it */
-    if (v_end + 64 > SPU_LS_SIZE || BS + 4 * c * nb + 32 > SPU_LS_SIZE || CODES + 16 * q3 + 64 > SPU_LS_SIZE || END > SPU_LS_SIZE)
-        IDX_FALLBACK(IDX_FB_SHAPE);
-    /* Nothing the job writes may reach S's quad at 0x50, the stack, the module. */
+    IdxShape shape;
+    shape.T = (uint32_t)((int32_t)(int16_t)ls_rd16(ls, S + 0x1A0) * (int32_t)(int16_t)0xAAAB) & 0xFFFF;
+    shape.N0 = ls_rd16(ls, B); shape.bias = ls_rd16(ls, B + 2); shape.L = ls_rd16(ls, B + 4); shape.c = ls[B + 6];
     {
-        const uint32_t whi = v_end > CODES + 16 * q3 ? v_end : CODES + 16 * q3;
-        const uint32_t wend = whi > END ? whi : END;
-        if (!idx_disjoint(B, wend, S + 0x50, S + 0x60) || !idx_disjoint(B, wend, S + 0x1A0, S + 0x1B0) ||
-            !idx_disjoint(B, wend, 0x4000, 0xF6B0) || !idx_disjoint(B, wend, sp - 0x400, sp + 0x40))
-            IDX_FALLBACK(IDX_FB_OVERLAP);
+        const int refused = idx_shape_guards(&shape, S, B, sp);
+        if (refused != IDX_SHAPE_OK) IDX_FALLBACK(refused);
     }
     if (!idx_tables_ok(ls)) IDX_FALLBACK(IDX_FB_TABLES);
-    /* The guards of loops 2-4 need the flag count and the list positions;
-     * both come from bytes no earlier loop writes (the flags and codes lie
-     * before OUT), so they are taken first and the call can still fall back
-     * having written nothing. */
+    const uint32_t T = shape.T, N0 = shape.N0, bias = shape.bias, L = shape.L, c = shape.c, CB = shape.CB;
+    const uint32_t BS = shape.BS, OUT = shape.OUT, nb = shape.nb, LIST = shape.LIST, it = shape.it, nl = shape.nl;
+    const uint32_t CODES = shape.CODES, q3 = shape.q3, CSRC = shape.CSRC, G = shape.G, END = shape.END, v_end = shape.v_end;
+    if (unlikely(g_eis_mode) && !em_mode() && eis_try(ls, &shape, S, B)) return 1;
     uint32_t nflag = 0;
     for (uint32_t i = 0; i < 2 * it; i++) nflag += (uint32_t)__builtin_popcount(ls[B + 8 + i]);
-    /* loop 2 reads the values (two quads past where it is, ahead) and the
-     * flags while it stores the list */
-    if (!idx_disjoint(OUT, OUT + 2 * nflag + 48, LIST, LIST + 2 * nl) || !idx_disjoint(B, B + 8 + 2 * it + 16, LIST, LIST + 2 * nl))
-        IDX_FALLBACK(IDX_FB_OVERLAP);
-    /* loop 3 reads a quad ahead of the one it stores */
-    if (!idx_disjoint(CSRC & ~15u, ((CSRC + 16 * q3) & ~15u) + 32, CODES, CODES + 16 * q3)) IDX_FALLBACK(IDX_FB_OVERLAP);
-    /* Loop 4 loads group g's codes and entries after storing the groups up
-     * to g - 2 and the pipeline's first, garbage, group at B. Each triangle
-     * takes at least one entry, so group g reads from LIST + 16g or later,
-     * and the codes lie past the list. That is past B + 48 * max(1, g - 1)
-     * for every 1 <= g < G: G >= 2 means T >= 9, so LIST - B >= 6T >= 54,
-     * and 32(G - 1) - 48 < 4T. So no call needs a check here. The entries
-     * read stay inside the LS (at most 24 per group), and so do the values
-     * loop 2 reads. */
-    if (LIST + 48 * G + 64 > SPU_LS_SIZE || OUT + 2 * nflag + 64 > SPU_LS_SIZE) IDX_FALLBACK(IDX_FB_SHAPE);
+    {
+        const int refused = idx_shape_flag_guards(&shape, B, nflag);
+        if (refused != IDX_SHAPE_OK) IDX_FALLBACK(refused);
+    }
+    if (unlikely(g_eis_mode) && !em_mode()) eis_capture_packed(ls, &shape, B, nflag);
 
     /* The loops run on host-order copies (values, list entries), and each
      * stores its buffer to the LS as the job leaves it. */
@@ -3363,16 +3383,11 @@ static int edge_idx_core(u128* gpr, uint8_t* ls)
     int captured_all=0;
     if (g_index_reuse && !em_mode()) {
         index_report(g_index_reuse);
-        const uint32_t stop=CODES+16*q3;
-        if (c && nb && nflag<=32*nb && v_end<=LIST && END>=LIST &&
-            END<=stop && CSRC+16*q3<=OUT+16 && 2*G<=16*q3) {
-            const uint32_t count=nflag<8 ? 8 : nflag;
-            const uint32_t bits_end=BS+(count*c+7)/8;
-            const uint32_t limit=bits_end>OUT ? bits_end : OUT;
-            if (index_lookup(g_index_reuse,&claim,ls+B,T,limit-B,stop-B)) {
-                ls_w32(ls,S+0x58,END);
-                return 1;
-            }
+        uint32_t key_bytes, stop;
+        if (idx_shape_cacheable(&shape, B, nflag, &key_bytes, &stop) && index_lookup(g_index_reuse,&claim,ls+B,T,key_bytes,stop-B)) {
+            ls_w32(ls,S+0x58,END);
+            eix_note_decoded(ls, B, T);
+            return 1;
         }
         if (!claim.set) __atomic_fetch_add(&g_index_reuse->bypassed,1,__ATOMIC_RELAXED);
     }
@@ -3384,7 +3399,7 @@ static int edge_idx_core(u128* gpr, uint8_t* ls)
         idx_memo_key(&em, ls, S, B, N0, bias, L, c, BS, OUT, nb, LIST, it, CODES, q3, CSRC, G, nflag, sp);
         em.core = (EmCore)edge_idx_core;
         em_enter(&em, ls, gpr);
-        if (em.state == EM_HIT && em_hit_apply(&em, ls)) return 1;        /* (a hit the pre step refused has written nothing: the stage runs) */
+        if (em.state == EM_HIT && em_hit_apply(&em, ls)) { eix_note_decoded(ls, B, T); return 1; }   /* (a hit the pre step refused has written nothing: the stage runs) */
     }
 
     /* loop 1: the values (from the bits as they are before the job's
@@ -3445,7 +3460,7 @@ static int edge_idx_core(u128* gpr, uint8_t* ls)
                 o = g_avx2 ? _mm_blendv_epi8(cc, vv, _mm_load_si128((const __m128i*)k_idx_selv[m]))
                            : simde_mm_mask_blend_epi16(k_idx_sel[m], cc, vv);
             }
-            _mm_storeu_si128((__m128i*)(E + 8 * i), o);
+            if (!g_index_unpack) _mm_storeu_si128((__m128i*)(E + 8 * i), o);
             _mm_store_si128((__m128i*)(ls + LIST + 16 * i), _mm_shuffle_epi8(o, bsw));
             const uint32_t p = (uint32_t)__builtin_popcount(m);
             k += p; ctr += 8 - p;
@@ -3456,7 +3471,10 @@ static int edge_idx_core(u128* gpr, uint8_t* ls)
     /* loop 4: entries past the list are what the LS holds after loop 3 (the
      * copied codes and on); every group is built from that state before any
      * is stored (see the guard above), and the codes are copied first */
-    {
+    if (g_index_unpack) {
+        const uint32_t consumed = edge_emit_index_groups(ls + B, ls + LIST, ls + CODES, G);
+        captured_all = consumed <= nl + 8*q3;
+    } else {
         uint16_t* const C = E + IDX_MAXE;
         /* the entries the groups take (the 8-lane loads read past them, but
          * the permutes use only those) */
@@ -3480,12 +3498,9 @@ static int edge_idx_core(u128* gpr, uint8_t* ls)
             for (int h = 12; h >= 0; h -= 4, o += 12) {
                 const uint32_t nib = (cw >> h) & 15;
                 const __m128i en = _mm_loadu_si128((const __m128i*)(E + pos));
-                if (g_index_unpack || g_avx2) {
-                    if (g_index_unpack)
-                        edge_join_indices((uint16_t*)&prev, (const uint16_t*)&prev, E+pos, idx_pair_ctl[nib]);
-                    else
-                        prev = _mm_or_si128(_mm_shuffle_epi8(prev, _mm_load_si128((const __m128i*)k_idx_cp[nib])),
-                                            _mm_shuffle_epi8(en, _mm_load_si128((const __m128i*)k_idx_ce[nib])));
+                if (g_avx2) {
+                    prev = _mm_or_si128(_mm_shuffle_epi8(prev, _mm_load_si128((const __m128i*)k_idx_cp[nib])),
+                                        _mm_shuffle_epi8(en, _mm_load_si128((const __m128i*)k_idx_ce[nib])));
                     const __m128i w = _mm_shuffle_epi8(prev, bsw);
                     _mm_storel_epi64((__m128i*)o, w);
                     const uint32_t hi = (uint32_t)_mm_extract_epi32(w, 2); memcpy(o + 8, &hi, 4);
@@ -3500,6 +3515,8 @@ static int edge_idx_core(u128* gpr, uint8_t* ls)
     /* 0x64A8: S+0x58 = the end */
     if (claim.set) index_complete(&claim,ls+B,captured_all);
     ls_w32(ls, S + 0x58, END);
+    eix_note_decoded(ls, B, T);
+    if (unlikely(g_eis_mode)) eis_decoded(ls, &shape, B, captured_all);
     if (unlikely(em.state != EM_NONE)) em_leave(&em, ls, gpr);
     return 1;
 }
@@ -3629,16 +3646,6 @@ static void edge_init(void)
 #endif
     const int m = !(e && e[0] == '0') && (getenv("PS3_NATIVE_EDGE_NOSELFTEST") || !do_selftest || edge_selftest());   /* NOSELFTEST: tests only */
     rsq_init(); wtab_init(); fnms_init(); dec_tables_init(); dec_desc_init(); idx_tables_init();
-    const char* index_setting=getenv("PS3_EDGE_INDEX_REUSE");
-    if (m && index_setting && (!strcmp(index_setting,"1") || !strcmp(index_setting,"2"))) {
-        /* Process lifetime, shared by all workers. Never allocate per mesh. */
-        g_index_reuse=calloc(1,sizeof *g_index_reuse);
-        if (g_index_reuse) {
-            g_index_reuse->check=index_setting[0]=='2';
-            fprintf(stderr,"[edge-index-reuse] enabled check=%d bytes=%zu\n",
-                    g_index_reuse->check,sizeof *g_index_reuse);
-        } else fprintf(stderr,"[edge-index-reuse] unavailable, retaining decoder\n");
-    }
 #if defined(__aarch64__)
     const char *unpack = getenv("PS3_EDGE_INDEX_UNPACK");
     g_index_unpack = unpack && !strcmp(unpack, "1");
@@ -3706,6 +3713,22 @@ static void edge_init(void)
     fprintf(stderr, "[edge] native Edge Geometry kernels (image %d, %s, gpu-cull %d):", EDGE_IMAGE, g_avx2 ? EDGE_BACKEND : EDGE_BACKEND_NOAVX2, g_gpu);
     for (int i = 0; i < NKERN; i++) fprintf(stderr, " %s=%s", g_kern[i].name, g_kern[i].mode == 2 ? "check" : g_kern[i].mode ? "on" : "off");
     fprintf(stderr, "\n");
+    eis_configure(g_eix_mode, g_kern[NKERN - 1].core == edge_idx_core && g_kern[NKERN - 1].mode == 1, em_mode());
+    const char* index_setting=getenv("PS3_EDGE_INDEX_REUSE");
+    if (m && !g_eis_mode && index_setting && (!strcmp(index_setting,"1") || !strcmp(index_setting,"2"))) {
+        /* Process lifetime, shared by all workers. Never allocate per mesh. */
+        g_index_reuse=calloc(1,sizeof *g_index_reuse);
+        if (g_index_reuse) {
+            g_index_reuse->check=index_setting[0]=='2';
+            fprintf(stderr,"[edge-index-reuse] enabled check=%d bytes=%zu\n",
+                    g_index_reuse->check,sizeof *g_index_reuse);
+        } else fprintf(stderr,"[edge-index-reuse] unavailable, retaining decoder\n");
+    }
+    g_predec_skin_native = g_kern[0].core == edge_skin_core && g_kern[0].mode == 1;
+    if (g_predec_mode && !(g_decode_cache && g_decode_cache->mesh)) {
+        fprintf(stderr, "[edge-predec] the decoder's mesh reuse is off (PS3_EDGE_VECTOR_REUSE=1 and PS3_EDGE_MESH_REUSE=1 need the AVX2 decoder): off\n");
+        g_predec_mode = EDGE_PREDEC_OFF;
+    }
     __atomic_store_n(&s_init, 1, __ATOMIC_RELEASE);
 }
 static void edge_report_now(void);
@@ -3763,20 +3786,77 @@ void edge_idx_check_after(spu_context* ctx)
         fprintf(stderr, "[edge] index check: %llu calls, %llu same, %llu differ (%llu in r80-r127), %llu declined by the kernel\n",
                 n, g_idxc_same, g_idxc_diff, g_idxc_regdiff, g_idxc_declined);
 }
+/* A segment decoded lazily is the skin kernel's to resolve. Any other code that runs first, or a skin that will not run natively, sees the lanes.
+ * A pending decode from another LS, another segment or another store binding is not this call's: it is dropped, and nothing is written. */
+/* The shared index list's local store range is written before any kernel that runs between the list's decode and its PUT, except
+ * the native cull of a call that culls nothing (mesh trim off, or the job's own r4 = 0): it reads no index then. A cull that does
+ * cull rewrites the list in place, so the segment's list is no longer the payload's: written, then published as a copy. After the PUT the job's own vertex kernels read their streams only. A
+ * vertex decode starts a new segment. */
+static void eis_before_kernel(const spu_context* ctx, const EdgeKernel* k)
+{
+    if (k->core == edge_dec_core) {
+        eis_drop();
+        spu_egpu_record_forget_index();
+        return;
+    }
+    if (t_eis.ls != ctx->ls || k->core == edge_idx_core || t_eis.put_done) return;
+    if (k->core == edge_cull_core) {
+        if (!edge_cull_trim_off() && ctx->gpr[4]._u32[0]) {
+            eis_fill_now(SPU_EIS_C_FILL_KERNEL);
+            eis_drop();
+            return;
+        }
+        if (k->mode == 1) return;
+    }
+    eis_fill_now(SPU_EIS_C_FILL_KERNEL);
+}
+static void edge_predec_before_kernel(const spu_context* ctx, const EdgeKernel* k)
+{
+    if (!edge_predec_pending_is_current(ctx->ls)) { edge_predec_discard_stale(); return; }
+    if (k->core == edge_dec_core) { edge_predec_abandon(); return; }
+    if (k->core == edge_skin_core && ctx->gpr[3]._u32[0] != t_predec.S) { edge_predec_discard_stale(); return; }
+#if defined(EDGE_A64) && EDGE_A64
+    const int fast_csr = (edge_getcsr() & EDGE_CSR_FAST) == EDGE_CSR_FAST;
+#else
+    const int fast_csr = 1;
+#endif
+#ifdef EDGE_PREDEC_TEST_FILL
+    if (g_predec_force == EDGE_PREDEC_FORCE_SKIN_NOT_RUN && k->core == edge_skin_core) {
+        edge_predec_fill_pending(ctx->ls, PDF_SKIN_NOT_RUN);
+        return;
+    }
+    if (g_predec_force == EDGE_PREDEC_FORCE_OTHER_KERNEL && k->core == edge_skin_core) {
+        edge_predec_fill_pending(ctx->ls, PDF_OTHER_KERNEL);
+        return;
+    }
+#endif
+    if (k->core == edge_skin_core && k->mode == 1 && fast_csr) return;
+    edge_predec_fill_pending(ctx->ls, k->core == edge_skin_core ? PDF_SKIN_NOT_RUN : PDF_OTHER_KERNEL);
+}
 static int edge_entry(spu_context* ctx, EdgeKernel* k)
 {
     if (unlikely(__atomic_load_n(&s_init, __ATOMIC_ACQUIRE) < 0)) edge_init();
+    if (unlikely(g_eis_mode)) eis_before_kernel(ctx, k);
+    if (unlikely(t_predec.active)) edge_predec_before_kernel(ctx, k);
     const int egp = g_eg_mode && k->core == edge_cull_core ? eg_cull_pre(ctx) : 0;   /* edge-gpu */
     if (!k->mode) { eg_after(ctx, k->core, egp, 0); return 0; }
     if (k->mode == 2) return idx_check_before(ctx);
 #if defined(EDGE_A64) && EDGE_A64
     /* The helpers of this TU (SPU_FLOAT_RZ_ONLY) and the exact paths below assume the SPU run's FPCR (RZ + FZ).
      * Every lifted run has it; if one does not, the lifted function decides. */
-    if (unlikely((edge_getcsr() & EDGE_CSR_FAST) != EDGE_CSR_FAST)) { eg_after(ctx, k->core, egp, 0); return 0; }
+    if (unlikely((edge_getcsr() & EDGE_CSR_FAST) != EDGE_CSR_FAST)) {
+        if (k->core == edge_cull_core) eis_fill(ctx->ls, SPU_EIS_C_FILL_CULL_DECLINED);
+        eg_after(ctx, k->core, egp, 0);
+        return 0;
+    }
 #endif
     const unsigned long long t0 = g_tsc ? __rdtsc() : 0;
     const Edge241U64 stage = edge241_timer();
     const int ok = k->core(ctx->gpr, ctx->ls);
+    if (unlikely(t_predec.active) && k->core == edge_skin_core) edge_predec_fill_pending(ctx->ls, PDF_SKIN_NOT_RUN);
+#ifdef EDGE_PREDEC_TEST_FILL
+    if (ok && k->core == edge_skin_core) eg_predec_force_cpu_skin(ctx->ls);
+#endif
     eg_after(ctx, k->core, egp, ok);
     if (unlikely(stage)) t_edge241.window.kernel[k - g_kern] += em_clock_ns() - stage;
     if (g_tsc) __atomic_fetch_add(&k->ns_nat, __rdtsc() - t0, __ATOMIC_RELAXED);   /* cycles, in the field's slot */
@@ -3787,6 +3867,7 @@ static int edge_entry(spu_context* ctx, EdgeKernel* k)
         }
         return 1;
     }
+    if (k->core == edge_cull_core) eis_fill(ctx->ls, SPU_EIS_C_FILL_CULL_DECLINED);
     if (g_stats) __atomic_fetch_add(&k->fallback, 1, __ATOMIC_RELAXED);
     return 0;
 }
@@ -3853,6 +3934,10 @@ __attribute__((constructor)) static void edge_blend_register(void)
             if (g_eg_blend_gpu) fprintf(stderr,"[edge-blend] guarded float3 enabled\n");
         }
 }
+/* PS3_EDGE_NATIVE_JOB: the job's claim loop in native code (spu_edge_mesh.h); registers after the Edge natives it checks */
+#include "edge223_check.h"
+#include "edge223_loop.h"
+__attribute__((constructor)) static void edge_loop_native_register(void) { edge_loop_register(EDGE_IMAGE); }
 /* The lifted remainder of the job (the per-segment driver 0x5740 with the functions it calls), generated from the lifted text: edge223_rest/README.md.
  * PS3_NATIVE_EDGE_REST=1 (default) / 0 off / 2 check run; -DEDGE_NO_REST leaves it out of this translation unit. */
 #ifndef EDGE_NO_REST

@@ -12,6 +12,9 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <hz_input_probe.h>
+#include "hz_trace241.inc"
+#define HZ_TRACE241_BOUNDARY 1
 #include "hz_input_probe.inc"
 enum capture_state { DISABLED, ARMED, REQUESTED, CAPTURING, FINISHED };
 enum { EVENT_CAP = 131072, SAMPLE_CAP = 2000 };

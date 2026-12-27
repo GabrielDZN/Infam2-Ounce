@@ -632,6 +632,9 @@ static const rsx_draw_backend* vk_bt_install(const rsx_draw_backend* real)
     /* (fastdraw) the fast record reads the worker's backend state: the engine
      * sends draw_vbuf_ib instead (through its thunk) */
     s_bt_be.draw_vbuf_ib_again = NULL;
+    s_bt_be.shadow = NULL;
+    s_bt_be.draw_again = NULL;
+    s_bt_be.draw_vertices_ib_again = NULL;
     /* A mixed draw needs a worker packet that owns the transient vertices. */
     s_bt_be.draw_vertices_ib = NULL;
     /* (edge-gpu) its jobs wait in the backend for the next draw: not with the draws on the worker. (fp3 run 138: this stays

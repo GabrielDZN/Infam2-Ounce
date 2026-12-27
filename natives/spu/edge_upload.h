@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <string.h>
+#include "edge223_copy.h"
 
 /* Palette, weights, position, up to three attributes, normal and three static streams. */
 enum { EG_UPLOAD_MAX = 10 };
@@ -37,6 +38,6 @@ static inline void eg_upload_copy(const eg_upload_plan *plan, uint8_t *out, uint
         if (h[i]) h[i] += base / 4;
     for (unsigned i = 0; i < plan->count; ++i) {
         const eg_upload_span *span = &plan->spans[i];
-        memcpy(out + span->offset, span->src, span->size);
+        edge_copy_span(out + span->offset, span->src, span->size);
     }
 }

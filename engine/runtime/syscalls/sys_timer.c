@@ -642,7 +642,7 @@ static void usc_tick(uint64_t now_us, uint32_t every_s)
     p_t = now_us;
 }
 
-int64_t sys_timer_usleep(ppu_context* ctx)
+static int64_t timer_usleep_with_census(ppu_context* ctx)
 {
     static int s_every = -1;   /* PS3_USLEEP_CENSUS seconds; 0 = off */
     int every = __atomic_load_n(&s_every, __ATOMIC_RELAXED);
@@ -664,6 +664,24 @@ int64_t sys_timer_usleep(ppu_context* ctx)
     usc_add(tid, lr, t1 - t0, asked);
     usc_tick(t1, (uint32_t)every);
     return rc;
+}
+
+int64_t sys_timer_usleep(ppu_context* ctx)
+{
+#ifdef __SWITCH__
+    extern unsigned hz_trace241_frame(void) __attribute__((weak));
+    extern uint64_t hz_input_now_ns(void) __attribute__((weak));
+    extern void hz_trace241_sleep(unsigned, uint64_t) __attribute__((weak));
+    if (ctx->thread_id == 1 && hz_trace241_frame && hz_trace241_sleep &&
+        hz_input_now_ns && hz_trace241_frame()) {
+        const unsigned lr = (unsigned)ctx->lr;
+        const uint64_t start = hz_input_now_ns();
+        const int64_t result = timer_usleep_with_census(ctx);
+        hz_trace241_sleep(lr, hz_input_now_ns() - start);
+        return result;
+    }
+#endif
+    return timer_usleep_with_census(ctx);
 }
 
 /* ---------------------------------------------------------------------------

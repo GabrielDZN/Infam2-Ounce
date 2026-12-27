@@ -7,6 +7,7 @@ Abstract values (per register / local name):
 deps = the entry registers whose alignment assumption (word 0 modulo 16 == 0) the constant relies on.
 Everything else is None (not known). The analysis is a forward dataflow over the statement graph (join: equal or unknown).
 """
+import os
 import re
 
 M32 = 0xFFFFFFFF
@@ -15,6 +16,36 @@ POOL = {0x9BE0: (0x04050607, 0x08090A0B, 0x0C0D0E0F, 0x10111213),
         0x9BF0: (0x08090A0B, 0x0C0D0E0F, 0x10111213, 0x14151617),
         0x9C00: (0x3F800000, 0xBF800000, 0x00000000, 0x00000000)}
 POOL_LO, POOL_HI = 0x9BE0, 0x9C10
+POOL_DEFAULT = (POOL, POOL_LO, POOL_HI)
+
+# What a kernel may add to the default (0x46D0 and 0x6740 use the default exactly: their generated text is the one the proofs were made on):
+#   the constant pool of 0x5E58 (with 0x4150 and 0x9638 inlined) is wider: the job's shuffle patterns and constants 0x9C10..0x9C60 (0x5E58) and 0x9E00..0x9E40
+#   (0x4150, 0x9638). Same status as the three above: identical in every captured entry state, checked quadword by quadword at every entry.
+POOLX_5E58 = {0x9BE0: (0x04050607, 0x08090A0B, 0x0C0D0E0F, 0x10111213),
+              0x9BF0: (0x08090A0B, 0x0C0D0E0F, 0x10111213, 0x14151617),
+              0x9C00: (0x3F800000, 0xBF800000, 0x00000000, 0x00000000),
+              0x9C10: (0x00010203, 0x10111213, 0x04050607, 0x14151617),
+              0x9C20: (0x08090A0B, 0x18191A1B, 0x0C0D0E0F, 0x1C1D1E1F),
+              0x9C30: (0x00000000, 0x00000000, 0x00000000, 0x3F800000),
+              0x9C40: (0x00000000, 0x00000000, 0x3F800000, 0x00000000),
+              0x9C50: (0x3F800000, 0x00000000, 0x00000000, 0x00000000),
+              0x9C60: (0x00000000, 0x3F800000, 0x00000000, 0x00000000),
+              0x9E00: (0x00010203, 0x08090A0B, 0x14151617, 0x00010203),
+              0x9E10: (0x18191A1B, 0x00010203, 0x00010203, 0x00010203),
+              0x9E20: (0x04050607, 0x10111213, 0x00010203, 0x00010203),
+              0x9E40: (0x04050607, 0x08090A0B, 0x00010203, 0x00010203)}
+FWD = False            # stack-slot forwarding (a load of a slot the function stored a known value to has that value)
+SFX = ""               # the suffix of the entry-check helpers of the kernel (K_POOL_OK<SFX>, K_RANGE_OK<SFX>)
+
+
+def configure(entry):
+    """the analysis settings of the kernel with the entry address <entry> (hex text without leading zeros); the default is what 0x46D0 and 0x6740 were generated with"""
+    global POOL, POOL_LO, POOL_HI, FWD, SFX
+    POOL, POOL_LO, POOL_HI = POOL_DEFAULT
+    FWD, SFX = False, ""
+    if entry == "5E58":
+        POOL, POOL_LO, POOL_HI = POOLX_5E58, 0x9BE0, 0x9E50
+        FWD, SFX = True, "_5E58"
 
 
 def C(w, deps=frozenset(), tag=None):
@@ -67,6 +98,74 @@ def join(a, b):
     return None
 
 
+# Test hook of the mutation check (test/batch scripts): FWD_MUTANT=1 makes the stack-slot forwarding keep its slots across a store through another base register, 2 across
+# a store of unknown address: the generated text then has a bug the alias test must catch (or the mutant is equivalent for the function). Never set outside that check.
+FWD_MUTANT = os.environ.get("FWD_MUTANT", "")
+
+
+def T(*v):
+    """the tag of a constant derived from the values v: 'pool' when one of them is a pool quadword (the derived constant is as valid as the pool is: the generated code
+    guards a use of it with the pool-dirty flag). Only with the forwarding configuration (0x5E58): the default one is what 0x46D0 and 0x6740 were generated with."""
+    return "pool" if FWD and any(u is not None and u[0] == "C" and u[3] == "pool" for u in v) else None
+
+
+def addr_parse(addr, st):
+    """the address expression text of a load or store (terms joined by ' + ': a number, or r<n>._u32[0]) in the state st:
+    ('K', constant) | ('B', base register, signed offset: the address is <entry word 0 of the base> + offset) | None (not known)"""
+    tot, base, off = 0, None, 0
+    for t in [x.strip() for x in addr.split(" + ")]:
+        mm = re.match(r"^(\S+?)\._u32\[0\]$", t)
+        if mm:
+            v = st.get(mm.group(1))
+            if v is None:
+                return None
+            if v[0] == "C":
+                tot += v[1][0]
+            else:
+                if base is not None:
+                    return None
+                base, off = v[1], v[2]
+        else:
+            tot += int(t, 0)
+    if base is None:
+        return ("K", tot & M32)
+    o = (off + tot) & M32
+    o = o - (1 << 32) if o >= 0x80000000 else o
+    if not -0x10000 < o < 0x10000:            # (two offsets of the same base that differ by less than the store never meet: keep the offsets small)
+        return None
+    return ("B", base, o)
+
+
+def mem_store(nd, st):
+    """the state after a store node when the stack slots are forwarded (FWD). A slot is the pair (base register, offset multiple of 16): two
+    accesses with the same base and different offsets never meet (the offsets differ by at least a quadword and by far less than the store), the
+    same pair is the same slot. A store to anything else (another base, an address not known, a constant address) may meet any slot: all are forgotten."""
+    mem = [k for k in st if k.startswith("M:")]
+    a = addr_parse(nd.addr, st)
+    if a is None or a[0] != "B" or a[2] % 16:
+        if not mem or FWD_MUTANT == "2":                  # (FWD_MUTANT: a test hook of the mutation check, see below; unset in every real run)
+            return st
+        s2 = dict(st)
+        for k in mem:
+            del s2[k]
+        return s2
+    key = "M:%s:%d" % (a[1], a[2])
+    v = st.get(nd.args[0]) if isinstance(nd.args[0], str) else None
+    s2 = None
+    for k in mem:
+        if not k.startswith("M:%s:" % a[1]) and FWD_MUTANT != "1":
+            s2 = s2 or dict(st)
+            del s2[k]
+    if v is None:
+        if key in st:
+            s2 = s2 or dict(st)
+            del s2[key]
+    elif st.get(key) != v:
+        s2 = s2 or dict(st)
+        s2[key] = v
+    return s2 or st
+
+
 def eval_asg(nd, st):
     """abstract value of the destination after an assignment node, given the incoming state st"""
     op, args = nd.op, nd.args
@@ -88,7 +187,7 @@ def eval_asg(nd, st):
     if op == "spu_iohl":
         x = g(args[0])
         if x and x[0] == "C":
-            return C(tuple(w | (num(args[1]) & 0xFFFF) for w in x[1]), x[2])
+            return C(tuple(w | (num(args[1]) & 0xFFFF) for w in x[1]), x[2], T(x))
         return None
     if op == "spu_fsmbi":
         v = num(args[0]) & 0xFFFF
@@ -98,14 +197,14 @@ def eval_asg(nd, st):
         x = g(args[0])
         imm = num(args[1])
         if x and x[0] == "C":
-            return C(tuple(w + imm for w in x[1]), x[2])
+            return C(tuple(w + imm for w in x[1]), x[2], T(x))
         if x and x[0] == "S":
             return ("S", x[1], (x[2] + imm) & M32)
         return None
     if op == "spu_a":
         x, y = g(args[0]), g(args[1])
         if x and y and x[0] == "C" and y[0] == "C":
-            return C(tuple(p + q for p, q in zip(x[1], y[1])), x[2] | y[2])
+            return C(tuple(p + q for p, q in zip(x[1], y[1])), x[2] | y[2], T(x, y))
         if x and y and x[0] == "S" and y[0] == "C":
             return ("S", x[1], (x[2] + y[1][0]) & M32)
         if x and y and x[0] == "C" and y[0] == "S":
@@ -116,12 +215,12 @@ def eval_asg(nd, st):
     if op == "spu_ori":
         x = g(args[0])
         if x and x[0] == "C":
-            return C(tuple(w | (num(args[1]) & M32) for w in x[1]), x[2])
+            return C(tuple(w | (num(args[1]) & M32) for w in x[1]), x[2], T(x))
         return None
     if op == "spu_andi":
         x = g(args[0])
         if x and x[0] == "C":
-            return C(tuple(w & (num(args[1]) & M32) for w in x[1]), x[2])
+            return C(tuple(w & (num(args[1]) & M32) for w in x[1]), x[2], T(x))
         return None
     if op in ("spu_cwd", "spu_cbd", "spu_chd", "spu_cdd"):
         m = w0mod16(g(args[0]))
@@ -136,12 +235,22 @@ def eval_asg(nd, st):
     if op == "spu_selb":
         a, b, c = g(args[0]), g(args[1]), g(args[2])
         if a and b and c and a[0] == b[0] == c[0] == "C":
-            return C(tuple((x & ~z & M32) | (y & z) for x, y, z in zip(a[1], b[1], c[1])), a[2] | b[2] | c[2])
+            return C(tuple((x & ~z & M32) | (y & z) for x, y, z in zip(a[1], b[1], c[1])), a[2] | b[2] | c[2], T(a, b, c))
         return None
     if op == "spu_ls_read128":
         m = re.match(r"^(0x[0-9A-Fa-f]+)$", nd.addr)
         if m and int(m.group(1), 16) in POOL:
             return C(POOL[int(m.group(1), 16)], (), "pool")
+        if FWD:
+            a = addr_parse(nd.addr, st)
+            if a and a[0] == "B" and a[2] % 16 == 0:
+                return st.get("M:%s:%d" % (a[1], a[2]))
+        return None
+    if FWD and op == "spu_andbi":                                  # (new with 0x5E58; the pool tag stays: the value is derived from the pool)
+        x = g(args[0])
+        if x and x[0] == "C":
+            b = num(args[1]) & 0xFF
+            return C(tuple(w & (b * 0x01010101) for w in x[1]), x[2], T(x))
         return None
     return None
 
@@ -161,6 +270,8 @@ def transfer(nd, st):
     if nd.kind == "prng":
         if "r3" in st:
             s2 = dict(st); s2.pop("r3"); return s2
+    if nd.kind == "st" and FWD:
+        return mem_store(nd, st)
     return st
 
 

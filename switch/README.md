@@ -9,7 +9,9 @@ Nothing of the game is in this repository: you build it from **your own copy**, 
 
 ## Status
 
-**hz-0.119** builds two launchers for Atmosphère title takeover. It decodes packed normals in batches and disables the desktop mouse-camera hooks. The last console-tested build, hz-0.117, reached the opening, bridge reveal and early city. Heavy scenes still have uneven frame pacing and occasional audio crackle. The first appearance of an effect can pause while shaders compile.
+**[Source checkpoint 286](CHECKPOINT-286.md)** adds GPU preparation for more vertex layouts and an optional logged test profile. Run a fresh lift after updating. Hardware testing for this revision is pending. The logged and quiet launchers use Atmosphère title takeover.
+
+### Earlier console measurements
 
 A 20-second hardware capture on hz-0.111 measured **8.20 game FPS** in a stationary tower view with 6,720 draws per frame. The median frame took 119.9 ms. The render thread spent about 91 ms per frame processing graphics commands. This run used a 1785 MHz CPU and 960 × 540 internal rendering. The FPS figure counts frames produced by the game and excludes interpolated frames.
 

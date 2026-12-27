@@ -5,8 +5,8 @@
 #define EDGE_INDEX_REUSE_H
 
 /* The largest recorded segment needs 19,350 bytes including its scratch
- * results. Keep the whole table under 2 MiB even with four ways per set. */
-enum { INDEX_SETS=24, INDEX_WAYS=4, INDEX_BYTES=20*1024 };
+ * results. The whole table is under 8 MiB with four ways per set. */
+enum { INDEX_SETS=48, INDEX_WAYS=4, INDEX_BYTES=20*1024 };
 typedef struct {
     uint32_t triangles, key_bytes, result_bytes;
     uint8_t bytes[INDEX_BYTES];

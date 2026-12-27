@@ -12,7 +12,10 @@ enum {
     RSX_EDGE_BASE_STREAM_WORDS = (2u << 20) / 4u, RSX_EDGE_SPEC_BITS = 12u,
     RSX_EDGE_OFFSET_BITS = 32 - RSX_EDGE_SPEC_BITS,
     RSX_EDGE_STREAM_WORDS = (1u << RSX_EDGE_OFFSET_BITS) - RSX_EDGE_JOB_WORDS,
-    RSX_EDGE_BURST_WORDS = (5u << 20) / 4u
+    RSX_EDGE_BURST_WORDS = (5u << 20) / 4u,
+    /* Each compact address has one more bit in spec[2]. Binding 1 still
+     * begins with the entire job table, including for whole-record input. */
+    RSX_EDGE_HEADROOM_WORDS = (1u << (RSX_EDGE_OFFSET_BITS + 1u)) - RSX_EDGE_JOB_WORDS
 };
 /* Pitch codes 2..6 and their offsets count 32-bit words. The two
  * remaining nonzero codes use halfwords, including their offsets. */
@@ -35,7 +38,7 @@ typedef uint8_t* (*rsx_edge_reserve_fn)(void*, uint32_t, rsx_edge_source*);
 static inline void rsx_edge_stream_begin(rsx_edge_stream* s, uint32_t capacity, uint32_t epoch)
 {
     s->used=0;
-    s->capacity=capacity<=RSX_EDGE_BURST_WORDS ? capacity : 0;
+    s->capacity=capacity<=RSX_EDGE_BURST_WORDS || capacity==RSX_EDGE_HEADROOM_WORDS ? capacity : 0;
     s->epoch=epoch;
 }
 

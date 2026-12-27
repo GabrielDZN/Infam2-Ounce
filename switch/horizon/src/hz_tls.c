@@ -22,6 +22,7 @@
 #include <string.h>
 #include <unistd.h>
 #include "hz_place_table.h"
+#include "hz_log_retention.h"
 #include "hz_prof_chain.h"
 #include "hz_wsi_diag.h"
 #include "hz_mission.inc"
@@ -529,6 +530,11 @@ static int hz_hb_open(const char *name)
 {
     char path[200];
     snprintf(path, sizeof path, "%s/%s", s_hb_dir, name);
+    if (!strcmp(name, "hb.log")) {
+        char previous[200];
+        snprintf(previous, sizeof previous, "%s/hb.log.prev", s_hb_dir);
+        return hz_open_retained_log(path, previous);
+    }
     return open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
 }
 static void hz_hb_main(void *arg)

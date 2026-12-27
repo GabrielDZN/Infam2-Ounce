@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """mutate_gen223.py <generated .inc> <mutant number>: put ONE deliberate bug into (a copy of) the generated native; the differential tests must fail.
-Exit 3 when the mutant is not applicable (text not found). Number 0 lists the mutants. (From switch/natives/enemy/test/mutate_gen.py of the job-217 work.)"""
+Exit 3 when the mutant is not applicable (text not found). Number 0 lists the mutants. Lines marked /* k254 */ (the call-out timers and the K_LEAN blocks, gen/instrument254.py) may sit between the lines a pattern joins. (From switch/natives/enemy/test/mutate_gen.py of the job-217 work.)"""
 import re, sys
 
 MUT = {}
@@ -80,7 +80,7 @@ def m10(s):
 
 @mutant(11, "no call-out reloads the registers its callee may write (every reload after a call-out removed)")
 def m11(s):
-    return all_sub(r"(spu_img_restore\(ctx, si_c\);\n)((?:        R\[\d+\] = ctx->gpr\[\d+\];\n)+)", lambda m: m.group(1), s)
+    return all_sub(r"(spu_img_restore\(ctx, si_c\);\n(?:[^\n]*/\* k254 \*/\n)*)((?:        R\[\d+\] = ctx->gpr\[\d+\];\n)+)", lambda m: m.group(1), s)
 
 
 @mutant(12, "a bail-out does not run the drain (the lifted continuation is not run: the first one inside a pasted-in call)")
@@ -110,7 +110,7 @@ def m16(s):
 
 @mutant(17, "two channel writes are swapped (the first MFC_TagID write and the one after it)")
 def m17(s):
-    return first_sub(r"(    spu_wrch\(ctx, MFC_TagID, R\[\d+\]\);\n)(    spu_wrch\(ctx, \w+, R\[\d+\]\);\n)", lambda m: m.group(2) + m.group(1), s)
+    return first_sub(r"(    spu_wrch\(ctx, MFC_TagID, R\[\d+\]\);\n)((?:[^\n]*/\* k254 \*/\n)*)(    spu_wrch\(ctx, \w+, R\[\d+\]\);\n)", lambda m: m.group(3) + m.group(2) + m.group(1), s)
 
 
 @mutant(18, "an interrupt-enable store is wrong (the first ctx->int_enable = 0 becomes 1)")
@@ -145,7 +145,7 @@ def m23(s):
 
 @mutant(24, "the link register is not set before the first call-out")
 def m24(s):
-    return first_sub(r"(    R\[0\] = spu_link\(0x[0-9A-F]+\);\n)(    \{   /\* call out)", lambda m: m.group(2), s)
+    return first_sub(r"(    R\[0\] = spu_link\(0x[0-9A-F]+\);\n)((?:[^\n]*/\* k254 \*/\n)*    \{   /\* call out)", lambda m: m.group(2), s)
 
 
 EQUIVALENT = set()

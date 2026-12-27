@@ -51,6 +51,10 @@
  * Counters with the [delta] line (PS3RECOMP_LIMITS=1 / _ENG_DELTA_STATS=1):
  * [fastdraw], the share of draws that took it and why the backend did not.
  * PS3RECOMP_ENG_FASTDRAW=0: every draw through the whole tail, as before.
+ *
+ * PS3_FD_STREAM (0 off, the default; 1 on; 2 verify) takes the same short tail
+ * for an indexed draw whose vertices come from the streaming ring or an Edge
+ * GPU job (indices resident or copied): fds_draw, rsx_fd_stream.h.
  */
 
 static int s_fd_on = -1;                  /* 1 on (default), 0 off, -1 not read yet */
@@ -62,6 +66,17 @@ static struct { u64 state, fast; } s_fdn; /* this window: DL_STATE draws, and of
  * (no token, a bind since, the pass ended, sets / objects gone, other, arena
  * full); 7 verify differences; 8 draws verified. */
 u64 g_eng_fd_be[10];
+/* PS3_FD_STREAM's backend counters, the same slots */
+u64 g_eng_fds_be[10];
+static int s_fds_mode;                    /* PS3_FD_STREAM, read in fd_init */
+static u64 s_fds_n[RSX_FDS_N];            /* this window: DL_STATE draws by outcome (not the resident short tail's) */
+static struct { u64 checked, diffs, reported; } s_fdsv;
+static void fds_report(void);
+static void fds_report_due(void);
+static int eng_paused(void);
+#ifdef __SWITCH__
+static void eng_after_guest_draw(int pipeline_is_fixed, u32 target, u32 pose_jobs);
+#endif
 /* (fastdraw) PS3RECOMP_FASTDRAW2's backend counters: descriptor sets found in
  * the memo of recent sets, memo-eligible draws; verify checked, differences */
 u64 g_eng_fd2[8];   /* [4] / [5]: VERIFY=2, the backend's fast record run dry: checked, differences */
@@ -80,6 +95,7 @@ static void fdv_install(void);
 
 static void fd_init(void)
 {
+    eng_diag_init();
     /* (fastdraw) PS3RECOMP_FASTDRAW2: the pair memo's ways (the backend reads
      * the switch for its set memo, vk_fd_init) */
     { const char* f2 = getenv("PS3RECOMP_FASTDRAW2");
@@ -108,6 +124,17 @@ static void fd_init(void)
     s_fd_verify = (on && v && *v && *v != '0') ? (atoi(v) >= 2 ? 2 : 1) : 0;   /* 2: the production code run too */
     if (s_fd_verify) fdv_install();
     s_fd_on = on;
+    { const char* m = getenv("PS3_FD_STREAM");
+      s_fds_mode = (on && m && *m && *m != '0') ? (atoi(m) >= 2 ? 2 : 1) : 0; }
+    if (s_fds_mode == 2 && !s_fd_verify) fdv_install();
+    if (s_fds_mode)
+        fprintf(stderr, "[rsx engine] PS3_FD_STREAM: short tail for streamed / Edge-job vertices%s\n",
+                s_fds_mode == 2 ? ", VERIFY (the whole tail runs and is compared)"
+                                : "; refused while GPU constants are on");
+    tex249_init(&s_t249, T249E_INNER_MASK);   /* PS3RECOMP_VK_TEXSTATS: read here, once, with the other engine switches */
+    if (s_t249.on > 0)
+        fprintf(stderr, "[rsx engine] PS3RECOMP_VK_TEXSTATS: [tex249] lines every %u frame(s), clock read ~%llu ns\n",
+                s_t249.report_frames, (unsigned long long)s_t249.clock_ns);
     fprintf(stderr, "[rsx engine] fast path for repeated draws: %s%s%s%s (PS3RECOMP_ENG_FASTDRAW=0 = every draw through the whole tail)\n",
             on ? "on" : "off", why ? " -- " : "", why ? why : "",
             s_fd_verify == 2 ? ", VERIFY=2 (the whole tail runs; the fast path's sends and the short tail itself, run dry, are compared)"
@@ -200,42 +227,75 @@ static void fd_compute(fd_plan* p, rsx_topology topology, const rsx_vertex_layou
     p->clamp_send = g.be->set_depth_clamp && __atomic_load_n(&s_depth_clamp, __ATOMIC_RELAXED) != s_dl.dyn_clamp;
     p->gen = g.rsx.const_gen;
     p->topology = topology; p->vbuf = dc.vbuf; p->vcount = dc.n_verts; p->stride = layout->stride;
-    p->ibuf = s_ic_cur->ibuf; p->icount = n_draw;
+    p->ibuf = s_ic_cur ? s_ic_cur->ibuf : 0u; p->icount = n_draw;
 }
 
-/* The short tail (see the top of this file). */
-static void fd_draw(u32 prim, rsx_topology topology, const rsx_vertex_layout_plan* layout, u32 n_draw)
+/* The tail's effects for a reused draw, in its order: dl_surf_take's stamps,
+ * dl_tex_take's flags, the pipeline's fragment-constant block and room for it. */
+static inline int fd_take_state(u32 prim, u32* fp_bytes_out)
 {
-    /* the tail's effects for a reused draw, in its order: dl_surf_take's
-     * stamps, dl_tex_take's flags, the pipeline's fragment-constant block */
     for (u32 i = 0; i < s_dl.nbumps; i++) g.surfaces[s_dl.bumps[i]].stamp = ++s_surf_clock;
     s_dbz.unit = 0; s_fbf.cand = 0; s_fbf.applied = 0; s_tex_volatile = 0;
     s_fbf.applied = s_dl.fbf_applied; g.fp_constants = s_dl.fp_constants;
     const u32 fp_bytes = fd_fp_bytes();
     if (g.fp_cb_cap < fp_bytes) {
         u8* nb = (u8*)realloc(g.fp_cb, fp_bytes);
-        if (!nb) { eng_drop("n0", prim); return; }
+        if (!nb) { eng_drop("n0", prim); return 0; }
         g.fp_cb = nb;
         g.fp_cb_cap = fp_bytes;
     }
-    fd_plan p;
-    fd_compute(&p, topology, layout, n_draw, g.fp_cb);
-    DL_MARK(7);
-    /* the depth attachment's first clear, as the tail */
+    *fp_bytes_out = fp_bytes;
+    return 1;
+}
+
+static inline void fd_depth_cleared(u32 zslot)
+{
+    g.zdepths[zslot].cleared = 1;
+    g.zdepths[zslot].had_write = 0;
+}
+
+/* The depth attachment's first clear, then what a reused draw still sends:
+ * constants every draw, the dynamic state only when its registers or switches
+ * differ from what dl_end recorded. */
+static inline void fd_send(const fd_plan* p)
+{
     const u32 zslot = s_dl.zslot;
     if (zslot != ENG_INVALID && !g.zdepths[zslot].cleared) {
         g.be->clear_depth_stencil(g.be->user, g.zdepths[zslot].handle,
                                   RSX_BE_CLEAR_DEPTH | RSX_BE_CLEAR_STENCIL, 1.0f, 0);
-        g.zdepths[zslot].cleared = 1;
-        g.zdepths[zslot].had_write = 0;
+        fd_depth_cleared(zslot);
     }
-    if (g.be->vs_constants_gen) g.be->vs_constants_gen(g.be->user, p.gen);
-    eng_bind_vs_range(p.xf, sizeof p.xf);
-    g.be->bind_ps_constants(g.be->user, g.fp_cb, p.fp_bytes);
-    if (p.sc_send) g.be->set_scissor(g.be->user, p.sc[0], p.sc[1], p.sc[2], p.sc[3]);
-    if (p.sref_send) g.be->set_stencil_ref(g.be->user, p.sref);
-    if (p.bias_send) eng_apply_depth_bias(s_dl.sf.zeta_offset, &s_dl.rs);
-    if (p.clamp_send) eng_apply_depth_clip(s_dl.sf.zeta_offset, &s_dl.rs, s_dl.vpt.scale[1]);
+    if (g.be->vs_constants_gen) g.be->vs_constants_gen(g.be->user, p->gen);
+    eng_bind_vs_range(p->xf, sizeof p->xf);
+    g.be->bind_ps_constants(g.be->user, g.fp_cb, p->fp_bytes);
+    if (p->sc_send) g.be->set_scissor(g.be->user, p->sc[0], p->sc[1], p->sc[2], p->sc[3]);
+    if (p->sref_send) g.be->set_stencil_ref(g.be->user, p->sref);
+    if (p->bias_send) eng_apply_depth_bias(s_dl.sf.zeta_offset, &s_dl.rs);
+    if (p->clamp_send) eng_apply_depth_clip(s_dl.sf.zeta_offset, &s_dl.rs, s_dl.vpt.scale[1]);
+}
+
+/* As the tail: the depth target's write marks. */
+static inline void fd_depth_written(void)
+{
+    const u32 zslot = s_dl.zslot;
+    if (zslot != ENG_INVALID && s_dl.rs.depth_test && s_dl.rs.depth_write) {
+        g.zdepths[zslot].had_write = 1;
+        g.zdepths[zslot].stamp = ++s_surf_clock;
+        g.zdepths[zslot].kq = (u8)s_dl.tkq;
+        g.zdepths[zslot].snapshot_valid = 0; g.zdepths[zslot].crop_z_valid = 0;
+        g.zdepths[zslot].snapshot_rgba_valid = 0; g.zdepths[zslot].crop_valid = 0;
+    }
+}
+
+/* The short tail (see the top of this file). */
+static void fd_draw(u32 prim, rsx_topology topology, const rsx_vertex_layout_plan* layout, u32 n_draw)
+{
+    u32 fp_bytes;
+    if (!fd_take_state(prim, &fp_bytes)) return;
+    fd_plan p;
+    fd_compute(&p, topology, layout, n_draw, g.fp_cb);
+    DL_MARK(7);
+    fd_send(&p);
     DL_MARK(8);
     DL_MARK_DRAW0();
     eng_shadow_start_draw();
@@ -245,14 +305,70 @@ static void fd_draw(u32 prim, rsx_topology topology, const rsx_vertex_layout_pla
         g.be->draw_vbuf_ib(g.be->user, p.topology, p.vbuf, p.vcount, p.stride, p.ibuf, p.icount);
     DL_MARK_DRAW1();
     if (!s_dl.pipe_fixed) g.guest_draws++;
-    if (zslot != ENG_INVALID && s_dl.rs.depth_test && s_dl.rs.depth_write) {   /* as the tail */
-        g.zdepths[zslot].had_write = 1;
-        g.zdepths[zslot].stamp = ++s_surf_clock;
-        g.zdepths[zslot].kq = (u8)s_dl.tkq;
-        g.zdepths[zslot].snapshot_valid = 0; g.zdepths[zslot].crop_z_valid = 0;
-        g.zdepths[zslot].snapshot_rgba_valid = 0; g.zdepths[zslot].crop_valid = 0;
-    }
+    fd_depth_written();
     s_fdn.fast++;
+    dl_end();
+}
+
+/* ---- PS3_FD_STREAM ----------------------------------------------------------
+ * Why each reuse holds. DL_STATE (dl_begin): programs, render state, targets,
+ * textures and pipeline are unchanged since the last completed draw, so the
+ * backend holds them already. Everything that belongs to this draw -- its
+ * vertices, Edge jobs and indices -- was made by dc_fetch above, the same call
+ * for both tails, and goes through the same helpers the whole tail uses
+ * (eng_draw_ibuf, eng_draw_indices, eng_egpu_submit). Constants are sent anew;
+ * scissor, stencil reference, depth bias and clamp are compared with dl_end's
+ * record. The wide-screen and HUD cases are refused. */
+static inline int fds_route(u32 prim, int indexed, u32 n_draw)
+{
+    (void)prim;
+    const rsx_fds_input in = {
+        .mode = s_fds_mode, .fast_on = s_fd_on > 0, .diagnostics = s_eng_diag,
+        .wide = s_wide_box && s_hud_after, .fastdraw_verify = s_fd_verify != 0, .replay = s_rr_on > 0,
+        .paused = eng_paused(), .indexed = indexed, .resident_vertices = dc.vbuf != 0,
+        .ranged_constants = g.be->bind_vs_constants_range && !g.vpc_full,
+        .hud_split = g.be->set_hud && s_hud_n != 0,
+        .skip_fp = __atomic_load_n(&s_fd_skipfp, __ATOMIC_RELAXED) > 1 ||
+                   __atomic_load_n(&s_skip_fp_dirty, __ATOMIC_RELAXED),
+        .icache_mismatch = s_ic_hit && !eng_draw_ibuf(eng_ix_ibuf(indexed, n_draw), indexed, n_draw) };
+    return rsx_fds_decide(&in);
+}
+
+static void fds_draw(u32 prim, rsx_topology topology, const rsx_vertex_layout_plan* layout, u32 n_draw)
+{
+    u32 fp_bytes;
+    if (!fd_take_state(prim, &fp_bytes)) return;
+    const u32 ix_buf = eng_ix_ibuf(1, n_draw);
+    const u32 ic_buf = eng_draw_ibuf(ix_buf, 1, n_draw);
+    const u32* draw_indices;
+    if (!eng_draw_indices(prim, n_draw, 1, ic_buf, &draw_indices)) { eng_drop("reserve_indices", prim); return; }
+    fd_plan p;
+    fd_compute(&p, topology, layout, n_draw, g.fp_cb);
+    DL_MARK(7);
+    fd_send(&p);
+    DL_MARK(8);
+    DL_MARK_DRAW0();
+    const u32 uploaded = dc.n_verts;
+#ifdef __SWITCH__
+    const unsigned pose_jobs = (s_eg.n && s_eg.job[0].hdr == RSX_GPU_RECORD) ? 0u : s_eg.n;
+#endif
+    if (__builtin_expect(s_eg.n != 0, 0) && !eng_egpu_submit(1, uploaded)) { eng_drop("edge-gpu", prim); return; }
+    eng_implicit_note();
+    eng_shadow_start_draw();
+    if (ic_buf)
+        (g.be->draw_vertices_ib_again ? g.be->draw_vertices_ib_again : g.be->draw_vertices_ib)(
+            g.be->user, topology, dc.verts, uploaded, layout->stride, ic_buf, n_draw);
+    else
+        (g.be->draw_again ? g.be->draw_again : g.be->draw)(
+            g.be->user, topology, dc.verts, uploaded, layout->stride, draw_indices, n_draw);
+    eng_ix_after_draw(n_draw, ix_buf);
+    eng_animated_index_note(n_draw, ic_buf, ix_buf);
+    DL_MARK_DRAW1();
+    if (!s_dl.pipe_fixed) g.guest_draws++;
+#ifdef __SWITCH__
+    eng_after_guest_draw(s_dl.pipe_fixed, s_dl.targets[0], pose_jobs);
+#endif
+    fd_depth_written();
     dl_end();
 }
 
@@ -287,6 +403,13 @@ static struct {
 #endif
     rsx_topology topo; u32 vbuf, vcount, stride, ibuf, icount;
     u64 checked, diffs;
+    /* PS3_FD_STREAM=2 */
+    int stream;                           /* the armed draw is a streamed one */
+    const void* verts; const u32* indices;
+    u32 n_edge_calls, n_edge;
+    rsx_be_edge_job edge[ENG_EG_JOBS];
+    u32 want_edge;
+    rsx_be_edge_job want_job[ENG_EG_JOBS];
 } s_fdv;
 #define FDV_REAL s_fdv.real
 static void fdv_bind_targets(void* u, const u32* s, u32 n, u32 d)
@@ -370,7 +493,31 @@ static void fdv_set_depth_bias(void* u, float c, float s)
 { s_fdv.sent.bias[0] = c; s_fdv.sent.bias[1] = s; s_fdv.sent.bias_ok = 1; if (!s_fdv.dry) FDV_REAL->set_depth_bias(u, c, s); }
 static void fdv_set_depth_clamp(void* u, int c) { s_fdv.sent.clamp = c; s_fdv.sent.clamp_ok = 1; if (!s_fdv.dry) FDV_REAL->set_depth_clamp(u, c); }
 static void fdv_draw(void* u, rsx_topology t, const void* v, u32 vc, u32 st, const u32* idx, u32 ic)
-{ s_fdv.n_draw++; s_fdv.kind = 1; if (!s_fdv.dry) FDV_REAL->draw(u, t, v, vc, st, idx, ic); }
+{
+    s_fdv.n_draw++; s_fdv.kind = 1;
+    s_fdv.topo = t; s_fdv.verts = v; s_fdv.indices = idx; s_fdv.vcount = vc; s_fdv.stride = st; s_fdv.ibuf = 0; s_fdv.icount = ic;
+    if (s_fdv.dry) return;
+    if (s_fdv.armed && s_fdv.stream && FDV_REAL->draw_again) FDV_REAL->draw_again(u, t, v, vc, st, idx, ic);
+    else FDV_REAL->draw(u, t, v, vc, st, idx, ic);
+}
+static void fdv_draw_vertices_ib(void* u, rsx_topology t, const void* v, u32 vc, u32 st, u32 ib, u32 ic)
+{
+    s_fdv.n_draw++; s_fdv.kind = 5;
+    s_fdv.topo = t; s_fdv.verts = v; s_fdv.indices = NULL; s_fdv.vcount = vc; s_fdv.stride = st; s_fdv.ibuf = ib; s_fdv.icount = ic;
+    if (s_fdv.dry) return;
+    if (s_fdv.armed && s_fdv.stream && FDV_REAL->draw_vertices_ib_again)
+        FDV_REAL->draw_vertices_ib_again(u, t, v, vc, st, ib, ic);
+    else FDV_REAL->draw_vertices_ib(u, t, v, vc, st, ib, ic);
+}
+static int fdv_edge_jobs(void* u, const rsx_be_edge_job* jobs, u32 n)
+{
+    if (jobs) {
+        s_fdv.n_edge_calls++;
+        s_fdv.n_edge = n;
+        memcpy(s_fdv.edge, jobs, (n < ENG_EG_JOBS ? n : ENG_EG_JOBS) * sizeof *jobs);
+    }
+    return FDV_REAL->edge_jobs(u, jobs, n);
+}
 static void fdv_draw_vbuf(void* u, rsx_topology t, u32 vb, u32 vc, u32 st, const u32* idx, u32 ic)
 { s_fdv.n_draw++; s_fdv.kind = 2; if (!s_fdv.dry) FDV_REAL->draw_vbuf(u, t, vb, vc, st, idx, ic); }
 static void fdv_note_draw(u32 kind, rsx_topology t, u32 vb, u32 vc, u32 st, u32 ib, u32 ic)
@@ -402,7 +549,7 @@ static void fdv_install(void)
 #endif
     FDV_SET(set_viewport) FDV_SET(set_scissor) FDV_SET(set_stencil_ref) FDV_SET(set_hud) FDV_SET(set_depth_bias)
     FDV_SET(set_depth_clamp) FDV_SET(draw) FDV_SET(draw_vbuf) FDV_SET(draw_vbuf_ib) FDV_SET(draw_vbuf_ib_again)
-    FDV_SET(clear_depth_stencil)
+    FDV_SET(clear_depth_stencil) FDV_SET(draw_vertices_ib) FDV_SET(edge_jobs)
 #undef FDV_SET
     g.be = &s_fdv.be;
 }
@@ -557,6 +704,76 @@ static void fdv_arm(rsx_topology topology, const rsx_vertex_layout_plan* layout,
     s_fdv.before = s_fdv.sent;
     s_fdv.n_gen = s_fdv.n_vsr = s_fdv.n_vsf = s_fdv.n_ps = s_fdv.n_draw = s_fdv.n_clear = 0;
     s_fdv.kind = 0;
+    s_fdv.stream = 0;
+    s_fdv.armed = 1;
+}
+
+/* PS3_FD_STREAM=2, before the whole tail of a draw fds_draw would have taken. */
+typedef struct { eng_zdepth z; u32 clock, stamp[8]; u64 guest_draws; } fds_marks;
+static struct { fds_marks before; __typeof__(s_dl) dl; u32 zslot; } s_fdsm;
+static void fds_marks_get(fds_marks* m, u32 zslot)
+{
+    if (zslot != ENG_INVALID) memcpy(&m->z, &g.zdepths[zslot], sizeof m->z);
+    m->clock = s_surf_clock; m->guest_draws = g.guest_draws;
+    for (u32 i = 0; i < s_fdsm.dl.nbumps; i++) m->stamp[i] = g.surfaces[s_fdsm.dl.bumps[i]].stamp;
+}
+static void fds_marks_put(const fds_marks* m, u32 zslot)
+{
+    if (zslot != ENG_INVALID) memcpy(&g.zdepths[zslot], &m->z, sizeof m->z);
+    s_surf_clock = m->clock; g.guest_draws = m->guest_draws;
+    for (u32 i = 0; i < s_fdsm.dl.nbumps; i++) g.surfaces[s_fdsm.dl.bumps[i]].stamp = m->stamp[i];
+}
+
+/* After the whole tail: the short tail's depth marks, surface stamps and delta
+ * record are made from the state before the draw, compared and taken back.
+ * What differs is named in `w`. */
+static void fds_marks_check(char* w, int cap, int* wp)
+{
+    const u32 zslot = s_fdsm.zslot;
+    static fds_marks full, fast;
+    static __typeof__(s_dl) dl_full;
+    memset(&full, 0, sizeof full); memset(&fast, 0, sizeof fast);
+    dl_full = s_dl;
+    fds_marks_get(&full, zslot);
+    s_dl = s_fdsm.dl;
+    fds_marks_put(&s_fdsm.before, zslot);
+    for (u32 i = 0; i < s_dl.nbumps; i++) g.surfaces[s_dl.bumps[i]].stamp = ++s_surf_clock;
+    if (zslot != ENG_INVALID && !g.zdepths[zslot].cleared) fd_depth_cleared(zslot);
+    if (!s_dl.pipe_fixed) g.guest_draws++;
+    fd_depth_written();
+    dl_end();
+    fds_marks_get(&fast, zslot);
+    if (memcmp(&full, &fast, sizeof full) && *wp < cap)
+        *wp += snprintf(w + *wp, (size_t)(cap - *wp), "%sdepth-marks", *wp ? " " : "");
+    if (memcmp(&dl_full, &s_dl, sizeof s_dl) && *wp < cap)
+        *wp += snprintf(w + *wp, (size_t)(cap - *wp), "%sdelta-record", *wp ? " " : "");
+    s_dl = dl_full;
+    fds_marks_put(&full, zslot);
+}
+
+static void fds_arm(rsx_topology topology, const rsx_vertex_layout_plan* layout, u32 n_draw, int indexed)
+{
+    const u32 b = fd_fp_bytes();
+    if (b > s_fdv.ps_cap) {
+        u8* nb = (u8*)realloc(s_fdv.ps, b);
+        if (!nb) return;
+        s_fdv.ps = nb; s_fdv.ps_cap = b;
+    }
+    fd_compute(&s_fdv.plan, topology, layout, n_draw, s_fdv.ps);
+    s_fdv.plan.vbuf = 0;
+    s_fdv.plan.ibuf = eng_draw_ibuf(eng_ix_ibuf(indexed, n_draw), indexed, n_draw);
+    s_fdsm.dl = s_dl;
+    s_fdsm.zslot = s_dl.zslot;
+    memset(&s_fdsm.before, 0, sizeof s_fdsm.before);
+    fds_marks_get(&s_fdsm.before, s_fdsm.zslot);
+    s_fdv.want_edge = s_eg.n;
+    memcpy(s_fdv.want_job, s_eg.job, s_eg.n * sizeof s_eg.job[0]);
+    s_fdv.before = s_fdv.sent;
+    s_fdv.n_gen = s_fdv.n_vsr = s_fdv.n_vsf = s_fdv.n_ps = s_fdv.n_draw = s_fdv.n_clear = 0;
+    s_fdv.n_edge_calls = s_fdv.n_edge = 0;
+    s_fdv.kind = 0;
+    s_fdv.stream = 1;
+    s_fdv2.on = 0;
     s_fdv.armed = 1;
 }
 
@@ -564,17 +781,38 @@ static void fdv_arm(rsx_topology topology, const rsx_vertex_layout_plan* layout,
 static void fdv_check(void)
 {
     s_fdv.armed = 0;
-    s_fdv.checked++;
+    if (s_fdv.stream) s_fdsv.checked++; else s_fdv.checked++;
     if (s_fdv2.on) fdv_dry_check();   /* VERIFY=2 */
     const fd_plan* p = &s_fdv.plan;
     const fdv_state* a = &s_fdv.sent;
     const fdv_state* b = &s_fdv.before;
     char w[400]; int wp = 0; w[0] = 0;
 #define FDV_W(cond, name) do { if (cond) wp += snprintf(w + wp, sizeof w - (size_t)wp, "%s%s", wp ? " " : "", name); } while (0)
-    FDV_W(s_fdv.n_draw != 1 || (s_fdv.kind != 3 && s_fdv.kind != 4), "draw-call");
-    FDV_W(s_fdv.n_draw == 1 && (s_fdv.kind == 3 || s_fdv.kind == 4) &&
-          (s_fdv.topo != p->topology || s_fdv.vbuf != p->vbuf || s_fdv.vcount != p->vcount || s_fdv.stride != p->stride ||
-           s_fdv.ibuf != p->ibuf || s_fdv.icount != p->icount), "draw-arguments");
+    if (!s_fdv.stream) {
+        FDV_W(s_fdv.n_draw != 1 || (s_fdv.kind != 3 && s_fdv.kind != 4), "draw-call");
+        FDV_W(s_fdv.n_draw == 1 && (s_fdv.kind == 3 || s_fdv.kind == 4) &&
+              (s_fdv.topo != p->topology || s_fdv.vbuf != p->vbuf || s_fdv.vcount != p->vcount || s_fdv.stride != p->stride ||
+               s_fdv.ibuf != p->ibuf || s_fdv.icount != p->icount), "draw-arguments");
+    } else {
+        const u32 want_kind = p->ibuf ? 5u : 1u;
+        const u32* const want_indices = p->ibuf ? NULL
+            : (g.direct_triangle_indices_enabled && g.rsx.current_primitive == RSX_PRIMITIVE_TRIANGLES && dc.refs_remapped)
+                ? (dc.borrowed_indices ? dc.borrowed_indices : dc.ref_remap.occurrence_to_unique) : g.indices;
+        FDV_W(s_fdv.n_draw != 1 || s_fdv.kind != want_kind, "draw-call");
+        if (s_fdv.n_draw == 1) {
+            FDV_W(s_fdv.topo != p->topology, "topology");
+            FDV_W(s_fdv.verts != dc.verts, "vertices");
+            FDV_W(s_fdv.vcount != p->vcount, "vertex-count");
+            FDV_W(s_fdv.stride != p->stride, "stride");
+            FDV_W(s_fdv.ibuf != p->ibuf, "index-buffer");
+            FDV_W(s_fdv.indices != want_indices, "indices");
+            FDV_W(s_fdv.icount != p->icount, "index-count");
+        }
+        FDV_W(s_fdv.n_edge_calls != (s_fdv.want_edge ? 1u : 0u), "edge-job-calls");
+        FDV_W(s_fdv.n_edge_calls == 1 && (s_fdv.n_edge != s_fdv.want_edge ||
+              memcmp(s_fdv.edge, s_fdv.want_job, s_fdv.want_edge * sizeof s_fdv.edge[0])), "edge-jobs");
+    }
+    if (s_fdv.stream) fds_marks_check(w, (int)sizeof w, &wp);
     FDV_W(a->tgt_ok != b->tgt_ok || a->ntgt != b->ntgt || a->tdepth != b->tdepth || memcmp(a->tgt, b->tgt, sizeof a->tgt), "targets");
     FDV_W(a->pipe_ok != b->pipe_ok || a->pipe != b->pipe, "pipeline");
     int tex_same = a->tex_ok == b->tex_ok && a->tmask == b->tmask && !memcmp(a->tex, b->tex, sizeof a->tex);
@@ -603,13 +841,64 @@ static void fdv_check(void)
           memcmp(s_fdv.psc, s_fdv.ps, p->fp_bytes), "fragment-constants");
 #undef FDV_W
     if (!wp) return;
-    s_fdv.diffs++;
+    if (s_fdv.stream) s_fdsv.diffs++; else s_fdv.diffs++;
     static u32 n;
     if (n++ >= 64u && (n & 1023u)) return;
     char line[600];
-    const int k = snprintf(line, sizeof line, "[fastdraw-verify] #%u frame %u draw %u: the tail sent what the fast path "
-                           "would not have (%s)\n", n, g.frames, s_draw_serial, w);
+    const int k = snprintf(line, sizeof line, "[%s] #%u frame %u draw %u: the tail sent what the fast path "
+                           "would not have (%s)\n", s_fdv.stream ? "fd-stream-verify" : "fastdraw-verify",
+                           n, g.frames, s_draw_serial, w);
     rsx_log_line(line, k, (int)sizeof line);
+}
+
+/* ---- the [fd-stream] line: every FDS_REPORT_MS while the switch is on, and at shutdown.
+ * Its own clock, not the delta statistics: a verify run that checks nothing
+ * must say so. */
+#define FDS_REPORT_MS 10000ull
+static void fds_report(void)
+{
+    if (!s_fds_mode) return;
+    const u64 taken = s_fds_n[RSX_FDS_TAKE];
+    char line[900];
+    int n = snprintf(line, sizeof line, "[fd-stream] engine:");
+    for (int i = 0; i < RSX_FDS_N && n > 0 && n < (int)sizeof line - 64; i++)
+        if (s_fds_n[i] || i == RSX_FDS_TAKE)
+            n += snprintf(line + n, sizeof line - (size_t)n, " %s %llu", rsx_fds_reason_name(i), (unsigned long long)s_fds_n[i]);
+    if (n > 0 && n < (int)sizeof line - 300)
+        n += snprintf(line + n, sizeof line - (size_t)n, "; backend: fast records %llu, else no-token %llu bind %llu pass %llu"
+                      " sets %llu other %llu arena %llu gpu-constants %llu",
+                      (unsigned long long)g_eng_fds_be[0], (unsigned long long)g_eng_fds_be[1],
+                      (unsigned long long)g_eng_fds_be[2], (unsigned long long)g_eng_fds_be[3],
+                      (unsigned long long)g_eng_fds_be[4], (unsigned long long)g_eng_fds_be[5],
+                      (unsigned long long)g_eng_fds_be[6], (unsigned long long)g_eng_fds_be[9]);
+    const u64 checked = g_eng_fds_be[8];
+    if (s_fds_mode == 2 && n > 0 && n < (int)sizeof line - 240)
+        n += snprintf(line + n, sizeof line - (size_t)n, "; verify: engine checked %llu, backend checked %llu, not checked %llu;"
+                      " differences in total: engine %llu, backend %llu",
+                      (unsigned long long)(s_fdsv.checked - s_fdsv.reported), (unsigned long long)checked,
+                      (unsigned long long)(taken > checked ? taken - checked : 0),
+                      (unsigned long long)s_fdsv.diffs, (unsigned long long)g_eng_fds_be[7]);
+    if (n > 0 && n < (int)sizeof line - 1) { line[n++] = '\n'; line[n] = 0; }
+    rsx_log_line(line, n, (int)sizeof line);
+    if (s_fds_mode == 2 && taken && !checked) {
+        n = snprintf(line, sizeof line, "[fd-stream-verify] ERROR: %llu draws took the short tail's route and the backend"
+                     " checked none\n", (unsigned long long)taken);
+        rsx_log_line(line, n, (int)sizeof line);
+    }
+    s_fdsv.reported = s_fdsv.checked;
+    memset(s_fds_n, 0, sizeof s_fds_n);
+    for (u32 i = 0; i < 10u; i++) if (i != 7u) g_eng_fds_be[i] = 0;
+}
+
+static void fds_report_due(void)
+{
+    extern unsigned long long ps3_ms_now(void);
+    static unsigned long long last;
+    const unsigned long long now = ps3_ms_now();
+    if (!last) last = now;
+    if (now - last < FDS_REPORT_MS) return;
+    last = now;
+    fds_report();
 }
 
 /* ---- the [fastdraw] line (with the [delta] line) ----------------------------- */

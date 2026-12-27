@@ -10,16 +10,17 @@ HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
 R="$(cd "$HERE/../../../.." && pwd)"
 OUT="${OUT:-$R/work/aud-test-gain}"
 CASES="${1:-20000}"; SEED="${2:-1}"; SAN="${3:-san}"; MODE="${4:-0}"
-LIFT="$R/work/port-switch/spu/relocmod_00905b00"
+LIFT="${LIFT_ROOT:-$R/work/port-switch/spu}/relocmod_00905b00"
+E="${ENGINE:-$R/engine}"
 [ -f "$LIFT/spu_recomp.c" ] || { echo "no $LIFT/spu_recomp.c: the Switch lift first"; exit 1; }
 mkdir -p "$OUT/gen"
 FLAGS="-mavx2 -mfma -msse4.1 -DSPU_LS_FASTPATH=1 -DSPU_FLOAT_RZ_ONLY=1 -fno-strict-aliasing -fwrapv -ffp-contract=off -w"
-INC="-I$R/engine/runtime/spu -I$R/engine/include -I$R/engine/runtime/ppu -I$R/engine/runtime/memory -I$R/engine/runtime/syscalls -I$R/engine/runtime/platform -I$LIFT -I$HERE/.."
+INC="-I$E/runtime/spu -I$E/include -I$E/runtime/ppu -I$E/runtime/memory -I$E/runtime/syscalls -I$E/runtime/platform -I$LIFT -I$HERE/.."
 if [ "$SAN" = san ]; then OPT="-O1 -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"; else OPT="-O2"; fi
 RFLAGS="-I$OUT -I$HERE"
-python3 -I "$HERE/extract_real_dispatch.py" "$R/engine/runtime/spu/spu_channels.c" "$OUT/real_dispatch.inc"
+python3 -I "$HERE/extract_real_dispatch.py" "$E/runtime/spu/spu_channels.c" "$OUT/real_dispatch.inc"
 if [ -n "${MUTATE_MATCHER:-}" ]; then
-    [ -f "$OUT/spu_native_dispatch.inc" ] || cp "$R/engine/runtime/spu/spu_native_dispatch.inc" "$OUT/spu_native_dispatch.inc"   # the matcher lives there
+    [ -f "$OUT/spu_native_dispatch.inc" ] || cp "$E/runtime/spu/spu_native_dispatch.inc" "$OUT/spu_native_dispatch.inc"   # the matcher lives there
     python3 -I - "$OUT/spu_native_dispatch.inc" <<'PYEOF'
 import sys
 p = sys.argv[1]; s = open(p).read()

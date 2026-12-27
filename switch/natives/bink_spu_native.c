@@ -11,11 +11,9 @@
  *   - reads the compressed packet (EA = HBINK+0xE8, size = HBINK+0x11C, every 32-bit word byte-reversed in memory),
  *   - reads the previous picture (the frame set desc[5]) when the frame is not a key frame and writes the new picture
  *     into the set desc[5]^1 (Y, then cR = V, then cB = U, pitch = plane width here),
- *   - spills intermediate data into the PPU-allocated work buffer (HBINK+0xDC, private scratch nothing else reads: the
- *     lifted run left no byte of the local store that the next job reads either, see RESULT.md), and
- *   - returns a percentage in r3: with OpenFlags bit 0x8000 set (not modelled) the coded share of the blocks, the
- *     largest of the planes (as inFAMOUS 1's lifted decoder, libavcodec's patched coded-percent matches that); for
- *     the flags the model accepts the per-plane count stays unset and the tail computes 100*(B+1)/B = 100.
+ *   - takes HBINK+0xDC (r4). The game passes 0, and the decoder then counts every skipped block and returns in r3 the coded
+ *     share of the blocks, the largest of the planes (libavcodec's patched coded-percent; frames 2..9 returned
+ *     19 70 74 64 65 69 77 72). With a nonzero r4 it returns something else (100 in the host harness): not modelled.
  * The native does the same from the same inputs: libavcodec reconstructs the picture, the planes are written with the
  * SPU's own MFC PUT, r3 = that percentage. The registers r0, r1 and r80..r127 stay as they are, the volatile ones
  * (r2, r4..r79) are left alone as the SPU ABI allows (spu_native_register's contract), and no local-store byte the
@@ -23,13 +21,16 @@
  *
  * Exactness. A frame is decoded natively only when every input is one the model knows; anything else declines and the
  * lifted function runs, per call. Declines: a caller other than LS 0xA98, a descriptor or HBINK that is not the layout
- * above, flags (HBINK+0x20 as passed in r10, BinkType r11) outside the verified sets, planes that are not 16-byte
- * aligned, tightly pitched and disjoint, a packet that is not a whole number of words, a frame that is not the
- * successor of the last frame this movie decoded natively (the decoder state is then stale), a previous picture in guest
- * memory that is not byte for byte what the native decoder wrote last (anything else wrote it), an HBINK+0x130 block that
+ * above, a nonzero HBINK+0xDC, flags (HBINK+0x20 as passed in r10, BinkType r11) outside the verified sets, planes that are not 16-byte
+ * aligned, tightly pitched and disjoint, a packet that is not a whole number of words, a previous picture in guest
+ * memory that is not byte for byte what the native decoder wrote last (anything else wrote it; printed), an HBINK+0x130 block that
  * is not the modelled one (hz-0.138), and any libavcodec error. The decoder is always opened as BIKi: all 128 movies on the
  * disc are BIKi (RESULT.md); the revision is not read from the stream here. A key frame starts a fresh decoder (key frames never read the previous picture,
  * checked on every key frame of every game movie, RESULT.md); a movie can only be taken over at a key frame.
+ *
+ * Resuming. A frame depends on the previous picture only. When the native's own picture is stale (a declined frame, a mismatch)
+ * and this frame's number follows the last one seen for the movie, the previous picture in guest memory (the lifted decoder
+ * wrote it) is loaded as the decoder's reference and the frame is decoded natively. Otherwise the frame declines.
  *
  * PS3_NATIVE_BINK: 1 (default) native with the declines above, 0 the lifted decoder only, 2 a check run: every call
  * the model takes runs natively, then the state from before it is restored and the lifted function runs on it; the
@@ -71,7 +72,7 @@ enum {
  *   OpenFlags 0x200 (the guest then also tests r10 for the per-plane block count path), 0x8000 (that per-plane path:
  *   the returned percentage then is the coded share, not modelled), 0x20000 (luma only);
  *   BinkType 0x100000 (alpha plane).
- * With these bits clear the lifted function returns 100 whatever the picture (its per-plane count is not collected). */
+ * That sweep ran with a nonzero HBINK+0xDC, where the lifted function returns 100 whatever the picture. */
 #ifndef BINK_FLAGS_OK
 #define BINK_FLAGS_OK 0xFFFD7DFFu
 #endif
@@ -81,11 +82,11 @@ enum {
 
 enum Reason {
     R_CALLER, R_ARGS, R_DESC, R_FLAGS, R_PLANES, R_PACKET, R_NO_SESSION, R_SEQUENCE, R_PREV, R_BUDGET, R_OPEN, R_DECODE, R_STAGE,
-    R_AREA, R_MEMORY, R_COUNT
+    R_AREA, R_MEMORY, R_WORK, R_REFERENCE, R_COUNT
 };
 static const char* const k_reason[R_COUNT] = { "caller", "args", "descriptor", "flags", "planes", "packet", "no-session",
                                                "sequence", "previous-picture", "ls-budget", "open", "decode", "staging",
-                                               "area-block", "memory" };
+                                               "area-block", "memory", "work-buffer", "reference" };
 static int s_area_logged;
 
 /* The HBINK+0x130 block the game really passes, per movie size: the words at +0x00..+0x20 (the word at +0x24 is a pointer the
@@ -103,6 +104,7 @@ typedef struct {
     uint32_t id[8];                  /* width, height, the six plane buffers of both frame sets */
     BinkNative* nat;
     uint32_t last_fn;                /* HBINK frame number of the last picture decoded natively */
+    uint32_t seen_fn;                /* HBINK frame number of the last call for this movie, taken or declined */
     int poisoned;
     size_t surf;
     uint8_t *last, *out, *pkt;
@@ -114,7 +116,7 @@ static Session s_sess[MAX_SESSIONS];
 static pthread_mutex_t s_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint64_t s_stamp;
 static int s_mode = -1;                                  /* PS3_NATIVE_BINK */
-static unsigned long long s_calls, s_native, s_declined[R_COUNT], s_cmp, s_bad, s_sessions_opened, s_game_area_frames;
+static unsigned long long s_calls, s_native, s_declined[R_COUNT], s_cmp, s_bad, s_sessions_opened, s_game_area_frames, s_resumed;
 static _Thread_local int t_in_check;
 static int s_logged_first;
 
@@ -233,6 +235,7 @@ static int parse_job(spu_context* ctx, Job* j)
     /* r10 already carries the job flags: the job entry ORs 0x200 into it when the job's bit 0 is clear and 0x20000 when its
      * bit 1 is clear (job flags 1, 2 and 0 give pictures that are not the full decode), both outside the accepted set */
     if ((flags & ~flags_ok) || (type & ~type_ok)) return R_FLAGS + 1;
+    if (reg(ctx, 4)) return R_WORK + 1;          /* HBINK+0xDC: the returned percentage is modelled for 0 only */
     j->w = ls32(ctx, desc + 4);
     j->h = ls32(ctx, desc + 8);
     /* sizes: every gameplay movie is 128x96, 256x144 or 256x192; the 1280x720 cutscene movies (and the 4 s placeholder that
@@ -309,15 +312,47 @@ static int parse_job(spu_context* ctx, Job* j)
 
 static inline uint32_t stage_lsa(const spu_context* ctx) { return (ctx->gpr[1]._u32[0] - 0x6000u) & ~127u; }
 
-/* What the lifted function returns in r3 for the flags the model accepts: its per-plane block count stays at its start
- * value, so the tail computes 100*(B + 1)/B with B = width*height/64 (the luma 8x8 block count): 100 for every movie of
- * the game (B is 192 or more; B >= 100 is required above, and B = 100 would give 101). Checked per frame against the lifted
- * result in the check run. */
-static inline int lifted_percent(const Job* j)
+static void read_previous(spu_context* ctx, uint32_t stage, const Job* j, uint8_t* dst)
 {
-    const uint32_t b = (uint32_t)(j->ysz >> 6);
-    return (int)(100u * (b + 1u) / b);
+    guest_read(ctx, stage, j->prev_ea[0], dst, (uint32_t)j->ysz);
+    guest_read(ctx, stage, j->prev_ea[1], dst + j->ysz, (uint32_t)j->csz);
+    guest_read(ctx, stage, j->prev_ea[2], dst + j->ysz + j->csz, (uint32_t)j->csz);
 }
+
+enum { MISMATCH_LINES = 16 };
+
+/* the previous picture in guest memory is not the one the native wrote: where, and in which buffer */
+static void log_mismatch(const Job* j, const uint8_t* guest, const uint8_t* ours, uint32_t last_fn)
+{
+    static unsigned long long logged;
+    if (ADD(logged, 1) >= MISMATCH_LINES) return;
+    size_t first = 0, count = 0;
+    for (size_t i = 0; i < j->surf; i++)
+        if (guest[i] != ours[i] && !count++) first = i;
+    const int plane = first < j->ysz ? 0 : first < j->ysz + j->csz ? 1 : 2;
+    const size_t at = first - (plane ? j->ysz + (size_t)(plane - 1) * j->csz : 0);
+    const uint32_t width = plane ? j->w / 2 : j->w, x = (uint32_t)(at % width), y = (uint32_t)(at / width);
+    fprintf(stderr, "[bink-native] previous picture differs: frame %u (last native %u), plane %s, first 8x8 block (%u,%u), pixel (%u,%u) "
+            "guest %02X native %02X, %zu bytes differ; guest buffer set %u (desc[5]) at EA %08X, this frame writes set %u\n",
+            j->fn, last_fn, plane == 0 ? "Y" : plane == 1 ? "V" : "U", x / 8, y / 8, x, y, guest[first], ours[first], count,
+            j->other, j->prev_ea[plane], j->dst);
+}
+
+#ifdef BINK_TEST_MUTATION
+/* host tests: BINK_BREAK="frame:len,..." len > 0 declines len frames from `frame` on; len 0 changes a byte of the native's
+ * remembered picture at `frame`, which must show as a previous-picture mismatch */
+static int test_break(uint32_t fn)
+{
+    for (const char* p = getenv("BINK_BREAK"); p && *p; ) {
+        char* end;
+        const uint32_t at = (uint32_t)strtoul(p, &end, 10);
+        const uint32_t len = *end == ':' ? (uint32_t)strtoul(end + 1, &end, 10) : 0;
+        if (len ? fn >= at && fn < at + len : fn == at) return (int)len ? 1 : 2;
+        p = *end ? end + 1 : end;
+    }
+    return 0;
+}
+#endif
 
 /* decode into s->out: returns 0 and the percentage in *pct, or a decline reason + 1. s is locked by the caller. */
 static int decode_job(spu_context* ctx, Job* j, Session** out_s, int* pct)
@@ -332,6 +367,8 @@ static int decode_job(spu_context* ctx, Job* j, Session** out_s, int* pct)
         s->poisoned = 0;
     }
     s->stamp = ++s_stamp;
+    const uint32_t seen = s->seen_fn;
+    s->seen_fn = j->fn;
     if (!s->nat) {
         if (!j->key) return R_NO_SESSION + 1;
         s->nat = bink_native_open(0x694b4942u, j->w, j->h, 0);
@@ -339,17 +376,29 @@ static int decode_job(spu_context* ctx, Job* j, Session** out_s, int* pct)
         ADD(s_sessions_opened, 1);
     }
     if (s->poisoned) return R_SEQUENCE + 1;
-    if (!j->key) {
-        if (j->fn != s->last_fn + 1) { s->poisoned = 1; return R_SEQUENCE + 1; }
+#ifdef BINK_TEST_MUTATION
+    const int broken = test_break(j->fn);
+    if (broken == 1) return R_SEQUENCE + 1;
+    if (broken == 2) s->last[j->ysz / 2] ^= 1;
+#endif
+    if (!j->key && j->fn == s->last_fn + 1) {
         /* the previous picture the guest would read must be what this decoder wrote */
-        const uint32_t n[3] = { (uint32_t)j->ysz, (uint32_t)j->csz, (uint32_t)j->csz };
-        size_t off = 0;
         uint8_t* tmp = s->out;                                   /* scratch: overwritten by the decode below */
-        for (int k = 0; k < 3; k++) {
-            guest_read(ctx, stage, j->prev_ea[k], tmp + off, n[k]);
-            off += n[k];
+        read_previous(ctx, stage, j, tmp);
+        if (memcmp(tmp, s->last, j->surf)) {
+            log_mismatch(j, tmp, s->last, s->last_fn);
+            s->last_fn = j->fn - 2;                              /* stale: the next frame loads the guest's picture */
+            return R_PREV + 1;
         }
-        if (memcmp(tmp, s->last, j->surf)) { s->poisoned = 1; return R_PREV + 1; }
+    } else if (!j->key) {
+        if (j->fn != seen + 1) return R_SEQUENCE + 1;
+        read_previous(ctx, stage, j, s->last);
+#ifdef BINK_TEST_MUTATION     /* negative control: the picture before the previous one (the buffer this frame will overwrite) */
+        if (getenv("BINK_RESUME_WRONG"))
+            guest_read(ctx, stage, j->dst_ea[0], s->last, (uint32_t)j->ysz);
+#endif
+        if (bink_native_set_reference(s->nat, s->last, s->surf)) return R_REFERENCE + 1;
+        ADD(s_resumed, 1);
     }
     if (s->pkt_cap < j->pkt_size + 16) {
         uint8_t* p = realloc(s->pkt, j->pkt_size + 16);
@@ -382,8 +431,7 @@ static int decode_job(spu_context* ctx, Job* j, Session** out_s, int* pct)
         }
     }
 #endif
-    (void)percent;       /* libavcodec's coded share: only used to know the decode went through; see lifted_percent */
-    *pct = lifted_percent(j);
+    *pct = percent;
 #ifdef BINK_TEST_MUTATION
     { const char* m = getenv("BINK_MUT"); const char* c = m ? strchr(m, ':') : NULL;
       if (c && c[1] == 'r' && (uint32_t)atoi(m) == j->fn) *pct += 1; }          /* the returned percentage off by one */
@@ -410,7 +458,8 @@ static void commit(spu_context* ctx, Job* j, Session* s, int pct, int write)
 /* ---------------------------------------------------------------- entry */
 static void stats(void)
 {
-    fprintf(stderr, "[bink-native] %llu calls: %llu native (%llu key-frame decoder opens)", s_calls, s_native, s_sessions_opened);
+    fprintf(stderr, "[bink-native] %llu calls: %llu native (%llu key-frame decoder opens, %llu resumed from the guest's picture)",
+            s_calls, s_native, s_sessions_opened, s_resumed);
     if (s_real_area) fprintf(stderr, ", %llu with the game's HBINK+0x130 block", s_game_area_frames);
     for (int r = 0; r < R_COUNT; r++)
         if (s_declined[r]) fprintf(stderr, ", declined %s %llu", k_reason[r], s_declined[r]);
@@ -482,7 +531,6 @@ static int bink_entry(spu_context* ctx)
         uint8_t* g = malloc(j.surf);
         if (!ls0 || !ls1 || !nat || !g) {   /* hz-0.138 (review): no memory for the check: the lifted function runs alone */
             free(ls0); free(ls1); free(nat); free(g);
-            s->poisoned = 1;                 /* this decoder did not commit the frame: its state is stale until the next key frame */
             ctx->mfc_tag_mask = tag_mask0;
             ADD(s_declined[R_MEMORY], 1);
             pthread_mutex_unlock(&s_lock);
@@ -543,7 +591,7 @@ static int bink_entry(spu_context* ctx)
                         "live local store %s (first byte %#lx), callee-saved registers %s (r%d)\n", nb, j.fn, j.w, j.h, j.key,
                         bad_pix ? "differs" : "same", pct, guest_pct, first_ls >= 0 ? "differs" : "same", first_ls < 0 ? 0L : first_ls,
                         bad_state > 1 ? "differ" : "same", bad_state > 1 ? bad_state - 2 : 0);
-            if (bad_pix) s->poisoned = 1;
+            if (bad_pix) s->last_fn = j.fn - 1u;          /* stale: the next call loads the guest's picture */
         } else {
             ADD(s_native, 1);
             if (j.game_area) ADD(s_game_area_frames, 1);

@@ -6,7 +6,7 @@
 #include "../vk_shadow_spirv.h"
 typedef uint8_t u8;
 typedef uint32_t u32;
-enum { VK_ENG_TOPOLOGIES=5, VK_ENG_MAX_OBJ=2 };
+enum { VK_ENG_TOPOLOGIES=5, VK_ENG_MAX_OBJ=2, RSX_CONSTANT_ROWS=512 };
 typedef struct { VkBuffer buf; VkDeviceSize size; void *ptr; int coherent; } vk_buffer;
 typedef struct { VkShaderModule vs; } vk_ev_in;
 typedef struct { struct vk_shadow_variants *shadow; VkPipeline variant[5][4]; u32 key_ok,key[1]; } vk_eng_pipe;
@@ -14,13 +14,13 @@ typedef struct { const u32 *w; size_t n; } vk_sc_mem_ent;
 
 static struct { VkDevice device; VkCommandBuffer cmd; } s_vk;
 static struct { VkPipelineLayout pipe_layout; } s_g;
-static struct { int rp_open; vk_buffer uarena; VkDeviceSize ualign,ucur; } s_batch;
+static struct { int rp_open; vk_buffer uarena; VkDeviceSize ualign,ucur; u8 *shadow; } s_batch;
 static struct { int verify; } s_fdb;
 static struct { int on; } s_fdc;
 static struct { int phase; } s_rtd;
 static struct { unsigned depth; } s_eng_bound;
 static struct { int route_shadow; } s_eobj[2];
-static struct { u32 vs_bytes; } s_e2;
+static struct { u32 vs_bytes; int vs_ranged; const u8 *vs_rows; u32 vs_tail_off, vs_tail_bytes; u8 vs_tail[64]; } s_e2;
 static u32 s_dset_gen,s_gp_ops[8];
 #define pvkDestroyPipeline vkDestroyPipeline
 #define pvkDestroyShaderModule vkDestroyShaderModule
@@ -49,6 +49,8 @@ extern VkResult fixture_make_pipeline(VkShaderModule,VkPipeline*);
 static VkResult vk_eng_variant_build(vk_ev_in *in,VkPipeline *p,int bg)
 { (void)bg;return fixture_make_pipeline(in->vs,p); }
 static _Thread_local u32 vk_shadow_pending_count;
+static int vk_cg_active(void){return 0;}
+static VkDescriptorSet vk_cg_batch_set(int vs_gpu){(void)vs_gpu;return VK_NULL_HANDLE;}
 #include "../vk_shadow_instances.inc"
 _Thread_local rsx_fifo_draw_scope *rsx_current_draw_scope;
 static rsx_fifo_draw_scope scope;
@@ -74,7 +76,7 @@ void fixture_draw(VkDescriptorSet set,u32 vs,u32 ps,int shadow)
                                       s_g.pipe_layout, 0, 1, 2);
     u32 dyn[]={vs,ps};
     fixture_descriptor_bind(s_vk.cmd,VK_PIPELINE_BIND_POINT_GRAPHICS,s_g.pipe_layout,0,1,&set,2,dyn);
-    vk_shadow_draw(1,&program,0,pipe,set,b,0,b,0,3,vs,ps);
+    vk_shadow_draw(1,&program,0,pipe,set,b,0,b,0,3,vs,ps,0);
 }
 void fixture_boundary(void)
 {

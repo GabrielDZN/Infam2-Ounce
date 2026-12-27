@@ -11,6 +11,7 @@
 #include "rsx_live_draw.h"
 #include "../../include/ps3emu/log_first.h"   /* PS3_LOG_FIRST */
 #include "rsx_draw_engine.h"
+#include "rsx_object_run.h"
 #include "cellGcmSys.h"
 #ifdef __SWITCH__
 #include "ps3emu/rsx_ref_wake.h"
@@ -26,8 +27,14 @@
 #include "../../include/ps3emu/ps3_ftrace.h"  /* PS3_FTRACE timeline */
 #include "../../include/ps3emu/ps3_toggles.h" /* GCM_STALL_GAP_MS, live */
 #include "gcm_fifo_decode.h"                   /* JUMP forms */
+#include "../../runtime/spu/spu_edge_mesh.h"   /* (edge-native) the mode that orders header loads */
 #if defined(__SWITCH__)
 #include "ps3emu/rsx_job204_handoff.h"
+#include "rsx_trace241.h"
+_Thread_local rsx241_state rsx241;
+/* UINT64_MAX disarms the producer stamp. Only the frame clock arms it. */
+static uint64_t first_put241 = UINT64_MAX;
+static unsigned fifo_gen246;
 #endif
 #include "../../runtime/platform/host_place.h" /* PS3_CPU_PLACE: the draining thread's cores */
 #include "rsx_split.h"                         /* (rsx-par) PS3RECOMP_RSX_SPLIT */
@@ -140,6 +147,12 @@ static volatile int s_flip_pending = 0;
 static volatile unsigned s_flips_shown;
 int cellGcm_take_flip_pending(void)
 {
+#ifdef __SWITCH__
+    if (__builtin_expect(rsx241.check != 0, 0)) {
+        const uint64_t put = __atomic_exchange_n(&first_put241, UINT64_MAX, __ATOMIC_ACQ_REL);
+        rsx241_resume(&rsx241, ps3_ft_now(), put);
+    }
+#endif
     int v = s_flip_pending;
     s_flip_pending = 0;
     if (v) s_flips_shown++;
@@ -659,6 +672,7 @@ void cellGcmSetWaitFlip(void)
      * the flip handler never ran for it, and inFAMOUS 2, whose handler writes
      * the FIFO put it deferred, hung with get == put whenever a frame took
      * longer than the bound. */
+    rsx_hash_epoch_bump(RSX_HE_FLIP);   /* the caller goes on as after a flip */
 }
 
 /* NID: 0xDF6476BD. The same wait without libgcm's command-buffer space check;
@@ -762,6 +776,7 @@ void ppu_gcm_pump(void)
     if (!GCM_PUMP_TRY_ENTER()) return;
     long p = (long)GCM_PENDING_TAKE();
     u64 user = GCM_USER_PENDING_TAKE();
+    if (p || user) rsx_hash_epoch_bump(RSX_HE_FLIP);   /* handlers follow */
     /* GCM_PUMP_DBG=1: how often each guest handler is actually delivered. */
     { static int d = -1; static unsigned nv, nf, calls;
       if (d < 0) d = getenv("GCM_PUMP_DBG") ? 1 : 0;
@@ -784,7 +799,10 @@ void ppu_gcm_pump(void)
          * the newer flip WAITING for the next tick. */
         FLIP_LOCK();
         if (s_flip_tick_seq == s_flip_req_seq)
+        {
+            rsx_hash_epoch_bump(RSX_HE_FLIP);
             s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
+        }
         FLIP_UNLOCK();
         if (s_flip_handler_opd && g_ps3_guest_caller) {
             ydkj_restore_handler_opd(s_flip_handler_opd, s_flip_handler_code);
@@ -1747,6 +1765,8 @@ static u32 s_tr_off[GCM_TRACE_N], s_tr_w[GCM_TRACE_N];
 static u32 s_tr_i = 0;
 
 #if defined(__SWITCH__)
+const rsx_job204_consumer* rsx_draw_engine_shadow_list_consumer(void);
+
 static const void* gcm_job204_mirror(void* unused, uint32_t io, uint32_t ea, uint32_t size)
 {
     (void)unused;
@@ -1756,11 +1776,13 @@ static const void* gcm_job204_mirror(void* unused, uint32_t io, uint32_t ea, uin
     return vm_base + ea;
 }
 
-static bool gcm_job204_call(uint32_t caller_ea, uint32_t io, uint32_t target_ea, uint32_t put, int split, int* budget)
+static bool gcm_job204_call(uint32_t caller_ea, uint32_t io, uint32_t target_ea, uint32_t put, int split,
+                            int count_objects, int* budget)
 {
     rsx_job204_replay replay;
     if (!rsx_job204_call(caller_ea, io, target_ea, put, (uint32_t)*budget, gcm_job204_mirror, NULL,
-                         split ? rsx_split_burst : rsx_draw_engine_burst, &replay)) return false;
+                         split ? rsx_split_burst : rsx_draw_engine_burst,
+                         count_objects ? rsx_draw_engine_object_offer : NULL, &replay)) return false;
     _Static_assert(GCM_TRACE_N == RSX_JOB204_TRACE_COUNT, "handoff and FIFO trace widths match");
     const uint32_t first = replay.steps > GCM_TRACE_N ? replay.steps - GCM_TRACE_N : 0;
     for (uint32_t i = first; i < replay.steps; ++i) {
@@ -2109,8 +2131,17 @@ static int gcm_kw_ready(void)
 int cellGcm_fifo_prepare_wait(unsigned *wait_us)
 {
     if (!TryAcquireSRWLockExclusive(&s_gcm_fifo_lock)) {
+#ifdef __SWITCH__
+        if (rsx241.start) ++rsx241.busy;
+#endif
         return 0;
     }
+#ifdef __SWITCH__
+    if (rsx241.start) {
+        rsx241.checked_gen = __atomic_load_n(&fifo_gen246, __ATOMIC_ACQUIRE);
+        __atomic_store_n(&first_put241, 0, __ATOMIC_RELEASE);
+    }
+#endif
     const int active = s_gcm_initialized && (s_gcm_context_ea || s_gcm_syscall_mode);
     const int ready = active && gcm_kw_ready();
     /* A semaphore release or a patched self-JUMP can make work runnable
@@ -2136,6 +2167,12 @@ int cellGcm_fifo_prepare_wait(unsigned *wait_us)
         }
     }
     ReleaseSRWLockExclusive(&s_gcm_fifo_lock);
+#ifdef __SWITCH__
+    if (rsx241.start) {
+        rsx241_check(&rsx241, ps3_ft_now(), ready);
+        rsx241.reason = reason;
+    }
+#endif
     return ready;
 }
 
@@ -2373,6 +2410,11 @@ static _Thread_local struct {
 void cellGcm_route_enable(void) { __atomic_store_n(&route_fifo_enabled, 1, __ATOMIC_RELEASE); }
 void cellGcm_route_put_written(void)
 {
+    __atomic_fetch_add(&fifo_gen246, 1u, __ATOMIC_RELEASE);
+    if (__builtin_expect(__atomic_load_n(&first_put241, __ATOMIC_ACQUIRE) == 0, 0)) {
+        uint64_t expected = 0, observed = ps3_ft_now();
+        __atomic_compare_exchange_n(&first_put241, &expected, observed, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+    }
     if (!__atomic_load_n(&route_fifo_enabled, __ATOMIC_ACQUIRE) ||
         __atomic_load_n(&route_put_ns, __ATOMIC_RELAXED)) return;
     uint64_t empty = 0, now = ps3_ft_now();
@@ -2410,12 +2452,14 @@ void cellGcm_rsx_process_fifo(void)
 #endif
 #ifdef __SWITCH__
     const int route = __atomic_load_n(&route_fifo_enabled, __ATOMIC_ACQUIRE);
-    const uint64_t enter_ns = route ? ps3_ft_now() : 0;
+    const uint64_t enter_ns = route || rsx241.start ? ps3_ft_now() : 0;
     const uint64_t enter_cpu = route && hz_draw_thread_cpu_ns ? hz_draw_thread_cpu_ns() : UINT64_MAX;
 #endif
     AcquireSRWLockExclusive(&s_gcm_fifo_lock);
 #ifdef __SWITCH__
-    const uint64_t locked_ns = route ? ps3_ft_now() : 0;
+    const uint64_t locked_ns = route || rsx241.start ? ps3_ft_now() : 0;
+    const uint64_t trace_bytes = rsx241.start ? s_walk_bytes : 0;
+    const unsigned locked_gen = rsx241.wait_pending ? __atomic_load_n(&fifo_gen246, __ATOMIC_ACQUIRE) : 0;
     const uint64_t put_ns = route ? __atomic_exchange_n(&route_put_ns, 0, __ATOMIC_ACQ_REL) : 0;
     const int ready_on_entry = route && s_gcm_initialized &&
         (s_gcm_context_ea || s_gcm_syscall_mode) && gcm_kw_ready();
@@ -2433,7 +2477,27 @@ void cellGcm_rsx_process_fifo(void)
     rsx_current_draw_scope = outer_scope;
 #endif
     if (g_rsx_drain_end_hook) g_rsx_drain_end_hook();   /* (rsx-par) PS3RECOMP_VK_BT: the recording worker idle */
-    s_ha_drain_ns += ps3_ft_now() - s_ha_drain_t0;   /* (the present inside may have taken a part) */
+    const uint64_t drain_end_ns = ps3_ft_now();
+    s_ha_drain_ns += drain_end_ns - s_ha_drain_t0;   /* (the present inside may have taken a part) */
+#ifdef __SWITCH__
+    if (rsx241.start) {
+        rsx241.lock += locked_ns - enter_ns;
+        rsx241.drain += drain_end_ns - s_ha_drain_t0;
+        ++rsx241.drains;
+        if (rsx241.wait_pending) {
+            unsigned i = rsx241.reason;
+            ++rsx241.resumed[i];
+            rsx241.progressed[i] += s_walk_bytes != trace_bytes;
+            rsx241.new_put[i] += locked_gen != rsx241.pending_gen;
+            rsx241.wait_pending = 0;
+        }
+        if (s_walk_bytes != trace_bytes) {
+            rsx241_close_gap(&rsx241, locked_ns);
+            rsx241.last_work = drain_end_ns;
+            rsx241.bytes += s_walk_bytes - trace_bytes;
+        }
+    }
+#endif
     s_ha_drain_t0 = 0;
     ReleaseSRWLockExclusive(&s_gcm_fifo_lock);
 #ifdef __SWITCH__
@@ -2523,6 +2587,7 @@ static void gcm_word_effects(u32 subch, u32 m, u32 dw, u32 getoff)
             const u32 v = dw, idx = (v & 0xFFFFFFu) / 16u;
             { static int rn = 0; if (PS3_LOG_FIRST(rn, 6)) printf("[GET_REPORT] type=%u idx=%u%c", v >> 24, idx, 10); }
             if (idx < CELL_GCM_MAX_REPORT_COUNT) {
+                rsx_hash_epoch_bump(RSX_HE_PUBLISH);
                 s_report_data[idx].timestamp = get_timestamp_ns();
                 s_report_data[idx].value = (v >> 24) == 1u ? 0xFFFFu : 0u;
             }
@@ -2702,8 +2767,16 @@ static void gcm_rsx_process_fifo_unlocked(void)
                      !fast_live && fast_eng && gcm_lean_state();
 #if defined(__SWITCH__)
     const bool job204_handoff = fast && rsx_job204_enabled();
+    static bool job204_consumer_set;
+    if (job204_handoff && !job204_consumer_set) {
+        job204_consumer_set = true;
+        rsx_job204_set_consumer(rsx_draw_engine_shadow_list_consumer());
+    }
 #endif
     const int fast_s1 = !gcm_subch1_2d();
+    /* (edge-native) PS3_EDGE_NATIVE_JOB: a native segment fills its hole and writes its stamps, then stores word 0 with release.
+     * While the mode is not 0 every command header is loaded with acquire, so what the hole and its draws name is seen too. */
+    const int acquire_headers = spu_emesh_get_settings()->mode == SPU_EMESH_ON;
     /* (rsx-par) PS3RECOMP_RSX_SPLIT (default 1): the draw engine on its own
      * thread (rsx_split.c), this one walks and dispatches. Only when the fast
      * loop's conditions hold (lean state, no FIFO diagnostic, no live
@@ -2711,6 +2784,7 @@ static void gcm_rsx_process_fifo_unlocked(void)
     int split = 0;
     if (fast) split = rsx_split_drain_begin();
     else rsx_split_release();
+    const int count_objects = fast && rsx_draw_engine_object_run_counting(split);
     int budget = 0x100000;                    /* words per tick cap */
     /* GCM_DRAINDBG also reports WHY each pass stopped. A drain that ends far
      * short of `put` every tick is the signature of a FIFO that can never
@@ -2727,7 +2801,9 @@ walk_more:
                 extern u8* vm_base;
                 const u8* hb = vm_base + (eag - (g & 0xFFFFFu));   /* the IO page's first byte */
                 for (;;) {
-                    const u32 w = __builtin_bswap32(__atomic_load_n((const u32*)(hb + (g & 0xFFFFFu)), __ATOMIC_RELAXED));
+                    const u32* header_at = (const u32*)(hb + (g & 0xFFFFFu));
+                    const u32 w = __builtin_bswap32(__builtin_expect(acquire_headers, 0)
+                        ? __atomic_load_n(header_at, __ATOMIC_ACQUIRE) : __atomic_load_n(header_at, __ATOMIC_RELAXED));
                     const u32 type = w >> 29;
                     if ((type != 0 && type != 2) || (w & 3u) || w == 0x00020000u ||
                         (w & 0xFFFF0000u) == 0xFEAD0000u) break;
@@ -2748,6 +2824,8 @@ walk_more:
                     s_tr_i++;
                     if (count) {
                         const u32* dws = (const u32*)(hb + ((g + 4u) & 0xFFFFFu));
+                        if (__builtin_expect(count_objects, 0))
+                            rsx_draw_engine_object_offer(header_at, objrun_readable_words(g, put, budget), 0);
                         if (split) rsx_split_burst((subch << 13) | method, type == 0, dws, count);
                         else       rsx_draw_engine_burst((subch << 13) | method, type == 0, dws, count);
                     }
@@ -2783,6 +2861,7 @@ walk_more:
             break;
         }
         u32 w = vm_read32(ea);
+        if (__builtin_expect(acquire_headers, 0)) __atomic_thread_fence(__ATOMIC_ACQUIRE);
         /* Only remember offsets BELOW put -- those are positions in the
          * ring the title is writing. A park in another region is where the
          * walker gave up, not how far it got through the ring. */
@@ -2930,7 +3009,7 @@ walk_more:
               rsx_draw_engine_occl_call(target_ea, split);
 #if defined(__SWITCH__)
               if (job204_handoff && !s_fifo_calloff && !s_park_off &&
-                  gcm_job204_call(ea, tgt, target_ea, put, split, &budget)) {
+                  gcm_job204_call(ea, tgt, target_ea, put, split, count_objects, &budget)) {
                   s_fifo_getoff += 4;
                   continue;
               }
@@ -3231,6 +3310,7 @@ walk_more:
                         const u32 v = dw, idx = (v & 0xFFFFFFu) / 16u;
                         { static int rn = 0; if (PS3_LOG_FIRST(rn, 6)) printf("[GET_REPORT] type=%u idx=%u%c", v >> 24, idx, 10); }
                         if (idx < CELL_GCM_MAX_REPORT_COUNT) {
+                            rsx_hash_epoch_bump(RSX_HE_PUBLISH);
                             s_report_data[idx].timestamp = get_timestamp_ns();
                             s_report_data[idx].value = (v >> 24) == 1u ? 0xFFFFu : 0u;
                         }
@@ -3723,6 +3803,7 @@ s32 cellGcmSetFlipCommandWithWaitLabel(u32 bufferId, u32 labelIndex, u32 labelVa
 
     /* Wait until the label reaches the expected value (instant in HLE). Labels
      * live in guest memory (see cellGcmGetLabelAddress) so the game can poll. */
+    rsx_hash_epoch_bump(RSX_HE_GUEST_WRITE);   /* (rhash) the guest may take the label as the RSX's */
     vm_write32(GCM_LABEL_GUEST_BASE + labelIndex * GCM_LABEL_STRIDE, labelValue);
 
     return cellGcmSetFlipCommand(bufferId);
@@ -3742,6 +3823,7 @@ s32 cellGcmSetPrepareFlip(void* ctx, u32 bufferId)
     printf("[cellGcmSys] SetPrepareFlip(bufferId=%u)\n", bufferId);
 
     s_current_display_buffer_id = bufferId;
+    rsx_hash_epoch_bump(RSX_HE_FLIP);
     s_flip_status = CELL_GCM_FLIP_STATUS_DONE;
     s_flip_request_count++;
     s_last_flip_time = get_timestamp_ns();
@@ -4701,6 +4783,7 @@ void cellGcmSetVBlankFrequency(u32 freq)
 /* Store user command value */
 void cellGcmSetUserCommand(u32 cmd)
 {
+    rsx_hash_epoch_bump(RSX_HE_PUBLISH);
     GCM_USER_STORE(cmd);
 }
 
@@ -4709,6 +4792,7 @@ void cellGcmSetUserCommand(u32 cmd)
  * Like the driver cause register, multiple pending commands coalesce. */
 void cellGcmQueueUserCommand(u32 cmd)
 {
+    rsx_hash_epoch_bump(RSX_HE_PUBLISH);
     GCM_USER_STORE(cmd);
     GCM_USER_PENDING_STORE((1ULL << 32) | cmd);
 }

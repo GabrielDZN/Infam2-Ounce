@@ -1,24 +1,23 @@
 #!/usr/bin/env python3
-"""job217_gen_fast.py -- generate the FAST variant of one enemy kernel of job 217 (job217_f_<addr>.inc, fp3c j217, 2026-12-06) from the lifted C text.
+"""job217_gen_fast.py -- generate the FAST variant of one enemy kernel of job 217 (job217_f_<addr>.inc) from the lifted C text.
 
-    J217_GEN_TOOLS=<dir with fold217.py and dflow217.py> python3 -I job217_gen_fast.py <lifted spu_recomp.c> <entry hex> <out.inc> [--check] [--no-fold] [--no-defer]
+    python3 -I job217_gen_fast.py <lifted spu_recomp.c> <entry hex> <out.inc> [--check] [--no-fold] [--no-defer]
 
 This is a modified copy of gen217k.py (the generator of job217_k_<addr>.inc; read its docstring for the passes). Only the emission differs:
   1. a local-store access whose address is an ENTRY base register + a constant (the abstract value of the constant pass, the one that classifies the stores) goes
      through K_LDB / K_STB on a pointer made once at the entry (job217_fast.h); the base's alignment and its range (K_RANGE_BOUNDS) are checked once at the entry,
      a call that fails them is declined before anything is written; every other access stays the lifted accessor;
   2. the speculation cap and the failure counters are read through locals (k_sf, k_cap);
-  3. spu_fi is K_FI (job217_fast.h).
-The statements, their order and the folds are the base generator's. Run with the fold217.py / dflow217.py of the generation that made the committed
-job217_k_<addr>.inc files (they live in upstream-052/switch/natives/enemy/; the copies in this tree's switch/natives/enemy/ are older and cannot generate
-job217_k_5E58.inc): J217_GEN_TOOLS names that directory. The output is deterministic; --check compares it with the committed text.
-Use: for each of 46D0 6740 5E58 run it on port-switch-i/spu/jobmod_a8878f357356_e58a0/spu_recomp.c.
+  3. spu_fi is K_FI, or its no-borrow specialization for known estimate results (job217_fast.h).
+The 46D0 pass also groups the three random draws, then specializes the audited colour and geometry loop in the folded,
+deferred-flush configuration. The folding and data-flow passes live under enemy/. Use --check to verify the generated text.
+Use: for each of 46D0 6740 5E58 run it on work/port-switch/spu/jobmod_a8878f357356_e58a0/spu_recomp.c.
 """
 import os
 import re
 import sys
 import collections
-sys.path.insert(0, os.environ.get("J217_GEN_TOOLS") or os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "enemy"))
 
 MOD = "jobmod_a8878f357356_e58a0"
 RETREAD = {0, 1, 3} | set(range(80, 128))
@@ -516,6 +515,37 @@ def addr_form(nd, st):
     return ("base", base, o)
 
 
+def local_definition(nodes, i, name, flush_at, eflush):
+    """Find a straight-line definition. Count implicit lane flushes as writes."""
+    overwritten = set()
+    for j in range(i - 1, -1, -1):
+        source = nodes[j]
+        if source.kind not in ("asg", "st"):
+            break
+        overwritten.update(reg for reg, _ in flush_at[j + 1] + eflush.get((j, 0), []))
+        if name in overwritten:
+            break
+        if source.kind == "st":
+            continue
+        overwritten.add(source.dst)
+        if source.dst == name:
+            return source, overwritten
+    return None, None
+
+
+def insert_fold(nodes, i, flush_at, eflush):
+    """The mask may be replaced by its address only if the address is still live unchanged."""
+    a, b, control = nodes[i].args
+    origin, written = local_definition(nodes, i, control, flush_at, eflush)
+    if origin and origin.op in ("spu_cbd", "spu_chd", "spu_cwd"):
+        address, offset = origin.args
+        if address not in written:
+            width = {"spu_cbd": 1, "spu_chd": 2, "spu_cwd": 4}[origin.op]
+            return "k_insert(%s, %s, %s._u32[0] + (uint32_t)(%s), %d)" % (
+                cexpr(a), cexpr(b), cexpr(address), offset, width)
+    return None
+
+
 def emit(nodes, succ, lab, entry, entry_live, written, locals_, out_path, notes, ins, fold, flush_at=None, dsin=None, eflush=None):
     import fold217 as F
     flush_at = flush_at or [[] for _ in nodes]
@@ -576,7 +606,6 @@ def emit(nodes, succ, lab, entry, entry_live, written, locals_, out_path, notes,
             guard_store.add(i)
             nstore["unknown address"] += 1
     # the nodes a guarded store can precede (k_pd can be set only at those stores): before them the pool is clean by construction, no flag test is needed
-    # (the kernels with their own pool settings only: 0x46D0 and 0x6740 keep the test on every pool-pattern shuffle)
     dirty = set()
     work = [j for i in guard_store for j in succ[i]]
     while work:
@@ -617,15 +646,23 @@ def emit(nodes, succ, lab, entry, entry_live, written, locals_, out_path, notes,
                         db = DFm.lanemask(dsin[i].get(nd.args[1], (DFm.ALLX, False))[0]) if dsin is not None and dsin[i] is not None and DFm.is_name(nd.args[1]) else 0
                         SA = "K_FL(%s, %s)" % (A, keep4(da)) if da else A      # the slow arm is the byte-level helper: raw lanes flushed first
                         SB = "K_FL(%s, %s)" % (B, keep4(db)) if db else B
-                        if not F.SFX:
-                            f = "k_pd ? spu_shufb(%s, %s, %s) : %s" % (SA, SB, cexpr(nd.args[2]), f)
-                            cnt["  (of which pool-pattern, guarded)"] += 1
-                        elif i in dirty:       # (the arms on lines of their own: a line count of the compiled code then charges the arm that ran)
+                        if i in dirty:
                             f = "__builtin_expect(k_pd != 0, 0)\n        ? k_slow_shufb(%s, %s, %s)\n        : %s" % (SA, SB, cexpr(nd.args[2]), f)
                             cnt["  (of which pool-pattern, guarded)"] += 1
                         else:
                             cnt["  (of which pool-pattern, no guard needed: no store of unknown address before it)"] += 1
                     text[i] = "    %s = %s;" % (d, f)
+            else:
+                insert = insert_fold(nodes, i, flush_at, eflush)
+                if insert:
+                    text[i] = "    %s = %s;" % (d, insert)
+                    cnt["dynamic insert"] += 1
+        elif op == "spu_fi":
+            origin, _ = local_definition(nodes, i, nd.args[1], flush_at, eflush)
+            if origin and origin.op in ("spu_frest", "spu_frsqest"):
+                text[i] = "    %s = k_fi_estimate(%s, %s, %d);" % (
+                    d, cexpr(nd.args[0]), cexpr(nd.args[1]), int(origin.op == "spu_frsqest"))
+                cnt["fi from " + origin.op] += 1
         elif op == "spu_rotqbyi" and int(nd.args[1], 0) % 4 == 0:
             amt = int(nd.args[1], 0) & 15
             A = cexpr(nd.args[0])
@@ -789,7 +826,149 @@ def emit(nodes, succ, lab, entry, entry_live, written, locals_, out_path, notes,
         w("    ctx->gpr[%d] = R[%d];" % (r, r))
     w("    return 1;")
     w("}")
-    open(out_path, "w").write("\n".join(L) + "\n")
+    generated = "\n".join(L) + "\n"
+    if entry == "46D0":
+        generated = group_vertex_draws(generated)
+        generated = specialize_vertex_loop(generated, fold, flush_at)
+    open(out_path, "w").write(generated)
+
+
+def specialize_vertex_loop(generated, fold, flush_at):
+    if not fold or flush_at is None:
+        return generated
+    generated = pack_vertex_colors(generated)
+    generated = use_replicated_estimates(generated)
+    generated = compact_vertex_stores(generated)
+    return read_curve_bytes(generated)
+
+
+def _require_digest(text, expected, message):
+    import hashlib
+    if hashlib.sha256(text.encode()).hexdigest() != expected:
+        raise SystemExit(message)
+
+
+def group_vertex_draws(generated):
+    """Only reorder across the audited arithmetic between the three calls."""
+    import hashlib
+    call = "    j217_model(ctx); R[3] = ctx->gpr[3];"
+    lines = generated.splitlines()
+    sites = [i for i, line in enumerate(lines) if line == call]
+    if len(sites) != 3:
+        raise SystemExit("46D0 vertex generator calls changed")
+    region = "\n".join(lines[sites[0]:sites[-1] + 1])
+    if hashlib.sha256(region.encode()).hexdigest() != "11dba8e14b97886ce8ea8352895d8f8eee40bbb85215f18e0ca3dedee892a13b":
+        raise SystemExit("recheck 46D0 for local-store accesses or branches between vertex draws")
+    for index, site in enumerate(sites):
+        lines[site] = f"    R[3] = jitter_draws[{index}];"
+    lines[sites[0]:sites[0]] = ["    u128 jitter_draws[3];", "    j217_draw_three(ctx, jitter_draws);"]
+    return "\n".join(lines) + "\n"
+
+
+def pack_vertex_colors(generated):
+    """Keep r40, the spill order and the early destination read at 0x5348.
+
+    Check the full text because the discarded temporary registers must also
+    be dead at the loop back edge and at every exit into the tail.
+    """
+    _require_digest(generated, "43e57459cda3d54b3723e716b009a0b22a030006d81755bfca554810613635cf",
+                    "recheck 46D0 colour lanes, stack aliases and live registers")
+    start = generated.index("loc_00005348:;")
+    end = generated.index("loc_000054F8:;", start)
+    body = generated[start:end]
+    # A single lane-wise conversion has the same maximum exponent as the
+    # four splats. The retry still uses the per-op implementation.
+    for convert in ("spu_cfltu_spec(R[62], 173, &sa)", "spu_cfltu(R[62], 173)"):
+        first = body.index("    R[56] = K_SHW(R[62], R[62], 0, 0, 0, 0);")
+        after = body.index("    R[37] = K_SHW(R[40], R[43]", first)
+        body = body[:first] + f"    R[40] = k_pack_rgba({convert}, R[15]);\n" + body[after:]
+    first = body.index("    R[34] = spu_rotqbyi(R[37], 14);")
+    after = body.index("#ifdef K_VERIFY", first)
+    body = body[:first] + "    k_store_rgba(ctx, R[86]._u32[0] + 24u, R[11], R[37]._u32[0], &k_pd);\n" + body[after:]
+    body = "".join(line for line in body.splitlines(keepends=True)
+                   if "spu_cbd(R[86]," not in line and "R[20] = spu_rotqbyi(R[37], 13);" not in line)
+    return generated[:start] + body + generated[end:]
+
+
+def use_replicated_estimates(generated):
+    """Only specialize the audited curve block on both outcomes of speculation."""
+    _require_digest(generated, "b55ec3205ae1f91950eda649c657e15d089f7a16e58ecc10c915f1fa69937933",
+                    "recheck 46D0 estimate definitions on every incoming edge")
+    start = generated.index("loc_00005630:;")
+    end = generated.index("loc_00005810:;", start)
+    body = generated[start:end]
+    # r10 comes from the two ilhu 0x41F8 sites. r85 and r54 are
+    # broadcasts, with a possible identical per-lane flush. L54_80 is not.
+    body = body.replace("spu_frest(R[10])", "k_frest_splat(R[10])")
+    for reg in (85, 54):
+        body = body.replace(f"spu_frsqest(R[{reg}])", f"k_frsqest_splat(R[{reg}])")
+    return generated[:start] + body + generated[end:]
+
+
+def compact_vertex_stores(generated):
+    """Keep write order and k_pd at every observer, including the two pool shuffles."""
+    _require_digest(generated, "0452204d57187b8d7b07af6bfe44ec7cb3efc05cae3d0f4ffb9fa2674c381138",
+                    "recheck 46D0 geometry fields, liveness and pool observations")
+    start = generated.index("loc_000051C8:;")
+    end = generated.index("loc_00005348:;", start)
+    body = generated[start:end]
+    # Neither speculative path writes the store before its insert. Keep
+    # the flush of r43 and write each field at its former STQ site.
+    before = body.index("    R[3] = K_LDB(P_r7, 96);")
+    removed = ("R[67]", "L85_63", "R[57]", "R[56]", "R[50]", "R[60]", "L87_64",
+               "R[54]", "R[49]", "L3_65", "R[41]", "R[40]")
+    dead = tuple(f"    {name} = " for name in removed)
+    fields = iter(((0,18), (4,19), (8,20), (12,43)))
+    output = []
+    for line in body[:before].splitlines(keepends=True):
+        if line.startswith(dead):
+            continue
+        if line.startswith("    { const uint32_t ka = "):
+            offset, reg = next(fields)
+            line = f"    k_store_vertex_word(ctx, R[86]._u32[0] + {offset}u, R[{reg}]._u32[0], &k_pd);\n"
+        output.append(line)
+    if next(fields, None) is not None:
+        raise SystemExit("missing 46D0 geometry store")
+    # At c7_ret only the new r3 survives. Read its three pre-rotation
+    # lanes before assigning r82. Constants are reloaded after the stores.
+    first = body.index("    R[6] = spu_ls_read128(ctx, R[86]._u32[0] + 0x10);", body.index("c7_ret:;"))
+    after = body.index("    R[0] = spu_link(0x52F0);", first)
+    output.append(body[before:first])
+    for i, offset in enumerate((16,18,20)):
+        output.append(f"    k_store_vertex_half(ctx, R[86]._u32[0] + {offset}u, R[3]._u32[{i}], &k_pd);\n")
+    output.append("    R[3] = spu_ori(R[82], 0);\n")
+    last = body.index("    R[23] = spu_chd(R[86], 6);", body.index("c8_ret:;"))
+    following = body.index("#ifdef K_VERIFY", last)
+    output.append(body[after:last])
+    output.append("    k_store_vertex_half(ctx, R[86]._u32[0] + 22u, R[3]._u32[0], &k_pd);\n")
+    return generated[:start] + "".join(output) + body[following:] + generated[end:]
+
+
+def read_curve_bytes(generated):
+    """Read each palette byte at its original load, before any aliasing spill."""
+    _require_digest(generated, "e19141ad83c9dda24e4ae0c43e108f64d4a9afac0fe07a171ae634ff82c02bad",
+                    "recheck 46D0 palette rotations, stack aliases and live registers")
+    start = generated.index("    L26_102 = spu_a(R[48], R[46]);", generated.index("loc_00005840:;"))
+    end = generated.index("    R[8] = spu_andi(R[76], 255);", start)
+    # load result -> (new colour, base, channel, old colour)
+    picks = {
+        "R[44]": (35, "L26_102", 0, 42), "R[41]": (24, "R[98]", 0, 37),
+        "R[82]": (105, "L26_102", 1, 35), "R[106]": (30, "L26_102", 2, 105),
+        "R[31]": (7, "L26_102", 3, 30), "R[23]": (5, "R[98]", 1, 24),
+        "R[22]": (17, "R[98]", 2, 5), "R[4]": (77, "R[98]", 3, 17),
+    }
+    steps = ("0u", "R[107]._u32[0]", "R[85]._u32[0]", "R[97]._u32[0]")
+    rotations = tuple(f"    R[{n}] = spu_ai(" for n in (45,36,108,32,93,91,21,18))
+    out = []
+    for line in generated[start:end].splitlines(keepends=True):
+        if " = spu_ls_read128(ctx," in line:
+            dest, base, channel, old = picks[line.split()[0]]
+            line = (f"    R[{dest}] = k_curve_byte(ctx, {base}._u32[0], "
+                    f"{steps[channel]}, {channel}, R[{old}]);\n")
+        elif line.startswith(rotations) or " = spu_rotqby(" in line or " = spu_shufb(" in line:
+            continue
+        out.append(line)
+    return generated[:start] + "".join(out) + generated[end:]
 
 
 if __name__ == "__main__":

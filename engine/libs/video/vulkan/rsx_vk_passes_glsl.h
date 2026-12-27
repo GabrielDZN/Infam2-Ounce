@@ -57,7 +57,15 @@ static const char kVkPassVS[] =
  * truncation's, the 8-bit steps of a soft light falloff become fine noise.
  * A pixel with no light stays exactly 0. The scale byte (alpha) is never
  * dithered, so a pixel's colour ratios stay the job's. */
-#define VK_LIGHT_GLSL(QDEF) \
+/* (light-tiles) PS3_VK_LIGHT_TILES: the same shader in pieces. VK_LIGHT_GLSL is the
+ * concatenation, byte for byte what it was; the tiled variants (VK_LIGHT_TILED_GLSL)
+ * replace only the loop's head: it runs over the tile's list of lights (set 0,
+ * binding 3: a count, kFull or more than the cap meaning "every light", then that
+ * many indices in ascending order, 256 words a tile) instead of 0 .. n - 1.
+ * Everything inside and after the loop is the same text, so a pixel adds the same
+ * terms in the same order -- the lights the list leaves out contributed nothing
+ * (`if (w <= 0.0) continue`). VK_LT_TILE_SHIFT and VK_LT_LIST_* are vk_light_tiles.inc's. */
+#define VK_LIGHT_GLSL_HEAD(QDEF) \
 "#version 450\n" \
 QDEF \
 "float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }\n" \
@@ -66,7 +74,8 @@ QDEF \
 "layout(set = 0, binding = 1) uniform sampler2D nt;\n" \
 "layout(set = 0, binding = 2) uniform sampler2D zt;\n" \
 "layout(location = 0) out vec4 o_diff;\n" \
-"layout(location = 1) out vec4 o_spec;\n" \
+"layout(location = 1) out vec4 o_spec;\n"
+#define VK_LIGHT_GLSL_PRELOOP \
 "void main() {\n" \
 "    uvec2 px = uvec2(gl_FragCoord.xy);\n" \
 "    o_diff = vec4(0.0); o_spec = vec4(0.0);\n" \
@@ -80,10 +89,12 @@ QDEF \
 "    vec3 N = normalize(nr.rgb * (2.0 / 255.0) - 1.0);\n" \
 "    float s = exp2(nr.a * (8.0 / 255.0) - 0.88896);\n" \
 "    vec3 V = -normalize(P);\n" \
-"    vec3 acc = vec3(0.0); float sp = 0.0;\n" \
+"    vec3 acc = vec3(0.0); float sp = 0.0;\n"
+#define VK_LIGHT_GLSL_LOOP_HEAD_FULL \
 "    int n = min(int(p.misc.y), 512);\n" \
 "    for (int k = 0; k < n; k++) {\n" \
-"        GLight L = p.l[k];\n" \
+"        GLight L = p.l[k];\n"
+#define VK_LIGHT_GLSL_LOOP_BODY_AND_TAIL \
 "        vec3 Lv = L.pos_type.xyz - P; float d = length(Lv); vec3 l = Lv / d;\n" \
 "        float ndl = max(dot(N, l), 0.0);\n" \
 "        float att = clamp((L.oacbn.x - d) / (L.oacbn.x - L.col_inner.w), 0.0, 1.0); att *= att;\n" \
@@ -105,8 +116,36 @@ QDEF \
 "    o_diff = vec4(min(vec3(255.0), LQ(q * K * 255.0 / a, dn)), a) / 255.0;\n" \
 "    o_spec = vec4(0.0, 0.0, 0.0, min(255.0, LQ(sqrt(sp) * K, fract(dn + 0.5))) / 255.0);\n" \
 "}\n"
+#define VK_LIGHT_GLSL(QDEF) \
+VK_LIGHT_GLSL_HEAD(QDEF) \
+VK_LIGHT_GLSL_PRELOOP \
+VK_LIGHT_GLSL_LOOP_HEAD_FULL \
+VK_LIGHT_GLSL_LOOP_BODY_AND_TAIL
 static const char kVkLightFS[] = VK_LIGHT_GLSL("#define LQ(x, n) floor(x)\n");
 static const char kVkLightDitherFS[] = VK_LIGHT_GLSL("#define LQ(x, n) max(floor((x) + (n) - 0.5), 0.0)\n");
+
+#define VK_LIGHT_STR_(x) #x
+#define VK_LIGHT_STR(x) VK_LIGHT_STR_(x)
+#define VK_LIGHT_GLSL_TILE_DECLS \
+"layout(std430, set = 0, binding = 3) readonly buffer TileLists { uint d[]; } tl;\n" \
+"layout(push_constant) uniform TilePC { uint stage; uint width; uint height; uint tilesX; } pc;\n"
+#define VK_LIGHT_GLSL_LOOP_HEAD_TILED \
+"    uint tb = ((px.y >> " VK_LIGHT_STR(VK_LT_TILE_SHIFT) "u) * pc.tilesX + (px.x >> " VK_LIGHT_STR(VK_LT_TILE_SHIFT) "u)) * " \
+    VK_LIGHT_STR(VK_LT_LIST_STRIDE) "u;\n" \
+"    uint tc = tl.d[tb];\n" \
+"    bool every = tc > " VK_LIGHT_STR(VK_LT_LIST_CAP) "u;\n" \
+"    int n = every ? min(int(p.misc.y), 512) : int(tc);\n" \
+"    for (int i = 0; i < n; i++) {\n" \
+"        int k = every ? i : int(tl.d[tb + 1u + uint(i)]);\n" \
+"        GLight L = p.l[k];\n"
+#define VK_LIGHT_TILED_GLSL(QDEF) \
+VK_LIGHT_GLSL_HEAD(QDEF) \
+VK_LIGHT_GLSL_TILE_DECLS \
+VK_LIGHT_GLSL_PRELOOP \
+VK_LIGHT_GLSL_LOOP_HEAD_TILED \
+VK_LIGHT_GLSL_LOOP_BODY_AND_TAIL
+#define VK_LIGHT_QDEF_FLOOR "#define LQ(x, n) floor(x)\n"
+#define VK_LIGHT_QDEF_DITHER "#define LQ(x, n) max(floor((x) + (n) - 0.5), 0.0)\n"
 
 /* The SSAO passes' shared part: struct SsaoC (SsaoGpuConsts, 320 bytes) as a
  * std140 block, and the SPU-exact helpers. Set 0: binding 0 the block,

@@ -9,6 +9,15 @@ recomp_achievements*.json
 /oracle/recordings/
 /build/
 /work/
+# Regenerated from the player's SPU lift by switch/scripts/generate_natives.py.
+/natives/spu/edge223_bones.h
+/natives/spu/job204_skip_iter.inc
+/switch/natives/audio/gen/aud_gain2_block.inc
+/switch/natives/job217_f_46D0.inc
+/switch/natives/job217_f_5E58.inc
+/switch/natives/job217_f_6740.inc
+/switch/natives/job220_k_7470_f1.inc
+.switch-native-*/
 *.elf
 *.BIN
 *.self

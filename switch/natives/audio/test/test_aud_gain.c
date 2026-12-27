@@ -235,11 +235,12 @@ int main(int argc, char** argv)
     rs ^= (argc > 2 ? strtoull(argv[2], 0, 0) : 1) * 0x9E3779B97F4A7C15ull;
     const int mode = argc > 3 ? atoi(argv[3]) : 0;
     _mm_setcsr(0xE040u | 0x1F80u);
+    g_spu_float_rz = 1;                                              /* as the runtime does: the double-precision steps switch to round-to-nearest */
     setenv("PS3_NATIVE_AUD_GAIN", mode == 1 ? "2" : "1", 1);        /* the mode is read from the environment by the native itself */
     rd_register_module(318, relocmod_00905b00_spu_recomp_register);          /* relocmods_register.c */
-    if (s_native_n != 2 || s_native[0].image_id != (int)GAIN_IMAGE || s_native[0].addr != GAIN_ENTRY || s_native[1].image_id != (int)GAIN_IMAGE ||
+    if (s_native_n != 6 || s_native[0].image_id != (int)GAIN_IMAGE || s_native[0].addr != GAIN_ENTRY || s_native[1].image_id != (int)GAIN_IMAGE ||
         s_native[1].addr != GAIN_EXIT) {
-        fprintf(stderr, "REGISTRATION: the native's constructor left %d table entries (want 2: image %u at 0x%X and 0x%X)\n", s_native_n, GAIN_IMAGE, GAIN_ENTRY, GAIN_EXIT);
+        fprintf(stderr, "REGISTRATION: the native's constructor left %d table entries (want 6: image %u at 0x%X and 0x%X)\n", s_native_n, GAIN_IMAGE, GAIN_ENTRY, GAIN_EXIT);
         return 2;
     }
     rd_native_enable(1);

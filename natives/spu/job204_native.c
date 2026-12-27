@@ -18,7 +18,7 @@
  * on the live system; in a job replay only the record words are, see j204_compare). PS3_SPU_NATIVE=0: every rewrite off.
  * PS3_NATIVE_J204_FAST=<mask>, default 3 (bit 0 speculative float routines, bit 1 prefetch; 0 = the plain forms): time only, same bytes.
  *
- * hz-0.136 (job 204 audit, codex-work/2026-11-27/job204): the replay oracle compares a 4096-byte command block only through the first word that
+ * The replay oracle compares a 4096-byte command block only through the first word that
  * LOOKS like a RETURN/JUMP/CALL (spu_jobrec.c jr_is_cmd_end reads every word as a header), 85 bytes of a 1,988-byte block on average, so the
  * 1500/1500 replay did not check most command words. natives/spu/test/job204 compares the whole used part (walking the stream header by header) and
  * a differential fuzz against the lifted job. It found one divergence, fixed here: the y, z, w lanes of slot 12's upload are the stale quad of
@@ -266,16 +266,18 @@ static void publish(J* j, spu_context* ctx, bool from_host)
 #endif
             continue;
         }
-        /* the job PUTs whole 4096-byte blocks */
-        if (size < 4096) memset(b->data + size, 0, 4096 - size);
+        /* The job PUTs whole 4096-byte blocks, with what an earlier block left in its buffer after the end of this one: nobody can use those bytes.
+         * The direct path writes the used part only. */
+        const uint32_t put_size = from_host ? (size + 15u) & ~15u : 4096u;
+        memset(b->data + size, 0, put_size - size);
 #if defined(__SWITCH__)
         bool wrote = false;
 #endif
 #if defined(__SWITCH__) && PS3_SPU_XFER_LEAN
         if (from_host) {
             if (mfc_ea_range_committed(b->ea, 4096)) {
-                spu_host_put_notify(b->ea, 4096);
-                mfc_lean_publish(ctx, b->ea, b->data, 4096);
+                spu_host_put_notify(b->ea, put_size);
+                mfc_lean_publish(ctx, b->ea, b->data, put_size);
                 wrote = true;
             }
         } else
@@ -285,7 +287,7 @@ static void publish(J* j, spu_context* ctx, bool from_host)
 #if defined(__SWITCH__)
         wrote =
 #endif
-        guest_put(ctx, j->out, b->ea, b->data, 4096);
+        guest_put(ctx, j->out, b->ea, b->data, put_size);
 #if defined(__SWITCH__)
         if (offer && wrote) blocks[k] = (rsx_job204_block){b->ea, size, b->data};
         else offer = false;
@@ -1286,7 +1288,7 @@ static void occl_commit_tally(const occl_job_tally* tally)
 }
 
 /* hz_occl_note_list wants the first 16 bytes of the list as they will be in guest memory: the block as it is PUT, that is the used part, then
- * zeros (publish zero-fills the rest, or puts the JUMP of a block that is not the last). A first block shorter than 16 bytes is not noted when
+ * zeros (publish zero-fills at least up to 16 bytes, or puts the JUMP of a block that is not the last). A first block shorter than 16 bytes is not noted when
  * a JUMP could be in those bytes: the list is then drawn in full. */
 static int occl_first_bytes_as_put(const J* j, uint8_t first16[16])
 {
@@ -1508,9 +1510,9 @@ static void job_init(J* j, spu_context* ctx)
 static _Thread_local J* t_direct;
 
 job204_render_product* job204_prepare_direct(const uint8_t* input, const uint8_t* material,
-                                             const uint8_t* partition)
+                                             const uint8_t* partition, bool empty_lists)
 {
-    if (!job204_direct_shape(material, partition)) return NULL;
+    if (!job204_direct_shape(material, partition, empty_lists)) return NULL;
     if (!t_direct) {
         t_direct = (J*)calloc(1, sizeof(J));
         if (!t_direct) return NULL;
@@ -1520,10 +1522,16 @@ job204_render_product* job204_prepare_direct(const uint8_t* input, const uint8_t
     job_init_inputs(prepared, input, material, partition);
     run(prepared);
     spu_float_mode_leave(float_mode);
-    if (prepared->fallback || !prepared->nblocks || !ea_ok(prepared->ring_ea, 4) ||
-        (prepared->ring_ea & 3u) || prepared->limit < 4096) return NULL;
+    if (prepared->fallback) return NULL;
+    if (!prepared->nblocks) return empty_lists ? prepared : NULL;
+    if (!ea_ok(prepared->ring_ea, 4) || (prepared->ring_ea & 3u) || prepared->limit < 4096) return NULL;
     return prepared;
 }
+
+bool job204_direct_is_empty(const job204_render_product* product) { return !product->nblocks; }
+
+enum { DIRECT_IN_BYTES = 0x380, DIRECT_IN1_BYTES = 0x180, DIRECT_IN2_BYTES = 0x10,
+       DIRECT_DIFFERENCE_CHARS = 192, DIRECT_DIFFERED_LOG_FIRST = 8 };
 
 static bool direct_product_matches(const J* candidate, const J* staged)
 {
@@ -1531,9 +1539,9 @@ static bool direct_product_matches(const J* candidate, const J* staged)
         candidate->ring_ea != staged->ring_ea || candidate->limit != staged->limit ||
         candidate->delta != staged->delta ||
         memcmp(candidate->rec, staged->rec, sizeof staged->rec) != 0 ||
-        memcmp(candidate->IN, staged->IN, 0x380) != 0 ||
-        memcmp(candidate->IN1, staged->IN1, 0x180) != 0 ||
-        memcmp(candidate->IN2, staged->IN2, 0x10) != 0 ||
+        memcmp(candidate->IN, staged->IN, DIRECT_IN_BYTES) != 0 ||
+        memcmp(candidate->IN1, staged->IN1, DIRECT_IN1_BYTES) != 0 ||
+        memcmp(candidate->IN2, staged->IN2, DIRECT_IN2_BYTES) != 0 ||
         candidate->stk_set != staged->stk_set ||
         (candidate->stk_set && memcmp(&candidate->stk, &staged->stk, sizeof staged->stk) != 0)) return false;
     for (uint32_t k = 0; k < candidate->nblocks; ++k) {
@@ -1544,9 +1552,121 @@ static bool direct_product_matches(const J* candidate, const J* staged)
     return true;
 }
 
+/* A failed check names the first place the two builds differ. The builder reads records, transforms and materials from live guest memory and the
+ * three input buffers are copied at different times, so two correct builds differ when the game writes in between. Building once more from the staged
+ * run's own inputs tells that case from a builder fault. */
+static __attribute__((noinline, cold)) uint32_t direct_first_different_byte(const uint8_t* direct, const uint8_t* staged, uint32_t size)
+{
+    uint32_t at = 0;
+    while (at < size && direct[at] == staged[at]) ++at;
+    return at;
+}
+
+static __attribute__((noinline, cold)) bool direct_describe_word(char* text, const char* what, uint32_t direct, uint32_t staged)
+{
+    if (direct == staged) return false;
+    snprintf(text, DIRECT_DIFFERENCE_CHARS, "%s direct %08X staged %08X", what, direct, staged);
+    return true;
+}
+
+static __attribute__((noinline, cold)) bool direct_describe_bytes(char* text, const char* what, const uint8_t* direct,
+                                                                  const uint8_t* staged, uint32_t size)
+{
+    const uint32_t at = direct_first_different_byte(direct, staged, size);
+    if (at == size) return false;
+    const uint32_t word = at & ~3u;
+    snprintf(text, DIRECT_DIFFERENCE_CHARS, "%s byte offset 0x%X direct %08X staged %08X", what, at, R32(direct + word), R32(staged + word));
+    return true;
+}
+
+/* The offset of the command header whose words hold `offset`: a jump or call is one word, a method header is followed by its arguments. */
+static __attribute__((noinline, cold)) uint32_t direct_command_header_offset(const uint8_t* block, uint32_t offset)
+{
+    uint32_t at = 0;
+    for (;;) {
+        const uint32_t header = R32(block + at);
+        const bool one_word = (header & 0xE0000003u) == 0x20000000u || (header & 3u) != 0;
+        const uint32_t bytes = one_word ? 4u : 4u + 4u * ((header >> 18) & 0x7FFu);
+        if (offset < at + bytes) return at;
+        at += bytes;
+    }
+}
+
+static __attribute__((noinline, cold)) void direct_describe_difference(char* text, const J* direct, const J* staged, uint32_t carry_lsa)
+{
+    if (direct_describe_word(text, "nblocks", direct->nblocks, staged->nblocks) ||
+        direct_describe_word(text, "nrange", direct->nrange, staged->nrange) ||
+        direct_describe_word(text, "ring_ea", direct->ring_ea, staged->ring_ea) ||
+        direct_describe_word(text, "limit", direct->limit, staged->limit) ||
+        direct_describe_word(text, "delta", direct->delta, staged->delta)) return;
+    char what[32];
+    for (unsigned i = 0; i < 8; ++i) {
+        snprintf(what, sizeof what, "rec[%u]", i);
+        if (direct_describe_word(text, what, direct->rec[i], staged->rec[i])) return;
+    }
+    if (direct_describe_bytes(text, "IN", direct->IN, staged->IN, DIRECT_IN_BYTES) ||
+        direct_describe_bytes(text, "IN1", direct->IN1, staged->IN1, DIRECT_IN1_BYTES) ||
+        direct_describe_bytes(text, "IN2", direct->IN2, staged->IN2, DIRECT_IN2_BYTES) ||
+        direct_describe_word(text, "stk_set", (uint32_t)direct->stk_set, (uint32_t)staged->stk_set)) return;
+    for (unsigned i = 0; direct->stk_set && i < 4; ++i) {
+        snprintf(what, sizeof what, "stk[%u]", i);
+        if (direct_describe_word(text, what, direct->stk._u32[i], staged->stk._u32[i])) return;
+    }
+    if (staged->stk_set && staged->stk_ls != carry_lsa) {
+        snprintf(text, DIRECT_DIFFERENCE_CHARS, "carry address expected %08X staged %08X", carry_lsa, staged->stk_ls);
+        return;
+    }
+    for (uint32_t k = 0; k < direct->nblocks; ++k) {
+        const Block* a = &direct->blocks[k];
+        const Block* b = &staged->blocks[k];
+        snprintf(what, sizeof what, "block %u used", k);
+        if (direct_describe_word(text, what, a->used, b->used)) return;
+        snprintf(what, sizeof what, "block %u data", k);
+        if (!direct_describe_bytes(text, what, a->data, b->data, a->used)) continue;
+        const uint32_t header = direct_command_header_offset(b->data, direct_first_different_byte(a->data, b->data, a->used));
+        const size_t length = strlen(text);
+        snprintf(text + length, DIRECT_DIFFERENCE_CHARS - length, ", command %08X at 0x%X", R32(b->data + header), header);
+        return;
+    }
+    snprintf(text, DIRECT_DIFFERENCE_CHARS, "none found");
+}
+
+static unsigned long long s_direct_differed_once;
+
+static __attribute__((noinline, cold)) void direct_log_differed_once(const char* difference)
+{
+    const unsigned long long n = __atomic_add_fetch(&s_direct_differed_once, 1, __ATOMIC_RELAXED);
+    if (n <= DIRECT_DIFFERED_LOG_FIRST || (n & (n - 1)) == 0)
+        fprintf(stderr, "[j204-direct] differed once #%llu: %s\n", n, difference);
+}
+
+/* The verification run's side of the shadow check. */
+static __attribute__((noinline, cold)) void direct_shadow_check(job204_direct_shadow* shadow, const J* staged)
+{
+    const J* const product = shadow->product;
+    shadow->compared = true;
+    const bool carry_matches = !staged->stk_set || staged->stk_ls == shadow->carry_lsa;
+    shadow->main_matches = carry_matches && direct_product_matches(product, staged);
+    if (shadow->main_matches) return;
+    char difference[DIRECT_DIFFERENCE_CHARS];
+    direct_describe_difference(difference, product, staged, shadow->carry_lsa);
+    /* No repeat with occlusion verdicts in play: they depend on when the list is built, and a second build would count the job again. */
+    if (carry_matches && !product->occl_began && !staged->occl_began) {
+        /* rebuilds into the same thread-local product, which the runner goes on to check against the staged record */
+        const J* const rebuilt = job204_prepare_direct(staged->IN, staged->IN1, staged->IN2, shadow->empty_lists);
+        if (rebuilt && direct_product_matches(rebuilt, staged)) {
+            direct_log_differed_once(difference);
+            shadow->main_matches = shadow->differed_once = true;
+            return;
+        }
+        if (rebuilt) direct_describe_difference(difference, rebuilt, staged, shadow->carry_lsa);
+    }
+    fprintf(stderr, "[j204-direct] difference: %s\n", difference);
+}
+
 bool job204_direct_result_matches(const job204_render_product* product, const uint8_t* result)
 {
-    if (!R32(result)) return false;
+    if (!R32(result) != !product->nblocks) return false;      /* the first block's address, 0 without blocks */
     for (unsigned i = 1; i < 8; ++i) if (R32(result + i * 4) != product->rec[i]) return false;
     return true;
 }
@@ -1556,7 +1676,7 @@ bool job204_direct_result_matches(const job204_render_product* product, const ui
 void job204_publish_direct(job204_render_product* product, spu_context* worker,
                            uint32_t out_ea, uint32_t carry_lsa)
 {
-    publish(product, worker, true);
+    if (product->nblocks) publish(product, worker, true);
     _Alignas(16) uint8_t record[32];
     for (unsigned i = 0; i < 8; ++i) P32(record + i * 4, product->rec[i]);
     spu_host_put_notify(out_ea, sizeof record);
@@ -1666,6 +1786,23 @@ __attribute__((destructor)) static void j204_test_exit(void)
 }
 #endif
 
+typedef struct {
+    unsigned bits[16], split, types[5]; /* bucket zero covers unknown types */
+} J204Reasons;
+
+static void j204_count_decline(J204Reasons* tally, unsigned mask, uint32_t ranges, uint32_t type)
+{
+    for (unsigned bits = mask & 0xffffu; bits; bits &= bits - 1)
+        __atomic_add_fetch(&tally->bits[__builtin_ctz(bits)], 1, __ATOMIC_RELAXED);
+    if (mask & FB_TYPE) {
+        /* Invalid splits fail during range selection. Unsupported types can
+         * only fail after the first visible item in a nonempty range. */
+        const unsigned known = type == 1 || type == 3 || type == 4;
+        unsigned* bucket = ranges ? &tally->types[known ? type : 0] : &tally->split;
+        __atomic_add_fetch(bucket, 1, __ATOMIC_RELAXED);
+    }
+}
+
 static int j204_main(spu_context* ctx)
 {
 #ifdef J204_TEST_HOOKS
@@ -1694,17 +1831,25 @@ static int j204_main(spu_context* ctx)
 #endif
     if (s_dbg) fprintf(stderr, "[j204] D draws %u items %u ranges %u lastcnt %u type %u fb %X\n", j->rec[2], j->nitems, j->nrange, j->lastcnt, R32(j->IN1 + 4), j->fallback);
     if (j->fallback) {
-        static unsigned s_why[16]; static int nl;
-        for (int i = 0; i < 16; i++) if (j->fallback >> i & 1) s_why[i]++;
-        if ((j->fallback & FB_EA) && nl++ < 6)
+        static J204Reasons reasons;
+        static unsigned nl;
+        j204_count_decline(&reasons, j->fallback, j->nrange, R32(j->IN1 + 4));
+        if ((j->fallback & FB_EA) && __atomic_fetch_add(&nl, 1, __ATOMIC_RELAXED) < 6)
             fprintf(stderr, "[j204] EA fallback: 0x%08X size 0x%X (type %u)\n", j->bad_ea, j->bad_size, R32(j->IN1 + 4));
-        if (s_dbg && nl++ < 40) fprintf(stderr, "[j204] declined: reasons 0x%X type %u\n", j->fallback, R32(j->IN1 + 4));
+        if (s_dbg && __atomic_fetch_add(&nl, 1, __ATOMIC_RELAXED) < 40) fprintf(stderr, "[j204] declined: reasons 0x%X type %u\n", j->fallback, R32(j->IN1 + 4));
         {   /* hz-0.131 (audit): the reasons were counted and thrown away; print them at log-spaced counts */
             static unsigned s_declines;
             const unsigned n = __atomic_add_fetch(&s_declines, 1, __ATOMIC_RELAXED);
             if ((n & (n - 1)) == 0) {
                 fprintf(stderr, "[j204] %u decline(s) so far, by reason bit:", n);
-                for (int i = 0; i < 16; i++) if (s_why[i]) fprintf(stderr, " b%d=%u", i, s_why[i]);
+                for (int i = 0; i < 16; i++) {
+                    unsigned count = __atomic_load_n(&reasons.bits[i], __ATOMIC_RELAXED);
+                    if (count) fprintf(stderr, " b%d=%u", i, count);
+                }
+                fprintf(stderr, " split=%u t1=%u t3=%u t4=%u other=%u",
+                        __atomic_load_n(&reasons.split, __ATOMIC_RELAXED), __atomic_load_n(&reasons.types[1], __ATOMIC_RELAXED),
+                        __atomic_load_n(&reasons.types[3], __ATOMIC_RELAXED), __atomic_load_n(&reasons.types[4], __ATOMIC_RELAXED),
+                        __atomic_load_n(&reasons.types[0], __ATOMIC_RELAXED));
                 fprintf(stderr, " (last type %u)\n", R32(j->IN1 + 4));
             }
         }
@@ -1716,10 +1861,10 @@ static int j204_main(spu_context* ctx)
 #if defined(__SWITCH__)
     if (__builtin_expect(wws_job204_shadow != NULL, 0))
         wws_job204_shadow->native_empty = !j->nrange && !j->nblocks;
+#endif
+#if defined(__SWITCH__) || defined(J204_DIRECT_TEST)
     if (__builtin_expect(wws_job204_direct_shadow != NULL, 0))
-        wws_job204_direct_shadow->main_matches =
-            (!j->stk_set || j->stk_ls == wws_job204_direct_shadow->carry_lsa) &&
-            direct_product_matches(wws_job204_direct_shadow->product, j);
+        direct_shadow_check(wws_job204_direct_shadow, j);
 #endif
     if (s_mode == 2) {
         j204_fn fn = spu_lookup(EC5F_MAIN, ctx->resident_ovl);
@@ -1782,7 +1927,22 @@ static int j204_main(spu_context* ctx)
     return 1;
 }
 
+/* The shared PC build may not have a Switch lift. */
+#if defined(__has_include)
+#  if __has_include("job204_skip_iter.inc")
+#    define J204_HAVE_SKIP_ITER 1
+#  endif
+#endif
+#if defined(__SWITCH__) || defined(J204_SKIP_TEST) || defined(J204_HAVE_SKIP_ITER)
+#  include "job204_skip.inc"
+#endif
+#include "job204_k69B0.inc"
+
 __attribute__((constructor)) static void j204_register(void)
 {
     spu_native_register(EC5F_IMAGE, EC5F_MAIN, j204_main);
+#ifdef J204S_HOOK
+    spu_native_register(EC5F_IMAGE, J204S_HOOK, j204s_main);
+#endif
+    spu_native_register(EC5F_IMAGE, K69_HOOK, k69_main);
 }

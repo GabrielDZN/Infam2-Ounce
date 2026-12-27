@@ -685,7 +685,7 @@ static void vk_pw_build(u32 j, u32* buf)
     VkPipeline p = VK_NULL_HANDLE;
     if (vs && fs) {
         const vk_ev_in in = { vs, fs, &r.rs, r.nslots, r.stride, r.rt_count, r.sblend, r.fbf_in,
-                              r.topo, r.vk_idx, r.neg };
+                              r.topo, r.vk_idx, r.neg, VK_NULL_HANDLE };
         if (vk_eng_variant_build(&in, &p, 1) != VK_SUCCESS) p = VK_NULL_HANDLE;
         if (p) __atomic_add_fetch(&s_pw.built, 1ull, __ATOMIC_RELAXED);
         else   __atomic_add_fetch(&s_pw.failed, 1ull, __ATOMIC_RELAXED);
@@ -740,6 +740,16 @@ static void vk_pa_unqueue_locked(vk_eng_pipe* P)
 }
 
 static u32 vk_pa_bit(u32 t, u32 k, int neg) { return (neg ? 20u : 0u) + t * 4u + k; }
+
+#ifdef __SWITCH__
+/* PS3_VK_MDI (vk_mdi_resources.inc): the multi-draw variants are built from a queue of their own, behind this file's, and never
+ * through pa_job / pa_want / pa_done, so a plain variant of the same program does not wait for one. */
+struct vk_mdi_variants;
+static struct vk_mdi_variants *vk_mdi_job_take_locked(void);
+static void vk_mdi_job_run(struct vk_mdi_variants *job);
+static int vk_mdi_job_request(struct vk_mdi_variants *variants, u32 topology, u32 depth_variant);
+static void vk_mdi_job_forget(struct vk_mdi_variants *variants);
+#endif
 
 static void vk_pa_commit_push(vk_sc_key key, const u32* w, u32 n)
 {
@@ -814,7 +824,7 @@ static void vk_pa_run(vk_eng_pipe* P, u32* spv, char* log, u32 log_size, int bg)
             const u32 t = (b % 20u) / 4u, k = b % 4u;
             VkPipeline* slotp = neg ? &P->variant_neg[t][k] : &P->variant[t][k];
             if (!__atomic_load_n(slotp, __ATOMIC_ACQUIRE) && !__atomic_load_n(&P->pa_fail, __ATOMIC_ACQUIRE)) {
-                vk_ev_in in;
+                vk_ev_in in = { 0 };
                 vk_ev_from(P, t, k, neg, &in);
                 VkPipeline p = VK_NULL_HANDLE;
                 if (in.vs && in.fs && vk_eng_variant_build(&in, &p, bg) == VK_SUCCESS && p) {
@@ -854,6 +864,17 @@ static void* vk_pa_worker(void* arg)
             vk_pa_lock();
             continue;
         }
+#ifdef __SWITCH__
+        {
+            struct vk_mdi_variants *mdi_job = vk_mdi_job_take_locked();
+            if (mdi_job) {
+                vk_pa_unlock();
+                vk_mdi_job_run(mdi_job);
+                vk_pa_lock();
+                continue;
+            }
+        }
+#endif
         if (s_pw.next < s_pw.npw) {
             const u32 j = s_pw.order[s_pw.next++];
             s_pw.busy++;
@@ -1069,14 +1090,57 @@ static int vk_pa_hold_take(void)
 }
 static void vk_pa_enqueue_front_locked(vk_eng_pipe* P);
 
+#ifdef __SWITCH__
+/* The backend thread owns both ends. Retain the recipe key at the draw,
+ * since a release may destroy P before the next presentation. Bounded
+ * output belongs at frame end, outside the draw's wait budget. */
+extern unsigned hz_trace241_frame(void) __attribute__((weak));
+enum { VK_TRACE244_LIMIT = 32, VK_TRACE244_PER_FRAME = 4 };
+typedef struct {
+    u64 key, stamp, elapsed;
+    const char *path;
+    unsigned frame, blend, neg;
+} vk_trace244_entry;
+static vk_trace244_entry vk_trace244_rows[VK_TRACE244_LIMIT];
+static unsigned vk_trace244_read, vk_trace244_count;
+
+static void vk_trace244_note(const vk_eng_pipe *P, u32 t, u32 k, int neg, const char *path, u64 elapsed)
+{
+    if (vk_trace244_count == VK_TRACE244_LIMIT) return;
+    const unsigned frame = hz_trace241_frame ? hz_trace241_frame() : 0;
+    if (!frame) return;
+    vk_pw_rec recipe;
+    const u64 key = vk_pw_from(P,t,k,neg,&recipe) ? vk_pw_hash(&recipe) : 0;
+    vk_trace244_rows[vk_trace244_count++] = (vk_trace244_entry){
+        key, ps3_ft_now(), elapsed, path, frame, P->sblend, (unsigned)neg
+    };
+}
+
+static void vk_trace244_print(void)
+{
+    for (unsigned i=0; i<VK_TRACE244_PER_FRAME && vk_trace244_read<vk_trace244_count; ++i) {
+        const vk_trace244_entry *e = &vk_trace244_rows[vk_trace244_read++];
+        fprintf(stderr, "[pipe244] f=%u mono=%llu path=%s us=%llu key=%016llx blend=%u neg=%u\n",
+                e->frame, (unsigned long long)e->stamp, e->path, (unsigned long long)(e->elapsed/1000u),
+                (unsigned long long)e->key, e->blend, e->neg);
+    }
+}
+#endif
+
 /* A draw waited t0..now for its pipeline. */
-static void vk_pa_waited(u64 t0)
+static void vk_pa_waited(u64 t0, const vk_eng_pipe *P, u32 t, u32 k, int neg, const char *path)
 {
     const u64 d = ps3_ft_now() - t0;
     s_pa.spent_ns += d;
     s_pa.wait_n++;
     s_pa.wait_ns_sum += d;
     if (d > s_pa.wait_worst) s_pa.wait_worst = d;
+#ifdef __SWITCH__
+    if (d >= s_pa.wait_ns || P->sblend)
+        vk_trace244_note(P,t,k,neg,path,d);
+#else
+    (void)P; (void)t; (void)k; (void)neg; (void)path;
+#endif
 }
 
 /* The prewarm's variant for this draw: 1 = *out is it; 0 = none (build it).
@@ -1173,7 +1237,12 @@ static VkPipeline vk_pa_variant(vk_eng_pipe* P, u32 t, u32 k, int neg, VkPipelin
     if (pw == 1) {
         __atomic_store_n(slotp, r, __ATOMIC_RELEASE);
         s_pa.pw_hit++;
-        s_pa.spent_ns += ps3_ft_now() - t0;
+        const u64 elapsed = ps3_ft_now() - t0;
+        s_pa.spent_ns += elapsed;
+#ifdef __SWITCH__
+        if (P->sblend || elapsed >= s_pa.wait_ns)
+            vk_trace244_note(P,t,k,neg,"warm",elapsed);
+#endif
         return r;
     }
     if (pw < 0) { s_pa.spent_ns += ps3_ft_now() - t0; s_pa.skip_n++; return VK_NULL_HANDLE; }
@@ -1183,7 +1252,7 @@ static VkPipeline vk_pa_variant(vk_eng_pipe* P, u32 t, u32 k, int neg, VkPipelin
         while (__atomic_load_n(&P->pa_job, __ATOMIC_ACQUIRE)) vk_pa_yield();   /* a stopping worker */
         if (P->pa_fail) return VK_NULL_HANDLE;
         r = vk_eng_variant_now(P, t, k, neg, slotp);
-        vk_pa_waited(t0);
+        vk_pa_waited(t0,P,t,k,neg,"sync");
         if (r) vk_pw_note(P, t, k, neg);
         return r;
     }
@@ -1200,7 +1269,7 @@ static VkPipeline vk_pa_variant(vk_eng_pipe* P, u32 t, u32 k, int neg, VkPipelin
         vk_pa_unlock();
         r = vk_eng_variant_now(P, t, k, neg, slotp);
         s_pa.inline_n++;
-        vk_pa_waited(t0);
+        vk_pa_waited(t0,P,t,k,neg,"inline");
         if (r) vk_pw_note(P, t, k, neg);
         return r;
     }
@@ -1212,7 +1281,7 @@ static VkPipeline vk_pa_variant(vk_eng_pipe* P, u32 t, u32 k, int neg, VkPipelin
     for (;;) {
         if (__atomic_load_n(&P->pa_done, __ATOMIC_ACQUIRE) & bit) {
             r = __atomic_load_n(slotp, __ATOMIC_ACQUIRE);
-            vk_pa_waited(t0);
+            vk_pa_waited(t0,P,t,k,neg,"queued");
             return r;
         }
         if ((skippable || hold) && s_pa.spent_ns + (ps3_ft_now() - t0) >= s_pa.wait_ns) break;
@@ -1228,6 +1297,15 @@ static VkPipeline vk_pa_variant(vk_eng_pipe* P, u32 t, u32 k, int neg, VkPipelin
     else s_pa.skip_n++;
     return VK_NULL_HANDLE;
 }
+
+#ifdef __SWITCH__
+/* PS3_VK_MDI: the multi-draw variant of (t, k) to a worker. 0: there is none to ask. Never builds here. */
+static int vk_pa_request_mdi(vk_eng_pipe* P, u32 t, u32 k)
+{
+    if (!P->mdi || !s_pa.started || __atomic_load_n(&s_pa.nrun, __ATOMIC_ACQUIRE) <= 0) return 0;
+    return vk_mdi_job_request(P->mdi, t, k);
+}
+#endif
 
 /* pipeline_create_body: P's deferred translations to the workers. */
 static void vk_pa_queue(vk_eng_pipe* P)
@@ -1257,6 +1335,9 @@ static void vk_pa_forget(vk_eng_pipe* P)
             vk_pa_yield();                                /* a worker finishes it */
         }
     }
+#ifdef __SWITCH__
+    vk_mdi_job_forget(P->mdi);                            /* PS3_VK_MDI: its own job, apart from pa_job */
+#endif
     free(P->pa_text[0]); free(P->pa_text[1]);
     P->pa_text[0] = P->pa_text[1] = NULL;
     P->pa_xl = 0;
@@ -1280,6 +1361,9 @@ static void vk_pa_store_commits(void)
 /* At every present (vk_sc_tick), on the backend thread. */
 static void vk_pa_frame(void)
 {
+#ifdef __SWITCH__
+    vk_trace244_print();
+#endif
     s_pa.spent_ns = 0;
     { const unsigned long long d = g_rsx_tstat.ns - s_pa.tex_last_ns;  /* the frame's texture work */
       s_pa.tex_last_ns = g_rsx_tstat.ns;

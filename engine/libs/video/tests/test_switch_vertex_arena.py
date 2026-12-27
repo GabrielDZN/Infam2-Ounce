@@ -61,6 +61,10 @@ static VkBufferUsageFlags vk_eg_arena_usage(void)
 {
     return s_vkeg.on ? VK_BUFFER_USAGE_STORAGE_BUFFER_BIT : 0;
 }
+static VkBufferUsageFlags vk_mdi_arena_usage(void)
+{
+    return 0;
+}
 static int finish_batch(void)
 {
     if (!s_batch.recording) return 0;

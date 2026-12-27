@@ -27,6 +27,11 @@ int bink_native_decode(BinkNative *movie, const uint8_t *packet,
                        size_t packet_size, unsigned audio_tracks,
                        uint8_t *yvu, size_t yvu_capacity);
 
+/* Loads the previous picture (tight Y/V/U, width*height*3/2 bytes) after the
+ * caller decoded frames elsewhere. Returns 0 on success, negative on refusal. */
+int bink_native_set_reference(BinkNative *movie, const uint8_t *yvu,
+                              size_t size);
+
 void bink_native_close(BinkNative *movie);
 
 #ifdef __cplusplus

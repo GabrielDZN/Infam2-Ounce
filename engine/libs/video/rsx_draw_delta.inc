@@ -505,12 +505,24 @@ static int dl_consts_ok(u32 prim)
             e->content != d->ic_content || e->lo != d->lo || e->span != d->span ||
             e->n_src != d->n_src || e->n_draw != d->n_draw)
             return 0;
+        const u32 xgen = __atomic_load_n(&g_gcm_xlate_gen, __ATOMIC_ACQUIRE);   /* before the pair memo compares it */
         if (eng_pair_try(e, d->psig, &s_dl.layout) != d->pv) return 0;
+        const u32 epoch = eng_he_epoch();
+        const int proven = epoch && e->proof == epoch && e->proof_xgen == xgen;
+        u64 run_bytes = 0;
+        if (epoch) for (u32 b = 0; b < d->n_idx; b++) run_bytes += (u64)dc.idx[b].count * d->esz;
+        eng_he_count(epoch, proven, run_bytes);
+        if (eng_he_skips(proven)) return 1;
         u64 c = RSX_INDEX_HASH_SEED;
         for (u32 b = 0; b < d->n_idx; b++) {
             const u64 bytes = (u64)dc.idx[b].count * d->esz;
             c = eng_hash_span(d->runs[b], bytes, c, ENG_STAMP_DELTA);
             ds_ic_hashed += bytes;
+        }
+        if (epoch) {
+            eng_he_judge(proven, d->runs[0], run_bytes, e->content, c);
+            d->ic->proof = c == e->content ? epoch : 0;
+            d->ic->proof_xgen = xgen;
         }
         return c == e->content;
     }

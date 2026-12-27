@@ -18,7 +18,7 @@ the native PC port of inFAMOUS 2. It adds a Switch target (`switch/`) next to th
 the port's engine, a build for aarch64 with devkitA64 and libnx, and rendering through Vulkan on Mesa's NVK driver.
 For the PC port itself, its releases and its bug reports, go to the upstream repository.
 
-> **Switch build hz-0.119 is experimental.** The last console-tested build, hz-0.117, reached the bridge and tower. Six stationary tower HUD readings averaged 7.85 base FPS and 23.53 total FPS with 3× frame generation. The opening and bridge-to-city route have uneven frame pacing and occasional audio crackle. Both launchers show the build version, base FPS and total FPS in the upper-left corner. [Switch setup, graphics options and known issues](switch/README.md)
+> **[Switch source checkpoint 286](switch/CHECKPOINT-286.md)** is experimental. Run a fresh lift to generate the native includes from your own copy. Console performance for this version still needs testing. [Switch setup and known issues](switch/README.md)
 
 **Nothing of the game is in this repository, and there are no ready-made downloads.** You build the program from
 your own copy of the game, on a Linux PC:

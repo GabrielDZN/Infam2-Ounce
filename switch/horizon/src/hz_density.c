@@ -9,8 +9,7 @@
  * data or memory is written: the two lifted units that read the game's own limit call the helpers below, but only while
  * the matching hz_density_*_q16 word is not 65536, so with both toggles off the guest runs the code it always ran.
  *
- * Where the limits live (static analysis of the retail EBOOT_upd104.elf, reflection tables decoded; see
- * codex-work/2026-12-09/fps3/density/RESULT.md):
+ * Locations of the limits in the reflection tables for version 1.04
  *   pedestrians  CPedSpawner (ctor 0x002E1318). Its data object (SPedSpawnerData, pointer at spawner+0x14) holds a table of
  *                seven ints at data+0x54, read through func_002E0944 (index, 0..6; 0 for larger). The populate loop
  *                func_002E3D98 (run when the spawner leaves state 2) takes limit = min(table[2], spawner+6724) and creates
@@ -34,8 +33,8 @@
  * callers put them in the spawner's state lists. Lines start "[hz] ped create:" and "[hz] ped register:"; addresses are guest
  * addresses in hex, so they map onto the lifted func_XXXXXXXX names.
  *   hz_density_ped_create_note   entry of func_001F4594 (the constructor every pedestrian passes through): the call chain
- *                                (return address into the caller, then the return addresses of up to 5 frames above it,
- *                                walked through the guest stack's back chain), one line per distinct chain (24 at most),
+ *                                (return address into the caller, then the return addresses of up to 16 frames above it,
+ *                                walked through the guest stack's back chain), one line per distinct chain (96 at most),
  *                                counts per chain, a summary of the busiest chains at 256 constructions and each doubling (8)
  *   hz_density_ped_register_note entry of func_002E3534 (the only function that puts a pedestrian into a spawner state list):
  *                                a table of (return address, new state) pairs with call counts and how many calls changed the
@@ -186,9 +185,9 @@ enum {
     HZ_DENSITY_STACK_ALIGNMENT = 16,
     HZ_DENSITY_SAVED_LR_OFFSET = 16,           /* PPC64 ELF ABI: the callee saves its return address at 16 bytes above the caller's stack pointer */
     HZ_DENSITY_INSTRUCTION_ALIGNMENT = 4,
-    HZ_DENSITY_CHAIN_FRAMES = 5,               /* frames walked above the entry return address */
+    HZ_DENSITY_CHAIN_FRAMES = 16,              /* frames walked above the entry return address */
     HZ_DENSITY_CHAIN_LENGTH = 1 + HZ_DENSITY_CHAIN_FRAMES,
-    HZ_DENSITY_CREATE_CHAINS_MAX = 24,
+    HZ_DENSITY_CREATE_CHAINS_MAX = 96,
     HZ_DENSITY_CREATE_SUMMARY_FIRST = 256,     /* constructions before the first summary; it repeats at each doubling */
     HZ_DENSITY_CREATE_SUMMARY_TOP = 6,
     HZ_DENSITY_REGISTER_PAIRS_MAX = 16,

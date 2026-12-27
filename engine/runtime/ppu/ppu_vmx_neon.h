@@ -229,4 +229,78 @@ VMX_INL uint32_t vmx_vcmpgtuw_neon(VMX_D, VMX_A, VMX_B) {
 }
 #endif
 
+/* Forms for operands with known facts (switch/scripts/ppu_codegen_post.py proves them per vector local along straight-line code):
+ *   VMXN_FL  flushing the value again under the current VSCR changes nothing
+ *   VMXN_CN  every NaN lane is 0x7FC00000
+ *   VMXN_QN  no lane is a signalling NaN
+ * Each form gives the bytes of the form above for every input that has the facts it is given. keep = vmxn_keep(vscr), read by
+ * the caller. Skipping vmxn_nan2 / vmxn_nan1 relies on the AArch64 rules with FPCR.DN = 0: a quiet NaN operand is returned as it
+ * is (the first one of two), and a generated NaN is 0x7FC00000. The compiler may swap the operands of an addition, so vmxn_nan2
+ * is skipped only when both inputs are VMXN_CN, where the two orders give the same bytes. */
+#define VMXN_FL 1u
+#define VMXN_CN 2u
+#define VMXN_QN 4u
+
+VMX_INL uint32x4_t vmxn_in(const void* p, uint32x4_t keep, unsigned facts) {
+    const uint32x4_t x = vmx_ld4(p);
+    return (facts & VMXN_FL) ? x : vmxn_flush(x, keep);
+}
+
+#if (PPU_VMX_NEON_OPS) & 256
+VMX_INL void vmx_vmaddfp_cg(VMX_D, VMX_A, VMX_B, VMX_C, uint32x4_t keep, unsigned fa, unsigned fb, unsigned fc) {
+    const uint32x4_t x = vmxn_in(a_, keep, fa), y = vmxn_in(b_, keep, fb), z = vmxn_in(c_, keep, fc);
+    uint32x4_t r = vmxn_u(vfmaq_f32(vmxn_f(y), vmxn_f(x), vmxn_f(z)));
+    if (!(fa & fb & fc & VMXN_CN)) r = vmxn_fix(r);
+    vmx_st4(d_, vmxn_flush(r, keep));
+}
+/* vmxn_fix stays: the negation flips the sign of a NaN */
+VMX_INL void vmx_vnmsubfp_cg(VMX_D, VMX_A, VMX_B, VMX_C, uint32x4_t keep, unsigned fa, unsigned fb, unsigned fc) {
+    const uint32x4_t x = vmxn_in(a_, keep, fa), y = vmxn_in(b_, keep, fb), z = vmxn_in(c_, keep, fc);
+    const uint32x4_t r = vmxn_u(vnegq_f32(vfmaq_f32(vnegq_f32(vmxn_f(y)), vmxn_f(x), vmxn_f(z))));
+    vmx_st4(d_, vmxn_flush(vmxn_fix(r), keep));
+}
+#endif
+
+#if (PPU_VMX_NEON_OPS) & 1
+VMX_INL void vmx_vaddfp_cg(VMX_D, VMX_A, VMX_B, uint32x4_t keep, unsigned fa, unsigned fb) {
+    const uint32x4_t x = vmxn_in(a_, keep, fa), y = vmxn_in(b_, keep, fb);
+    uint32x4_t r = vmxn_u(vaddq_f32(vmxn_f(x), vmxn_f(y)));
+    if (!(fa & fb & VMXN_CN)) r = vmxn_nan2(r, x, y);
+    vmx_st4(d_, vmxn_flush(r, keep));
+}
+VMX_INL void vmx_vsubfp_cg(VMX_D, VMX_A, VMX_B, uint32x4_t keep, unsigned fa, unsigned fb) {
+    const uint32x4_t x = vmxn_in(a_, keep, fa), y = vmxn_in(b_, keep, fb);
+    uint32x4_t r = vmxn_u(vsubq_f32(vmxn_f(x), vmxn_f(y)));
+    if (!(fa & fb & VMXN_CN)) r = vmxn_nan2(r, x, y);
+    vmx_st4(d_, vmxn_flush(r, keep));
+}
+#endif
+
+#if (PPU_VMX_NEON_OPS) & 4
+VMX_INL void vmx_vrefp_cg(VMX_D, VMX_B, uint32x4_t keep, unsigned fb) {
+    const uint32x4_t y = vmxn_in(b_, keep, fb);
+    uint32x4_t r = vmxn_u(vdivq_f32(vdupq_n_f32(1.0f), vmxn_f(y)));
+    if (!(fb & VMXN_QN)) r = vmxn_nan1(r, y);
+    vmx_st4(d_, vmxn_flush(r, keep));
+}
+VMX_INL void vmx_vrsqrtefp_cg(VMX_D, VMX_B, uint32x4_t keep, unsigned fb) {
+    const uint32x4_t y = vmxn_in(b_, keep, fb);
+    uint32x4_t r = vmxn_u(vdivq_f32(vdupq_n_f32(1.0f), vsqrtq_f32(vmxn_f(y))));
+    if (!(fb & VMXN_QN)) r = vmxn_nan1(r, y);
+    vmx_st4(d_, vmxn_flush(r, keep));
+}
+#endif
+
+#if (PPU_VMX_NEON_OPS) & 8
+#define VMXN_CMPF_CG(name, cmp) \
+VMX_INL uint32_t name(VMX_D, VMX_A, VMX_B, uint32x4_t keep, unsigned fa, unsigned fb) { \
+    const float32x4_t x = vmxn_f(vmxn_in(a_, keep, fa)), y = vmxn_f(vmxn_in(b_, keep, fb)); \
+    const uint32x4_t m = cmp(x, y); \
+    vmxn_straw(d_, m); \
+    return vmxn_cr6(m); }
+VMXN_CMPF_CG(vmx_vcmpeqfp_cg, vceqq_f32)
+VMXN_CMPF_CG(vmx_vcmpgefp_cg, vcgeq_f32)
+VMXN_CMPF_CG(vmx_vcmpgtfp_cg, vcgtq_f32)
+#endif
+
 #endif /* PPU_VMX_NEON_H */

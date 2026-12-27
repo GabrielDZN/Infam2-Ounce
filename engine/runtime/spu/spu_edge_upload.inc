@@ -1,3 +1,6 @@
+enum { EG_PREDEC_VALID = 1u << 16, EG_PREDEC_SLOT_MASK = 0xFFu, EG_PREDEC_SET_SHIFT = 8, EG_PREDEC_MAX_SETS = 256 };
+_Static_assert(PRESSURE_SPAN == MESH_MIN_RING - MESH_CAPACITY, "the pressure pool is the ring minus residency");
+_Static_assert(MESH_DENSE_SETS <= EG_PREDEC_MAX_SETS, "the predecode index packs the set in a byte");
 _Static_assert(MESH_SET_BYTES == 64 * MESH_BLOCK_BYTES && MESH_SLOT_BYTES < MESH_SET_BYTES,
                "one bitmap per resident set");
 _Static_assert(MESH_DENSE_WAYS == 64 && MESH_DENSE_SETS*MESH_DENSE_BYTES == MESH_CAPACITY &&
@@ -40,7 +43,7 @@ static int eg_dense_lookup(eg_mesh_cache *cache, const eg_mesh_set *set, uint32_
         mask&=mask-1;
         const eg_mesh *slot=&set->slots[i];
         if (slot->key!=key || slot->count!=live) continue;
-        __atomic_fetch_add(&cache->comparisons,1,__ATOMIC_RELAXED);
+        EGPU_MESH_ADD(cache,comparisons,1);
         const uint8_t *data=set->data+slot->first_block*MESH_DENSE_BLOCK;
         if (eg_mesh_match(slot,data,map,inputs,key,live)) return (int)i;
     }
@@ -54,7 +57,7 @@ static int eg_dense_space(eg_mesh_cache *cache, eg_mesh_set *set, uint32_t now,
                           unsigned blocks, int *start)
 {
     if (set->blocked_from && set->full_gen==now && blocks>=set->blocked_from) {
-        __atomic_fetch_add(&cache->full_skips,1,__ATOMIC_RELAXED);
+        EGPU_MESH_ADD(cache,full_skips,1);
         return -1;
     }
     uint64_t used=0, protected_blocks=0, readers=0;
@@ -108,17 +111,163 @@ static int eg_mesh_find_run(const eg_mesh_set *set, uint32_t now, unsigned block
     return -1;
 }
 
+/* Decoded streams named by the decoder's inputs. The index only suggests a slot; the slot's own copy
+ * of the compressed bytes decides, so a stale or colliding entry costs a miss and nothing else. */
+/* Replay negative controls (never set in a product build): 2 names a mesh by its vertex count alone, 3 trusts the other streams */
+#ifndef EDGE_PREDEC_MUTATION
+#define EDGE_PREDEC_MUTATION 0
+#endif
+
+static uint32_t eg_predec_sample(const uint8_t *bytes, uint32_t length)
+{
+    uint32_t a,b,c,d;
+    memcpy(&a,bytes,4);
+    memcpy(&b,bytes+length/3,4);
+    memcpy(&c,bytes+2*(length/3),4);
+    memcpy(&d,bytes+length-4,4);
+    return (a*0x9e3779b9u)^(b*0x85ebca6bu)^(c*0xc2b2ae35u)^(d*0x27d4eb2fu);
+}
+
+static uint32_t eg_predec_hash(const spu_egpu_predec_key *key, const uint8_t *records, const uint8_t *tangents)
+{
+    if (EDGE_PREDEC_MUTATION==2) return key->count;
+    uint32_t v=0x811c9dc5u;
+    const uint32_t *words=(const uint32_t *)key;
+    for (unsigned i=0;i<sizeof *key/4;i++) v=(v^words[i])*0x01000193u;
+    v^=eg_predec_sample(records,9*key->count);
+    if (key->tangents) v^=eg_predec_sample(tangents,3*key->count)*0x7feb352du;
+    v^=v>>16;
+    v*=0x7feb352du;
+    return v^(v>>15);
+}
+
+static int eg_predec_streams_present(const eg_mesh *slot, const eg_predec *entry)
+{
+    for (uint32_t i=0;i<entry->outputs;i++) if (!(slot->stream_mask>>entry->field[i]&1u)) return 0;
+    return 1;
+}
+
+static void eg_predec_free(eg_mesh_cache *cache, eg_mesh *slot)
+{
+    eg_predec *entry=slot->predec;
+    if (!entry) return;
+    slot->predec=NULL;
+    __atomic_fetch_sub(&cache->predec_bytes,sizeof *entry+entry->record_bytes+entry->tangent_bytes,__ATOMIC_RELAXED);
+    free(entry);
+}
+
+/* Called with the set held and the slot's streams final. Only the first note of a slot is kept. */
+static void eg_predec_attach(eg_mesh_cache *cache, unsigned set_index, unsigned slot_index,
+                             const eg_mesh_layout *map, const spu_egpu_predec_note *note)
+{
+    eg_mesh *slot=&cache->sets[set_index].slots[slot_index];
+    if (slot->predec) return;
+    const spu_egpu_predec_key *key=&note->key;
+    const uint32_t record_bytes=9*key->count, tangent_bytes=key->tangents ? 3*key->count : 0;
+    const size_t size=sizeof(eg_predec)+record_bytes+tangent_bytes;
+    if (key->live!=slot->count || note->outputs<2 || note->outputs>SPU_EGPU_PREDEC_OUTPUTS ||
+        key->count<key->live || key->count>key->live+1 || !note->records || (tangent_bytes && !note->tangents)) goto declined;
+    for (uint32_t i=0;i<note->outputs;i++) {
+        unsigned j=0;
+        while (j<map->n && map->field[j]!=note->field[i]) j++;
+        if (j==map->n || note->field[i]==7 || (key->count>key->live && !note->lane[i])) goto declined;
+    }
+    if (__atomic_add_fetch(&cache->predec_bytes,size,__ATOMIC_RELAXED)>MESH_PREDEC_BUDGET) goto over_budget;
+    eg_predec *entry=malloc(size);
+    if (!entry) goto over_budget;
+    memset(entry,0,sizeof *entry);
+    entry->key=*key;
+    entry->hash=eg_predec_hash(key,note->records,note->tangents);
+    entry->outputs=note->outputs;
+    entry->record_bytes=record_bytes;
+    entry->tangent_bytes=tangent_bytes;
+    for (uint32_t i=0;i<note->outputs;i++) {
+        entry->field[i]=note->field[i];
+        if (key->count>key->live) memcpy(entry->tail[i],note->lane[i],16);
+    }
+    memcpy(entry->bytes,note->records,record_bytes);
+    if (tangent_bytes) memcpy(entry->bytes+record_bytes,note->tangents,tangent_bytes);
+    slot->predec=entry;
+    __atomic_store_n(&cache->predec_index[entry->hash&(MESH_PREDEC_INDEX-1)],
+                     (uint64_t)entry->hash<<32|EG_PREDEC_VALID|(uint64_t)set_index<<EG_PREDEC_SET_SHIFT|slot_index,
+                     __ATOMIC_RELEASE);
+    SPU_EGPU_ADD(predec_attached,1);
+    return;
+over_budget:
+    __atomic_fetch_sub(&cache->predec_bytes,size,__ATOMIC_RELAXED);
+declined:
+    SPU_EGPU_ADD(predec_attach_declined,1);
+}
+
+int spu_egpu_predec_enabled(void)
+{
+    const eg_mesh_cache *cache=s_upload.cache;
+    return cache && cache->dense;
+}
+
+int spu_egpu_predec_lookup(spu_egpu_predec_hit *out, const spu_egpu_predec_key *key,
+                           const uint8_t *records, const uint8_t *tangents)
+{
+    eg_mesh_cache *cache=s_upload.cache;
+    out->data=NULL;
+    if (!cache || !cache->dense) return SPU_EGPU_PREDEC_OFF;
+    SPU_EGPU_ADD(predec_lookups,1);
+    const uint32_t hash=eg_predec_hash(key,records,tangents);
+    const uint64_t entry=__atomic_load_n(&cache->predec_index[hash&(MESH_PREDEC_INDEX-1)],__ATOMIC_ACQUIRE);
+    if (!(entry&EG_PREDEC_VALID) || (uint32_t)(entry>>32)!=hash) {
+        SPU_EGPU_ADD(predec_absent,1);
+        return SPU_EGPU_PREDEC_ABSENT;
+    }
+    const unsigned set_index=(unsigned)(entry>>EG_PREDEC_SET_SHIFT)&EG_PREDEC_SLOT_MASK,
+                   slot_index=(unsigned)entry&EG_PREDEC_SLOT_MASK;
+    if (set_index>=cache->set_count || slot_index>=MESH_DENSE_WAYS) {
+        SPU_EGPU_ADD(predec_bounds,1);
+        return SPU_EGPU_PREDEC_ABSENT;
+    }
+    eg_mesh_set *set=&cache->sets[set_index];
+    if (__atomic_exchange_n(&set->busy,1u,__ATOMIC_ACQUIRE)) {
+        SPU_EGPU_ADD(predec_busy,1);
+        return SPU_EGPU_PREDEC_BUSY;
+    }
+    eg_mesh *slot=&set->slots[slot_index];
+    eg_predec *found=slot->predec;
+    int result=SPU_EGPU_PREDEC_MISMATCH;
+    if (slot->count && found && found->hash==hash && eg_predec_streams_present(slot,found) &&
+        (EDGE_PREDEC_MUTATION==2 || (!memcmp(&found->key,key,sizeof *key) &&
+        spu_egpu_record_equal(&found->records_proof,SPU_EGPU_RECORD_STREAM_RECORDS,found->bytes,records,found->record_bytes) &&
+        (!found->tangent_bytes || spu_egpu_record_equal(&found->tangents_proof,SPU_EGPU_RECORD_STREAM_TANGENTS,
+                                                         found->bytes+found->record_bytes,tangents,found->tangent_bytes))))) {
+        __atomic_fetch_add(&slot->readers,1,__ATOMIC_RELAXED);
+        out->data=set->data+slot->first_block*cache->block_bytes;
+        out->binding=s_mesh_binding;
+        out->set=set_index;
+        out->slot=slot_index;
+        out->outputs=found->outputs;
+        for (uint32_t i=0;i<found->outputs;i++) {
+            const uint32_t field=found->field[i];
+            out->field[i]=field;
+            out->at[i]=slot->offsets[__builtin_popcount(slot->stream_mask&((1u<<field)-1u))];
+        }
+        memcpy(out->tail,found->tail,sizeof out->tail);
+        result=SPU_EGPU_PREDEC_HIT;
+    }
+    __atomic_store_n(&set->busy,0u,__ATOMIC_RELEASE);
+    if (result==SPU_EGPU_PREDEC_HIT) SPU_EGPU_ADD(predec_hits,1); else SPU_EGPU_ADD(predec_mismatch,1);
+    return result;
+}
+
 /* Private to the existing ring owner. Claims a cache slot and a current
  * region writer pin. Hits keep all previous GPU references immutable. */
 static int eg_mesh_try_set(eg_mesh_cache *cache, unsigned set_index, uint32_t key,
                            const eg_mesh_layout *map, const uint32_t *layout, uint32_t live,
                            const uint8_t *const inputs[20], uint32_t *word_off, uint32_t *gen,
-                           const spu_egpu_snapshot *snapshot, unsigned bucket, uint64_t rejected)
+                           const spu_egpu_snapshot *snapshot, unsigned bucket, uint64_t rejected,
+                           const spu_egpu_predec_note *note)
 {
     const uint32_t palette_end=layout[7];
     eg_mesh_set *set=&cache->sets[set_index];
     if (__atomic_exchange_n(&set->busy,1u,__ATOMIC_ACQUIRE)) {
-        __atomic_fetch_add(&cache->contention,1,__ATOMIC_RELAXED);
+        EGPU_MESH_ADD(cache,contention,1);
         return 0;
     }
 
@@ -146,7 +295,7 @@ static int eg_mesh_try_set(eg_mesh_cache *cache, unsigned set_index, uint32_t ke
         }
     } else if (cache->dense) {
         if (rejected && rejected==set->revision)
-            __atomic_fetch_add(&cache->rechecks_saved,1,__ATOMIC_RELAXED);
+            EGPU_MESH_ADD(cache,rechecks_saved,1);
         else
             selected=eg_dense_lookup(cache,set,key,bucket,live,map,inputs);
         hit=selected>=0;
@@ -188,6 +337,7 @@ static int eg_mesh_try_set(eg_mesh_cache *cache, unsigned set_index, uint32_t ke
                 if (cache->dense)
                     set->buckets[old->bucket] &= ~(UINT64_C(1)<<i);
                 old->count=0;
+                eg_predec_free(cache,old);
             }
         }
         if (cache->dense) {
@@ -197,6 +347,7 @@ static int eg_mesh_try_set(eg_mesh_cache *cache, unsigned set_index, uint32_t ke
         }
         slot->first_block=(uint8_t)start;
         slot->blocks=(uint8_t)blocks;
+        eg_predec_free(cache,slot);
     }
     const uint32_t offset=cache->packed ? slot->first_block*cache->block_bytes : eg_mesh_offset((unsigned)selected);
     const uint32_t origin=cache->start+(uint32_t)(set->data-cache->mirror)+offset;
@@ -212,6 +363,7 @@ static int eg_mesh_try_set(eg_mesh_cache *cache, unsigned set_index, uint32_t ke
         const unsigned k=map->field[j];
         const uint8_t *src=inputs[k];
         if (!hit) {
+            if (!j) spu_egpu_record_forget(&slot->weights_proof);
             slot->offsets[j]=map->at[j];
             memcpy(set->data+offset+map->at[j],src,width);
             memcpy(s_upload.ring+origin+map->at[j],src,width);
@@ -224,11 +376,12 @@ static int eg_mesh_try_set(eg_mesh_cache *cache, unsigned set_index, uint32_t ke
     slot->key=key;
     slot->count=live;
     slot->stream_mask=map->mask;
+    if (note && cache->dense) eg_predec_attach(cache,set_index,(unsigned)selected,map,note);
     __atomic_store_n(&set->busy,0u,__ATOMIC_RELEASE);
     memcpy(s_upload.ring+base,h,sizeof h);
-    __atomic_fetch_add(hit ? &cache->hits : &cache->inserts,1,__ATOMIC_RELAXED);
-    __atomic_fetch_add(&cache->original_bytes,layout[28],__ATOMIC_RELAXED);
-    __atomic_fetch_add(&cache->upload_bytes,hit ? dynamic : layout[28],__ATOMIC_RELAXED);
+    if (hit) EGPU_MESH_ADD(cache,hits,1); else EGPU_MESH_ADD(cache,inserts,1);
+    EGPU_MESH_ADD(cache,original_bytes,layout[28]);
+    EGPU_MESH_ADD(cache,upload_bytes,hit ? dynamic : layout[28]);
     return 1;
 }
 
@@ -270,13 +423,13 @@ int spu_egpu_store_after_probe(const uint32_t *layout, uint32_t live, const uint
         for (unsigned pass=0;pass<choices;pass++) {
             const unsigned si=eg_mesh_choice(cache,key,pass);
             if (eg_mesh_try_set(cache,si,key,&map,layout,live,inputs,word_off,gen,NULL,bucket,
-                                checked ? probe->rejected[pass] : 0)) return 1;
+                                checked ? probe->rejected[pass] : 0,probe ? probe->note : NULL)) return 1;
         }
     }
 decline:
-    __atomic_fetch_add(&cache->declines,1,__ATOMIC_RELAXED);
-    __atomic_fetch_add(&cache->original_bytes,layout[28],__ATOMIC_RELAXED);
-    __atomic_fetch_add(&cache->upload_bytes,layout[28],__ATOMIC_RELAXED);
+    EGPU_MESH_ADD(cache,declines,1);
+    EGPU_MESH_ADD(cache,original_bytes,layout[28]);
+    EGPU_MESH_ADD(cache,upload_bytes,layout[28]);
     return 0;
 }
 
@@ -334,7 +487,7 @@ int spu_egpu_snapshot_take(spu_egpu_snapshot *out,const uint32_t *h,uint32_t liv
         }
         __atomic_store_n(&set->busy,0u,__ATOMIC_RELEASE);
         if (out->data) {
-            __atomic_fetch_add(&cache->borrowed,1,__ATOMIC_RELAXED);
+            EGPU_MESH_ADD(cache,borrowed,1);
             return 1;
         }
     }
@@ -351,6 +504,73 @@ void spu_egpu_snapshot_release(spu_egpu_snapshot *s)
     s->binding=0;
 }
 
+int spu_egpu_predec_hit_current(const spu_egpu_predec_hit *hit)
+{
+    return hit->data && hit->binding==s_mesh_binding;
+}
+
+int spu_egpu_snapshot_current(const spu_egpu_snapshot *snapshot)
+{
+    return snapshot->data && snapshot->binding==s_mesh_binding;
+}
+
+void spu_egpu_predec_release(spu_egpu_predec_hit *hit)
+{
+    if (hit->data && hit->binding==s_mesh_binding) {
+        eg_mesh *slot=&s_upload.cache->sets[hit->set].slots[hit->slot];
+        __atomic_fetch_sub(&slot->readers,1,__ATOMIC_RELEASE);
+    }
+    hit->data=NULL;
+    hit->binding=0;
+}
+
+/* The decoded streams are the resident ones by construction; every other stream is compared as a take would.
+ * The slot's fields are only stable under the set's flag: a store that hits the pinned slot rewrites them. A set that is busy
+ * refuses; the caller then fills the lanes and takes the snapshot as before. */
+int spu_egpu_predec_adopt(spu_egpu_snapshot *out, spu_egpu_predec_hit *hit, const uint32_t *h, uint32_t live,
+                          const uint8_t *const inputs[20], const uint32_t fields[SPU_EGPU_PREDEC_OUTPUTS])
+{
+    eg_mesh_cache *cache=s_upload.cache;
+    eg_mesh_layout map;
+    if (out->data || !hit->data || hit->binding!=s_mesh_binding || !cache || !cache->dense ||
+        hit->set>=cache->set_count || hit->slot>=MESH_DENSE_WAYS || !eg_mesh_plan(&map,h,h[7],live)) goto refused;
+    eg_mesh_set *const set=&cache->sets[hit->set];
+    if (__atomic_exchange_n(&set->busy,1u,__ATOMIC_ACQUIRE)) {
+        SPU_EGPU_ADD(predec_adopt_busy,1);
+        goto refused;
+    }
+    eg_mesh *slot=&set->slots[hit->slot];
+    int compatible=slot->count==live && slot->stream_mask==map.mask;
+    for (unsigned j=0;compatible && j<map.n;j++) if (slot->offsets[j]!=map.at[j]) compatible=0;
+    uint32_t decoded=0;
+    for (uint32_t i=0;compatible && i<hit->outputs;i++) {
+        unsigned j=0;
+        while (j<map.n && map.field[j]!=fields[i]) j++;
+        if (j==map.n || fields[i]!=hit->field[i] || map.at[j]!=hit->at[i] || (decoded>>fields[i]&1u)) compatible=0;
+        else decoded|=1u<<fields[i];
+    }
+    for (unsigned j=0;compatible && j<map.n;j++) {
+        if (decoded>>map.field[j]&1u) continue;
+        if (EDGE_PREDEC_MUTATION==3) continue;
+        if (!inputs[map.field[j]]) compatible=0;
+        else if (map.field[j]==7) compatible=spu_egpu_record_equal(&slot->weights_proof,SPU_EGPU_RECORD_STREAM_WEIGHTS,
+                                                                 hit->data+map.at[j],inputs[7],map.width[j]);
+        else if (memcmp(hit->data+map.at[j],inputs[map.field[j]],map.width[j])) compatible=0;
+    }
+    const uint32_t key=slot->key;
+    __atomic_store_n(&set->busy,0u,__ATOMIC_RELEASE);
+    if (!compatible) goto refused;
+    *out=(spu_egpu_snapshot){.data=hit->data,.binding=hit->binding,.set=hit->set,.slot=hit->slot,.key=key};
+    hit->data=NULL;
+    hit->binding=0;
+    EGPU_MESH_ADD(cache,borrowed,1);
+    SPU_EGPU_ADD(predec_adopted,1);
+    return 1;
+refused:
+    SPU_EGPU_ADD(predec_adopt_refused,1);
+    return 0;
+}
+
 int spu_egpu_snapshot_store(const spu_egpu_snapshot *s,const uint32_t *h,uint32_t live,
                             const uint8_t *const inputs[20],uint32_t *word_off,uint32_t *gen)
 {
@@ -359,9 +579,9 @@ int spu_egpu_snapshot_store(const spu_egpu_snapshot *s,const uint32_t *h,uint32_
     if (!s->data || s->binding!=s_mesh_binding || !cache || !inputs[6] ||
         h[6]!=SPU_EGPU_HDR_WORDS || h[29] || !eg_mesh_plan(&map,h,h[7],live)) return 0;
     for (unsigned j=0;j<map.n;j++) if (!inputs[map.field[j]]) return 0;
-    if (!eg_mesh_try_set(cache,s->set,s->key,&map,h,live,inputs,word_off,gen,s,0,0)) return 0;
-    __atomic_fetch_add(&cache->reused,1,__ATOMIC_RELAXED);
-    __atomic_fetch_add(&cache->saved,h[28]-h[7]-map.padded,__ATOMIC_RELAXED);
+    if (!eg_mesh_try_set(cache,s->set,s->key,&map,h,live,inputs,word_off,gen,s,0,0,s->note)) return 0;
+    EGPU_MESH_ADD(cache,reused,1);
+    EGPU_MESH_ADD(cache,saved,h[28]-h[7]-map.padded);
     return 1;
 }
 

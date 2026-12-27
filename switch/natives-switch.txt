@@ -6,8 +6,12 @@
 # PS3RECOMP_NATIVE_J204=0 in env.txt turns it off, =2 is a check run; PS3_NATIVE_J204_FAST=<mask> (default 3: bit 0 speculative float
 # routines, bit 1 prefetch of the next items' records, 0 = the hz-0.135 forms) only changes the time. It takes types 0 and 2 and declines the
 # rest: types 1, 3 and 4 (the fragment-program microcode builders and the instancing pass), the fragment-program upload cluster, stale material
-# reads, and slot 12 without 7C58's save of r112 (codex-work/2026-11-27/job204/RESULT.md has the decline breakdown).
-jobmod_3af9ed8fe0d4_e14ff0 0x12C60
+# reads, and slot 12 without 7C58's save of r112.
+# 0x139E8 is the head between two passes of the translated object loop: PS3_NATIVE_J204_SKIP (0 off, the default; 1 on; 2 check, one call in
+# PS3_NATIVE_J204_SKIP_CHECK_EVERY) skips rejected objects natively there (natives/spu/job204_skip.inc).
+# 0x69B0 is the per-item function of the translated draw lists of object types 1 and 3: PS3_NATIVE_J204_K69B0 (0 off, the default; 1 on; 2 check,
+# one call in PS3_NATIVE_J204_K69B0_CHECK_EVERY) runs it natively (natives/spu/job204_k69B0.inc).
+jobmod_3af9ed8fe0d4_e14ff0 0x12C60 0x139E8 0x69B0
 #
 # image 223 (jobmod_d0d15ec83992_ea2a0): Edge Geometry (natives/spu/edge223_native.c; on aarch64 its x86 intrinsics
 # come from SIMDe through natives/spu/edge_simde.h, and vertex compression has its own NEON path):
@@ -19,8 +23,10 @@ jobmod_3af9ed8fe0d4_e14ff0 0x12C60
 # included by edge223_native.c; README.md there). PS3_NATIVE_EDGE_REST=0 in env.txt turns it off (2: it runs lifted, a function with channel access has no check run).
 # 0x4DF8 is the per-segment prefetch (a DMA of the segment's stream header, its decoding by the bit reader 0xE530 / 0x4030): the same generator, bit 1 of PS3_NATIVE_EDGE_REST_FN.
 # 0x9780 (the vertex output's jump on the format), 0x9950 (its float3 loop, continues at 0x98B0) and 0x41F8 (blend shapes) are the
-# GPU skinning's (PS3RECOMP_EDGE_GPUSKIN=1, natives/spu/edge223_gpu.h; codex-work/2026-12-05/edge-gpu): registered only when it is on.
-jobmod_d0d15ec83992_ea2a0 0xD0A8 0xA3C8 0xA798 0x4448 0x99E8:0x98B0 0xC7B8 0x5740 0x4DF8 0x9780 0x9950:0x98B0 0x41F8
+# GPU skinning's (PS3RECOMP_EDGE_GPUSKIN=1, natives/spu/edge223_gpu.h): registered only when it is on.
+# 0x5428 (the job's claim of its next record), 0x5FD0 (job start) and 0x61D8 (job end; back to 0x6020 when a claimed record still waits)
+# are PS3_EDGE_NATIVE_JOB's claim loop (natives/spu/edge223_loop.h): registered only when it is on.
+jobmod_d0d15ec83992_ea2a0 0xD0A8 0xA3C8 0xA798 0x4448 0x99E8:0x98B0 0xC7B8 0x5740 0x4DF8 0x9780 0x9950:0x98B0 0x41F8 0x5428 0x5FD0 0x61D8:0x6020
 #
 # image 210 (jobmod_867e5d2348b3_e2898): the culling-tree walk, worker 0x4358 (switch/natives/job210_native.c,
 # from ThiagoFraga761/infamous2-pc jobbc11_native.c, MIT; NEON float layer).

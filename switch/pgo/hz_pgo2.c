@@ -1,4 +1,4 @@
-/* fp3e pgo2: profile writer for the NON-renderer groups (SPU runtime, SPU natives, lifted SPU, lifted PPU).
+/* Profile writer for the renderer cluster (rend) and the other groups (SPU runtime, SPU natives, lifted SPU, lifted PPU).
  *
  * Same idea as hz_renderer_pgo.c (compiler-rt's own writer, bare-metal ELF, counters placed by a patched switch.ld,
  * a checkpoint from the launcher thread, fsync'd), with two differences:
@@ -32,6 +32,7 @@ int __llvm_profile_runtime;
 #define PGO2_DECL(g) \
     extern char __pgo2_##g##_data_b[], __pgo2_##g##_data_e[], __pgo2_##g##_cnts_b[], __pgo2_##g##_cnts_e[], \
                 __pgo2_##g##_names_b[], __pgo2_##g##_names_e[]
+PGO2_DECL(rend);
 PGO2_DECL(rt);
 PGO2_DECL(nat);
 PGO2_DECL(spu);
@@ -46,7 +47,7 @@ struct pgo2_group {
 };
 #define PGO2_G(g) { #g, (const __llvm_profile_data *)__pgo2_##g##_data_b, (const __llvm_profile_data *)__pgo2_##g##_data_e, \
                     __pgo2_##g##_cnts_b, __pgo2_##g##_cnts_e, __pgo2_##g##_names_b, __pgo2_##g##_names_e, 0 }
-static struct pgo2_group s_groups[] = { PGO2_G(rt), PGO2_G(nat), PGO2_G(spu), PGO2_G(ppu), PGO2_G(rest) };
+static struct pgo2_group s_groups[] = { PGO2_G(rend), PGO2_G(rt), PGO2_G(nat), PGO2_G(spu), PGO2_G(ppu), PGO2_G(rest) };
 
 typedef struct { FILE *file; uint64_t bytes; int failed; } pgo2_sink;
 

@@ -87,8 +87,10 @@ int rsx_wt_mode_init(void)
     int v = !m && ve && (ve[0] == '1' || ve[0] == '2') && !ve[1] ? ve[0] - '0' : 0;
     const char* edge = getenv("PS3_EDGE_PROBE");
     const char* edge_memo = getenv("PS3_EDGE_DEC_MEMO");
+    const char* edge_record = getenv("PS3_EDGE_RECORD");
     if (vm_base && (v || (edge && edge[0] == '1' && !edge[1]) ||
-                    (edge_memo && edge_memo[0] == '4' && !edge_memo[1])))
+                    (edge_memo && edge_memo[0] == '4' && !edge_memo[1]) ||
+                    (edge_record && (edge_record[0] == '1' || edge_record[0] == '2') && !edge_record[1])))
         s_geometry_version = (uint64_t*)calloc(WTS_PAGES, sizeof *s_geometry_version);
     if (!s_geometry_version) v = 0;
     if ((m || t) && vm_base) {

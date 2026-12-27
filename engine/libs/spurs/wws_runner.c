@@ -71,6 +71,9 @@
  *   PS3_WWS_NATIVE_SPIN=<us>        how long a pool thread or a waiter spins before it sleeps (default 10)
  *   PS3_WWS_NATIVE_WAIT=0|1         the wait hooks (default 1)
  *   PS3_WWS_NATIVE_HELP=0|1|2       waiters run queued jobs: never / only the ones they wait for (default) / any
+ *   PS3_WWS_HELP_PREV_ARRAY=0|1     default 0 = off. 1: with HELP=1, a waiter on the producer's current array (u32[mgr+0x100]) also runs a
+ *                                   queue head that is still in the other array (it was claimed before everything the waiter needs). Such a
+ *                                   head is left to an idle pool thread, and taken after all if it is still there 200 us later
  *   PS3_WWS_NATIVE_STICKY=0|1       a pool thread takes the next job of the manager it just ran first (default 1)
  *   PS3_WWS_NATIVE_READY_REUSE=0|1  reuse still-queued ready tickets for new jobs of the same manager (default 0)
  *   PS3_WWS_NATIVE_STACK_MB=<n>     pool thread stack (default 8: the Horizon layer caps thread stacks at 8 MiB)
@@ -200,6 +203,7 @@ enum {
 /* ---- configuration ----------------------------------------------------------------------------- */
 static int s_on, s_all, s_check, s_check_every, s_threads, s_wait, s_stats, s_log, s_help, s_sticky, s_heal, s_nodetect, s_stack_mb;
 static int s_collision_assist, s_service_trace;
+static int s_help_prev;
 static int s_polls, s_sweep_ms, s_late, s_watch, s_ready_reuse;
 static int s_stats_sec = 10;
 static uint64_t s_spin_ns = 10000;
@@ -273,6 +277,7 @@ static __attribute__((noinline, cold)) void cfg_init_round6(void)
     if (s_resident > RESIDENT_MAX) s_resident = RESIDENT_MAX;
     while (s_resident > 1 && (s_threads + 1) * s_resident * (s_check ? 2 : 1) > RESIDENT_CONTEXT_BUDGET) s_resident--;
     s_fast = env_int("PS3_WWS_NATIVE_FAST", 0) > 0;
+    s_help_prev = env_int("PS3_WWS_HELP_PREV_ARRAY", 0) == 1;
     s_collision_assist = s_threads>=2 && s_fast && s_sticky && s_ready_reuse &&
                          env_int("PS3_WWS_220_ASSIST",0)==1;
     s_service_trace = s_stats && env_int("PS3_WWS_220_TRACE",0)==1;
@@ -290,6 +295,9 @@ typedef struct slot_state {
     uint32_t claimed;                  /* entries [0, claimed) claimed */
     uint32_t k;                        /* entries [0, k) finished and published */
     uint8_t  done[SLOT_MAX];
+#if defined(__SWITCH__) || defined(WWS_TRACE241_TEST)
+    uint64_t stamp241;                  /* last observed prefix publication for this array */
+#endif
 } slot_state;
 
 typedef struct mgr_state {
@@ -682,6 +690,7 @@ static void token_give(uint32_t b)
 
 /* ---- statistics ------------------------------------------------------------------------------------- */
 static volatile uint64_t s_mod_jobs[256], s_mod_ns[256], s_busy_ns, s_jobs_total, s_help_jobs, s_help_ns, s_wait_ns, s_waits, s_test_help;
+static volatile uint64_t s_prev_refused, s_prev_would, s_prev_taken, s_prev_left;   /* other-array queue heads: refused, of those for a waiter on the producer's current array, run by the rule, left to an idle pool thread */
 static volatile uint64_t s_lat_ns, s_lat_n, s_lat_b[4], s_flushes;
 enum { W_TYPE, W_WAIT, W_BARRIER, W_CELL, W_RESET, W_REINIT, W_HEAL, W_SWEEP, W_CELLWID, W_N };
 static const char* const s_warn_name[W_N] = { "unknown entry type", "stalled wait", "stalled barrier",
@@ -695,6 +704,8 @@ static int warn_take(int kind)
     const long n = __atomic_add_fetch(&s_warn_n[kind], 1, __ATOMIC_RELAXED);
     return n <= 8 || n % 1000 == 0;
 }
+
+#include "wws_trace241.inc"
 
 /* ---- publishing --------------------------------------------------------------------------------- */
 typedef struct pub_arg { uint32_t quad_off, k; int marker; uint32_t marker_slot; } pub_arg;
@@ -733,6 +744,7 @@ static void advance_locked(mgr_state* m, uint32_t s)
     slot_state* ss = &m->s[s];
     uint32_t k = ss->k;
     while (k < ss->claimed && ss->done[k]) k++;
+    w241_publish(ss,k);
     if (k != ss->k) { ss->k = k; publish_k(m, s, k); }
 }
 
@@ -841,6 +853,29 @@ static int want_met_locked(const mgr_state* m)
     if (m->want_multi || m->want_below == WANT_DRAINED) return 1;
     return words_min(m->ea, m->want_slot) >= m->want_below;
 }
+static inline int producer_current_is(const mgr_state* m, uint32_t slot) { return (G32(m->ea + MGR_CUR) & 1u) == slot; }
+#define POOL_MAX 8
+static volatile uint32_t s_pool_state[POOL_MAX];    /* 0 = idle: looking for a job or asleep */
+static __thread int t_pool_self;                    /* this pool thread's index + 1; 0 = not a pool thread */
+static uint32_t s_pool_started;                     /* bit i: pool thread i runs (one that failed to start is not idle) */
+static int pool_has_idle_peer(void)
+{
+    for (int i = 0; i < s_threads && i < POOL_MAX; i++)
+        if (i + 1 != t_pool_self && (LD(s_pool_started) >> i & 1u) && !LD(s_pool_state[i])) return 1;
+    return 0;
+}
+/* Whether a waiter for array `slot`, entries below `below`, needs the queue head. A head in the other array is older than
+ * the wanted entries only while the wanted array is the producer's current one. A switch after this read, or two (ABA: the
+ * second one first drains the wanted array), can at worst make the waiter run a job it does not need: any queued job is
+ * claimed, past its barriers and safe to run on any thread. Such a head may be a long job, so while another pool thread
+ * is idle it is left to the pool (help_one bounds how long). */
+enum head_need { HEAD_NOT_NEEDED, HEAD_LEFT_TO_POOL, HEAD_NEEDED };
+static inline enum head_need waiter_needs_head(const mgr_state* m, uint32_t head_slot, uint32_t head_index, uint32_t slot, uint32_t below)
+{
+    if (head_slot == slot) return head_index < below ? HEAD_NEEDED : HEAD_NOT_NEEDED;
+    if (!s_help_prev || !producer_current_is(m, slot)) return HEAD_NOT_NEEDED;
+    return pool_has_idle_peer() ? HEAD_LEFT_TO_POOL : HEAD_NEEDED;
+}
 /* the registered waiter would run the head job of the queue (the test help_one makes) */
 static int want_can_help_locked(const mgr_state* m)
 {
@@ -848,7 +883,7 @@ static int want_can_help_locked(const mgr_state* m)
     if (m->want_multi || s_help >= 2) return 1;
     if (!s_help || m->qh == m->qt) return 0;
     const qjob* head = &m->q[m->qh & (MQ_CAP - 1)];
-    return head->slot == m->want_slot && head->index < m->want_below;
+    return waiter_needs_head(m, head->slot, head->index, m->want_slot, m->want_below) == HEAD_NEEDED;
 }
 /* the wake of a claim that queued jobs (caller holds m->lock) */
 static __attribute__((noinline)) void claim_wake(mgr_state* m)
@@ -1218,8 +1253,6 @@ static __attribute__((noinline)) int sticky_pop(mgr_state* last, qjob* q)
 }
 
 /* ---- running a job ----------------------------------------------------------------------------- */
-#define POOL_MAX 8
-static volatile uint32_t s_pool_state[POOL_MAX];
 static volatile uint64_t s_pool_since[POOL_MAX];
 #include "wws_service.inc"
 
@@ -1288,7 +1321,7 @@ static int animation_may_yield_locked(const mgr_state *last)
         return 0;
     }
     if (last->want_n && (!s_animation_queue || last->want_multi ||
-        (head->slot==last->want_slot && head->index<last->want_below))) {
+        waiter_needs_head(last,head->slot,head->index,last->want_slot,last->want_below)==HEAD_NEEDED)) {
         animation_count(&s_anim_stats.demand);
         return 0;
     }
@@ -1379,6 +1412,7 @@ static void run_one(wws_worker* w, uint32_t own_spu, mgr_state* m, const qjob* q
     /* completion: the prefix, then the dependency cells (the policy module's order), then the next
      * claim: a policy module that finishes a job claims the next entry, flushed or not (221's kick has
      * no flush of its own) */
+    w241_source((unsigned)r.module);
     job_done(m, q, r.n_deps);               /* done flag, prefix, running count, wake (PS3_WWS_NATIVE_FAST: and the claim, for a job without cells) */
     for (uint32_t d = 0; d < r.n_deps; d++) {
         const uint32_t was = wws_cell_dec(r.dep_ea[d]);
@@ -1416,6 +1450,8 @@ static void* pool_main(void* arg)
 {
     const uint32_t idx = (uint32_t)(uintptr_t)arg;
     ps3_host_place_self(PS3_PLACE_SPU);
+    t_pool_self = (int)idx + 1;
+    if (idx < POOL_MAX) __atomic_fetch_or(&s_pool_started, 1u << idx, __ATOMIC_RELAXED);
     pool_thread_init();
     wws_worker* w = wws_worker_create(idx % 6);
     mgr_state* last = NULL;
@@ -1520,8 +1556,43 @@ static void* pool_main(void* arg)
 
 /* ---- helping: a thread that waits for a manager runs its queued jobs ------------------------------- */
 static __thread wws_worker* t_helper;
-/* The waiter runs the manager's oldest queued job only if it needs it: a job of the array it waits on,
- * below the index it waits for (PS3_WWS_NATIVE_HELP=1). Any other job would only delay it: a pool thread
+/* one count per refused head and thread, not one per turn of the wait's spin */
+static __attribute__((noinline)) void other_array_refused(const mgr_state* m, uint32_t qh, uint32_t slot)
+{
+    static __thread const mgr_state* t_mgr;
+    static __thread uint32_t t_qh;
+    if (t_mgr == m && t_qh == qh) return;
+    t_mgr = m; t_qh = qh;
+    __atomic_add_fetch(&s_prev_refused, 1, __ATOMIC_RELAXED);
+    if (producer_current_is(m, slot)) __atomic_add_fetch(&s_prev_would, 1, __ATOMIC_RELAXED);
+}
+/* A head left to an idle pool thread and still there PREV_GRACE_NS later is taken by the waiter: its next look comes within
+ * WAIT_BOUND_NS, so an idle thread that never takes the head cannot bring the long sleep back. */
+#define PREV_GRACE_NS 200000
+static __attribute__((noinline)) int left_to_pool_expired(const mgr_state* m, uint32_t qh)
+{
+    static __thread const mgr_state* t_mgr;
+    static __thread uint32_t t_qh;
+    static __thread uint64_t t_since;
+    const uint64_t now = wws_ns();
+    if (t_mgr == m && t_qh == qh) return now - t_since >= PREV_GRACE_NS;
+    t_mgr = m; t_qh = qh; t_since = now;
+    __atomic_add_fetch(&s_prev_left, 1, __ATOMIC_RELAXED);
+    return 0;
+}
+static int help_takes_head(const mgr_state* m, uint32_t qh, uint32_t head_slot, uint32_t head_index, uint32_t slot, uint32_t below)
+{
+    const enum head_need need = waiter_needs_head(m, head_slot, head_index, slot, below);
+    if (need == HEAD_LEFT_TO_POOL) return left_to_pool_expired(m, qh);
+    if (need == HEAD_NOT_NEEDED && head_slot != slot) other_array_refused(m, qh, slot);
+    return need == HEAD_NEEDED;
+}
+void wws_runner_prev_stats(uint64_t out[4])
+{
+    out[0] = LD(s_prev_refused); out[1] = LD(s_prev_would); out[2] = LD(s_prev_taken); out[3] = LD(s_prev_left);
+}
+/* The waiter runs the manager's oldest queued job only if it needs it (waiter_needs_head, PS3_WWS_NATIVE_HELP=1):
+ * a job of the array it waits on below the index it waits for, or with PS3_WWS_HELP_PREV_ARRAY an older array's. Any other job would only delay it: a pool thread
  * runs it. The queue is in claim order, so its head is the lowest such index. The look at the queue is without the
  * lock first (head and tail only change under it; a stale look skips one turn or takes the lock for nothing, and the
  * locked test below still decides). */
@@ -1534,7 +1605,8 @@ static int help_one(mgr_state* m, uint32_t slot, uint32_t below)
         if (qh == qt) return 0;
         if (!any) {
             const qjob* h = &m->q[qh & (MQ_CAP - 1)];
-            if (__atomic_load_n(&h->slot, __ATOMIC_RELAXED) != slot || __atomic_load_n(&h->index, __ATOMIC_RELAXED) >= below) return 0;
+            const uint32_t head_slot = __atomic_load_n(&h->slot, __ATOMIC_RELAXED);
+            if (!help_takes_head(m, qh, head_slot, __atomic_load_n(&h->index, __ATOMIC_RELAXED), slot, below)) return 0;
         }
     }
     qjob q;
@@ -1542,17 +1614,20 @@ static int help_one(mgr_state* m, uint32_t slot, uint32_t below)
     wws_mutex_lock(&m->lock);
     if (m->qh != m->qt) {
         const qjob* h = &m->q[m->qh & (MQ_CAP - 1)];
-        if (any || (h->slot == slot && h->index < below)) got = mq_pop_locked(m, &q);
-        if (got && s_animation_assist && q.module==ANIMATION_MODULE)
+        if (any || help_takes_head(m, m->qh, h->slot, h->index, slot, below)) got = mq_pop_locked(m, &q);
+        if (got && s_animation_assist && q.module==ANIMATION_MODULE && (any || q.slot==slot))
             animation_request_locked(m,slot,below);
     }
     wws_mutex_unlock(&m->lock);
     if (!got) return 0;
+    if (!any && q.slot != slot) __atomic_add_fetch(&s_prev_taken, 1, __ATOMIC_RELAXED);
+    w241_phase(W241_HELP,(unsigned)q.module);
     if (!t_helper) t_helper = wws_worker_create(5);
     const uint64_t t0 = s_stats ? wws_ns() : 0;
     run_one(worker_for(&t_resident, t_helper, q.module, 5), 5, m, &q, HELPER_PATH);
     if (s_stats) __atomic_add_fetch(&s_help_ns, wws_ns() - t0, __ATOMIC_RELAXED);
     __atomic_add_fetch(&s_help_jobs, 1, __ATOMIC_RELAXED);
+    w241_phase(W241_CTRL,0);
     return 1;
 }
 
@@ -1662,7 +1737,9 @@ static int heal(mgr_state* m, const char* where, uint32_t a, uint32_t b, uint64_
 
 /* the waiter's sleep on the manager's publish event. PS3_WWS_NATIVE_FAST also counts the sleeps that lasted as long as the bound (a
  * publish bumps the sequence even when it wakes nobody, so the sequence cannot tell a timeout from a wake). */
+#ifndef WAIT_BOUND_NS                    /* tests raise it so that a lost wake shows */
 #define WAIT_BOUND_NS 200000
+#endif
 #define WAIT_TIMEOUT_MIN_NS (WAIT_BOUND_NS / 10 * 9)
 static __attribute__((noinline)) void bounded_sleep(mgr_state* m, uint32_t seen)
 {
@@ -1678,6 +1755,8 @@ static __attribute__((noinline)) void bounded_sleep(mgr_state* m, uint32_t seen)
 static void wait_until(mgr_state* m, wait_pred p, uint32_t a, uint32_t b)
 {
     if (p(m, a, b)) return;
+    const int tracked=w241_enabled && w241_begin(m,p==pred_token?W241_TOKEN:W241_ARRAY,a,
+                                                  G8(arr_hdr(m->ea,a)+ARR_SEQ));
     const uint64_t t0 = s_stats ? wws_ns() : 0;
     const uint64_t w0 = wws_ms();
     uint64_t next_warn = 2000, next_heal = 1000;
@@ -1693,7 +1772,9 @@ static void wait_until(mgr_state* m, wait_pred p, uint32_t a, uint32_t b)
             if (!spin_t0) spin_t0 = wws_ns();
             if (wws_ns() - spin_t0 < s_spin_ns) { wws_relax(); continue; }
         }
+        if (tracked) w241_phase(W241_SLEEP,0);
         bounded_sleep(m, seen);
+        if (tracked) w241_phase(W241_CTRL,0);
         if (p(m, a, b)) break;
         claim(m);
         const uint64_t waited = wws_ms() - w0;
@@ -1707,6 +1788,7 @@ static void wait_until(mgr_state* m, wait_pred p, uint32_t a, uint32_t b)
         }
     }
     want_release(m);
+    w241_end(tracked,1,tracked && p==pred_drained?words_min(m->ea,a):b);
     if (s_stats) { __atomic_add_fetch(&s_wait_ns, wws_ns() - t0, __ATOMIC_RELAXED); __atomic_add_fetch(&s_waits, 1, __ATOMIC_RELAXED); }
 }
 
@@ -2055,9 +2137,11 @@ static void hook_flush(ppu_context* ctx, ppu_hook_body body)
             return;
         }
     }
+    const int tracked=w241_begin(m,W241_FLUSH,0,0);
     pool_start();
     claim(m);
     ready_owned_check(m, "flush");
+    w241_end(tracked,1,0);
     __atomic_add_fetch(&s_flushes, 1, __ATOMIC_RELAXED);
     if (ctx->thread_id == 1) stats_tick();      /* the main thread's flushes keep the 10 s clock (one clock read each) */
     ctx->gpr[3] = 0;                   /* CELL_OK */
@@ -2183,7 +2267,9 @@ static void poll_pass_note(uint32_t tok, int done)
 static void poll_wait(mgr_state* m, uint32_t seen)
 {
     const uint64_t t0 = s_stats ? wws_ns() : 0;
+    w241_phase(W241_SLEEP,0);
     wws_event_wait(&m->pub, seen, (int64_t)s_poll_wait_ns);
+    w241_phase(W241_CTRL,0);
     __atomic_add_fetch(&s_pw_waits, 1, __ATOMIC_RELAXED);
     __atomic_add_fetch(wws_event_seen(&m->pub) != seen ? &s_pw_woken : &s_pw_timeout, 1, __ATOMIC_RELAXED);
     if (s_stats) __atomic_add_fetch(&s_pw_ns, wws_ns() - t0, __ATOMIC_RELAXED);
@@ -2208,6 +2294,7 @@ static int token_test_core(mgr_state* m, uint32_t ea, uint32_t tok, uint32_t lr,
     if (s < 0) { tt_done(tok); return 1; }
     const uint32_t t = G16(tok + 2);
     if (words_min(ea, (uint32_t)s) >= t) { tt_done(tok); return 1; }
+    const int tracked=w241_enabled && w241_begin(m,W241_POLL,(unsigned)s,G8(tok+1));
     if (!gated) claim(m);
     else {
         const uint64_t now = wws_ns();
@@ -2237,6 +2324,7 @@ static int token_test_core(mgr_state* m, uint32_t ea, uint32_t tok, uint32_t lr,
             heal(m, "a polled token test", (uint32_t)s, t, now - since);
         }
     }
+    w241_end(tracked,done,t);
     return done;
 }
 static void hook_token_test(ppu_context* ctx, ppu_hook_body body)
@@ -2439,6 +2527,7 @@ void wws_runner_install(void)
     cfg_init();
     cfg_init_round6();
     if (!s_on) return;
+    w241_configure(getenv("PS3_HZ_TRACE241"));
     animation_turn_configure(s_ready_reuse,s_help);
     if (!ppu_hook_exists(HOOK_FLUSH)) {
         fprintf(stderr, "[wws] PS3_WWS_NATIVE: no hook slot at 0x%08X (lift with switch/hooks-switch.txt): native runner off\n", HOOK_FLUSH);

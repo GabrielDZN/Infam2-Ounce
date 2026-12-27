@@ -2,6 +2,52 @@
  * normal batch submissions. Never replace an image while it is in flight. */
 static vk_image pause_color;
 static int pause_copy_disabled;
+static int pause_transfer = -1;
+
+static int vk_pause_transfer_enabled(void)
+{
+    if (pause_transfer < 0) {
+        const char *setting = getenv("HZ_PAUSE_TRANSFER");
+        pause_transfer = setting && !strcmp(setting, "1");
+    }
+    return pause_transfer;
+}
+
+/* The two images are distinct. Order both against the preceding batch in
+ * one dependency, with the same scope as the two vk_barrier_image calls. */
+static void vk_pause_pair_barrier(VkImage first, VkImage second, int fresh_second)
+{
+    const VkImageMemoryBarrier color = {
+        .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER,
+        .srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT,
+        .dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT,
+        .oldLayout = VK_IMAGE_LAYOUT_GENERAL, .newLayout = VK_IMAGE_LAYOUT_GENERAL,
+        .srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED, .dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED,
+        .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS },
+    };
+    VkImageMemoryBarrier pair[2] = { color, color };
+    pair[0].image = first;
+    pair[1].image = second;
+    if (fresh_second) pair[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    pvkCmdPipelineBarrier(s_vk.cmd, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT,
+                          VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, NULL, 0, NULL, 2, pair);
+}
+
+static void vk_pause_copy_color(VkImage src, VkImage dst, u32 width, u32 height)
+{
+    const VkImageSubresourceLayers color = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+    const VkImageCopy copy = { .srcSubresource = color, .dstSubresource = color,
+                               .extent = { width, height, 1 } };
+    pvkCmdCopyImage(s_vk.cmd, src, VK_IMAGE_LAYOUT_GENERAL, dst, VK_IMAGE_LAYOUT_GENERAL, 1, &copy);
+}
+
+static int vk_pause_exact_display(const vk_eng_obj *o, const vk_image *di, u32 width, u32 height)
+{
+    return hz_pause_epoch() && vk_pause_transfer_enabled() && !s_input_pass_active &&
+           o->im.img && di->img && o->im.img != di->img && width && height &&
+           o->fmt == VK_FORMAT_R8G8B8A8_UNORM && di->fmt == o->fmt &&
+           o->w == width && o->h == height && di->w == width && di->h == height;
+}
 
 static int vk_pause_scene_copy(void *user, u32 surface, int restore)
 {
@@ -23,11 +69,13 @@ static int vk_pause_scene_copy(void *user, u32 surface, int restore)
         VK_LOG("[pause-scene] allocation failed, keeping full draws\n");
         return 0;
     }
-    vk_barrier_image(o->im.img,color,VK_IMAGE_LAYOUT_GENERAL);
-    vk_barrier_image(pause_color.img,color,fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL);
-    VkImageCopy copy={.srcSubresource={color,0,0,1},.dstSubresource={color,0,0,1},.extent={o->w,o->h,1}};
-    pvkCmdCopyImage(s_vk.cmd,restore ? pause_color.img : o->im.img,VK_IMAGE_LAYOUT_GENERAL,
-                    restore ? o->im.img : pause_color.img,VK_IMAGE_LAYOUT_GENERAL,1,&copy);
+    if (vk_pause_transfer_enabled()) vk_pause_pair_barrier(o->im.img, pause_color.img, fresh);
+    else {
+        vk_barrier_image(o->im.img,color,VK_IMAGE_LAYOUT_GENERAL);
+        vk_barrier_image(pause_color.img,color,fresh ? VK_IMAGE_LAYOUT_UNDEFINED : VK_IMAGE_LAYOUT_GENERAL);
+    }
+    vk_pause_copy_color(restore ? pause_color.img : o->im.img,
+                        restore ? o->im.img : pause_color.img, o->w, o->h);
     vk_barrier_image(o->im.img,color,VK_IMAGE_LAYOUT_GENERAL);
     return 1;
 }
@@ -50,7 +98,9 @@ static void vk_menu_sample(const vk_eng_obj *o)
     if (!hz_menu_enabled || !hz_input_paused() || s_fif!=2 || s_batch.on<=0 ||
         menu_disabled || menu_logged>=MENU_LOG_LIMIT || s_input_pass_active) return;
     const int active=hz_menu_active();
-    if (!active && !hz_pause_epoch()) return;
+    /* No idle readback in transfer mode. The first active sample after a
+     * gap is a new baseline, never a comparison against an old menu row. */
+    if (!active && (!hz_pause_epoch() || vk_pause_transfer_enabled())) return;
     if (o->w<128 || o->h<MENU_BANDS || o->h>MENU_MAX_H || o->fmt!=VK_FORMAT_R8G8B8A8_UNORM) return;
     menu_sample *m=&menu_samples[s_fif_cur];
     if (m->pending) return;
@@ -120,5 +170,6 @@ static void vk_pause_scene_release(void)
     for (unsigned i=0;i<VK_FIF_MAX;i++) vk_destroy_idle_buffer(&menu_samples[i].staging);
     memset(menu_samples,0,sizeof menu_samples);
     pause_copy_disabled=menu_disabled=0;
+    pause_transfer=-1;
     menu_logged=menu_last_frame=0;
 }

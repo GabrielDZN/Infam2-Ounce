@@ -16,6 +16,8 @@
 #ifndef SPU_EDGE_GPU_H
 #define SPU_EDGE_GPU_H
 #include <stdint.h>
+#include "spu_edge_record.h"
+#include "spu_edge_idx.h"   /* PS3_EDGE_IDX_GPU: resident index lists */
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -42,6 +44,34 @@ uint8_t* spu_egpu_alloc(uint32_t bytes, uint32_t* word_off, uint32_t* gen);
 /* An accepted split upload has the same writer pin as spu_egpu_alloc.
  * The ordinary contiguous path owns declines, including cache contention. */
 int spu_egpu_resident_enabled(void);
+
+/* Decoded vertex streams that are already resident. The decoder's inputs name
+ * them: the key is its parameters plus the live vertex count, and the compressed
+ * records are compared byte for byte, so a hit proves the decoded bytes. */
+enum { SPU_EGPU_PREDEC_OUTPUTS = 3 };
+typedef struct {
+    uint32_t count, tangents, shift, csr, offset[4], live;
+} spu_egpu_predec_key;
+enum { SPU_EGPU_PREDEC_OFF, SPU_EGPU_PREDEC_ABSENT, SPU_EGPU_PREDEC_MISMATCH, SPU_EGPU_PREDEC_BUSY, SPU_EGPU_PREDEC_HIT };
+typedef struct {
+    const uint8_t *data;      /* the pinned resident slot's streams; NULL = no hit */
+    uint64_t binding;
+    unsigned set, slot;
+    uint32_t outputs;         /* 2 or 3 decoded streams */
+    uint32_t field[SPU_EGPU_PREDEC_OUTPUTS];   /* the item header field (8..12) holding each decoded stream */
+    uint32_t at[SPU_EGPU_PREDEC_OUTPUTS];      /* its byte offset inside data */
+    uint8_t tail[SPU_EGPU_PREDEC_OUTPUTS][16]; /* the decoder's lane `live` of each stream (only read when count > live) */
+} spu_egpu_predec_hit;
+/* What a published item tells the store about its decoder: copies of the compressed inputs
+ * (9 and 3 bytes a vertex) and, per decoded stream, its header field and lane `live`. */
+typedef struct {
+    spu_egpu_predec_key key;
+    const uint8_t *records, *tangents;
+    uint32_t outputs;
+    uint32_t field[SPU_EGPU_PREDEC_OUTPUTS];
+    const uint8_t *lane[SPU_EGPU_PREDEC_OUTPUTS];
+} spu_egpu_predec_note;
+
 /* An exact, read-only borrow of live streams in the resident CPU mirror.
  * The owner retains per-item palette and suffix bytes until release. */
 typedef struct {
@@ -53,7 +83,18 @@ typedef struct {
      * Zero revisions denote sets we could not examine. */
     uint32_t mask, live, rows, directions, attributes, bucket;
     uint64_t rejected[4]; /* two primary sets, two large-mesh overflow sets */
+    const spu_egpu_predec_note *note; /* read by the store that publishes this item; the owner sets it */
 } spu_egpu_snapshot;
+int spu_egpu_predec_enabled(void);
+/* 1 while the pinned streams belong to the cache binding that is live now; 0 once a ring change has replaced the cache */
+int spu_egpu_predec_hit_current(const spu_egpu_predec_hit *);
+int spu_egpu_snapshot_current(const spu_egpu_snapshot *);
+int spu_egpu_predec_lookup(spu_egpu_predec_hit *, const spu_egpu_predec_key *, const uint8_t *records, const uint8_t *tangents);
+void spu_egpu_predec_release(spu_egpu_predec_hit *);
+/* Turn a pinned hit into the item's snapshot. Every stream the decoder did not make is compared with the
+ * resident one; `fields` names the header field of each decoded stream. 0 = refused (the hit stays pinned). */
+int spu_egpu_predec_adopt(spu_egpu_snapshot *, spu_egpu_predec_hit *, const uint32_t *, uint32_t,
+                          const uint8_t *const [20], const uint32_t fields[SPU_EGPU_PREDEC_OUTPUTS]);
 int spu_egpu_snapshot_take(spu_egpu_snapshot *, const uint32_t *, uint32_t, const uint8_t *const [20]);
 int spu_egpu_snapshot_store(const spu_egpu_snapshot *, const uint32_t *, uint32_t, const uint8_t *const [20],
                             uint32_t *, uint32_t *);
@@ -65,6 +106,14 @@ int spu_egpu_store_resident(const uint32_t *layout, uint32_t live,
                             const uint8_t *const inputs[20], uint32_t *word_off, uint32_t *gen);
 void spu_egpu_unpack_resident(uint32_t *h, const uint8_t *ring, uint32_t base,
                              uint8_t *copy, uint32_t live);
+/* A commit reads no clock but the PUT sampler's unless the thread attached a probe; cpu_clock is read at the lock boundaries only. */
+typedef struct {
+    uint64_t (*cpu_clock)(void);
+    uint64_t wait_wall, wait_cpu, hold_wall, hold_cpu;
+    uint64_t cells_wall, overwrite_wall, tag_wall, insert_wall, bounds_wall, invalidate_wall, after_wall;
+    uint64_t commits, overwrites, overwrite_hits, cell_skips, staged;
+} spu_egpu_commit_probe;
+void spu_egpu_attach_commit_probe(spu_egpu_commit_probe* probe);
 /* the item goes into the table (seq is assigned and returned in it); 0 = not published (its region is full or gone) */
 int spu_egpu_publish(spu_egpu_item* it);
 int spu_egpu_put_batch(void);
@@ -99,6 +148,22 @@ uint8_t* spu_egpu_ring(void);
 void spu_egpu_frame(void);                               /* a new renderer frame: after the wait for the frame R - 2 back */
 uint32_t spu_egpu_gen(void);
 
+/* How an item reaches the table (PS3_EDGE_PUB_APPEND, read when the ring is set):
+ *   LOCKED  the table is one sorted array per frame region behind a mutex; every publish, revoke and lookup takes it (default).
+ *   APPEND  a publish appends a record to a lock-free table (page buckets of per-region record arenas) with a release store; a
+ *           revoke or a lookup walks the buckets its range can touch. No mutex, no shared read-modify-write beyond the stamp
+ *           counter, the bucket head and the region's block cursor; counters and writer pins are per thread. The frame turnover
+ *           waits for writer pins only, never for a lookup or a revoke (it retires the region's arena and hands out a clean one).
+ *   CHECK   the locked table stays authoritative and the append table is kept beside it; every lookup, revoke and bounds query is
+ *           answered by both and compared (a difference is logged and counted). For tests and replays. */
+enum { SPU_EGPU_PUB_LOCKED = 0, SPU_EGPU_PUB_APPEND = 1, SPU_EGPU_PUB_CHECK = 2 };
+int spu_egpu_publish_mode(void);
+const char* spu_egpu_publish_mode_name(void);
+/* The differences found so far between the two tables in CHECK mode (0 in every other mode). */
+unsigned long long spu_egpu_check_mismatches(void);
+/* APPEND mode counts per thread: this adds every thread's counts to g_spu_egpu_stats (call before reading it; idempotent). */
+void spu_egpu_fold_stats(void);
+
 /* counters (the native's report and the backend's) */
 typedef struct {
     unsigned long long published, no_room, table_full, revoked, finds, found, stale_stamp, too_old, taken_slots, jobs,
@@ -106,10 +171,34 @@ typedef struct {
     unsigned long long blend_deferred, blend_published, blend_vertices, blend_bytes;
     unsigned long long blend_no_room, blend_materialized, blend_put_cpu;
     unsigned long long overwritten;   /* items a later PUT overwrote (spu_egpu_revoke_range) */
+    unsigned long long predec_lookups, predec_hits, predec_absent, predec_mismatch, predec_busy, predec_bounds,
+        predec_attached, predec_attach_declined, predec_adopted, predec_adopt_refused, predec_adopt_busy;
+    /* the Edge native's per-item counts (natives/spu/edge223_gpu.h), kept here so APPEND mode counts them per thread:
+     * its PUTs that carry vertexes, the binding PUT's kind (whole / head / late), and the items it published */
+    unsigned long long native_puts, native_bind_whole, native_bind_head, native_bind_late, native_published;
 } spu_egpu_stats;
 extern spu_egpu_stats g_spu_egpu_stats;
-#define SPU_EGPU_ADD(field, n) __atomic_fetch_add(&g_spu_egpu_stats.field, (n), __ATOMIC_RELAXED)
+/* In APPEND mode each thread owns a block of the counters (no shared read-modify-write per event); g_spu_egpu_stats is the sum
+ * after spu_egpu_fold_stats. In the other modes SPU_EGPU_ADD is spu_egpu_counter_add on g_spu_egpu_stats (one relaxed atomic add,
+ * or a per-thread batched add while PS3_EDGE_RECORD is on). */
+extern int g_spu_egpu_thread_stats;
+extern __thread spu_egpu_stats* t_spu_egpu_stats;
+spu_egpu_stats* spu_egpu_thread_stats_register(void);
+static inline spu_egpu_stats* spu_egpu_thread_stats(void)
+{
+    if (!__atomic_load_n(&g_spu_egpu_thread_stats, __ATOMIC_RELAXED)) return (spu_egpu_stats*)0;
+    spu_egpu_stats* const own = t_spu_egpu_stats;
+    return own ? own : spu_egpu_thread_stats_register();
+}
+#define SPU_EGPU_ADD(field, n)                                                                                 \
+    do {                                                                                                       \
+        spu_egpu_stats* const thread_block_ = spu_egpu_thread_stats();                                         \
+        if (thread_block_) __atomic_store_n(&thread_block_->field, thread_block_->field + (n), __ATOMIC_RELAXED); \
+        else SPU_EGPU_COUNT(&g_spu_egpu_stats.field, (n));                                                     \
+    } while (0)
 void spu_egpu_report(void);
+/* Printed by spu_egpu_report after the store's own lines, so a native's counters ride the periodic report */
+void spu_egpu_set_report_hook(void (*hook)(void));
 
 #ifdef __cplusplus
 }

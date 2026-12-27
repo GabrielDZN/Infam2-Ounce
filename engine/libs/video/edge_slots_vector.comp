@@ -11,7 +11,7 @@ spirv_execution_mode(extensions = ["SPV_KHR_float_controls"], capabilities = [44
 layout(local_size_x = 64) in;
 // the ring: item headers and their inputs (LS byte order). An item header: 32 words. [0] fmt (1, 2), [1] multi | renorm << 1 |
 // r105 << 2 | nst << 4, [2] n4, [3] nn, [4] n8, [5] output vertexes, [6] palette (word offset), [7] bone bytes (byte offset),
-// [8..12] input streams (word offsets: pos, st0, st1, st2, s60), [13] unused, [14..16] the stream behind U0..U2 (0..4; ~0 = the
+// [8..12] input streams (word offsets: pos, st0, st1, st2, s60), [13] POOL_MAGIC when [6] is a pooled palette descriptor (see palRow), else unused, [14..16] the stream behind U0..U2 (0..4; ~0 = the
 // static copy), [17..19] the static copies (word offsets), [20..23] scale, [24..27] bias. Offsets are from the ring's start.
 layout(std430, binding = 0) readonly restrict buffer Ring { uint blob[]; };
 // a job: 8 words. [0] item header (word offset in the ring), [1] first vertex, [2] vertexes, [3] arena byte offset of the first
@@ -94,6 +94,31 @@ uint pack3(uvec4 v, uint j)
     return (c[2] & 0xFFC00000u) | ((c[1] >> 21) << 11) | (c[0] >> 21);
 }
 
+// A pooled palette (PS3_EDGE_BONES_GPU): word 13 of the item header is POOL_MAGIC and word [6] names a 32-byte descriptor in place of
+// the palette: [0] magic, [1] matrices of run 0, [2] its ring word offset, [3] matrices of run 1, [4] its ring word offset, [5..7] the
+// rest translation of rows 0..2 (host-order float bits). The runs hold the guest matrices as the bone job left them, 12 words each;
+// the palette matrix is the run's matrix with word 3 of each row replaced by fs(word, rest) (0x5490's loop: round toward zero, a
+// denormal or zero operand or result is +0) and its 3x3 part repacked by the job (palette[row][column] = run[column][(column + row)
+// % 3]), so the shader computes it per fetch instead of the CPU storing it per segment. A palette index past both runs is never
+// fetched: the item is only pooled when no vertex weighs such a bone.
+const uint POOL_MAGIC = 0x424E4731u;
+uint flushed(uint u) { return (u & 0x7F800000u) == 0u ? 0u : u; }
+uint restSubtract(uint translation, uint rest)
+{
+    precise float difference = F(flushed(translation)) - F(flushed(rest));
+    return flushed(U(difference));
+}
+uvec4 palRow(uint pal, bool pooled, uint index, uint x)
+{
+    if (!pooled) return ldq(pal + 12u * index + 4u * x);
+    const uint firstRunMatrices = blob[pal + 1u];
+    index = min(index, firstRunMatrices + blob[pal + 3u] - 1u);   // only a padding vertex weighs a bone past the runs: keep its fetch inside them
+    const uint matrixWord = index < firstRunMatrices ? blob[pal + 2u] + 12u * index
+                                                    : blob[pal + 4u] + 12u * (index - firstRunMatrices);
+    return uvec4(ld(matrixWord + (0u + x) % 3u), ld(matrixWord + 4u + (1u + x) % 3u), ld(matrixWord + 8u + (2u + x) % 3u),
+                 restSubtract(ld(matrixWord + 4u * x + 3u), blob[pal + 5u + x]));
+}
+
 uvec4 s[5];   // the vertex's streams: 0 pos, 1..3 st, 4 s60 (eg_vertex)
 
 void skin(uint j, uint v)
@@ -109,19 +134,18 @@ void skin(uint j, uint v)
     }
     if (v < n4) {
         const uint pal = blob[j + 6u];
+        const bool pooled = blob[j + 13u] == POOL_MAGIC;
         uvec4 q[3];
         if (multi) {
             const uint bb = blob[j + 7u] + 8u * v;
             const uvec4 w = uvec4(byte_at(bb), byte_at(bb + 2u), byte_at(bb + 4u), byte_at(bb + 6u));
-            const uvec4 address = pal + 12u * uvec4(byte_at(bb + 1u), byte_at(bb + 3u),
-                                                     byte_at(bb + 5u), byte_at(bb + 7u));
+            const uvec4 index = uvec4(byte_at(bb + 1u), byte_at(bb + 3u), byte_at(bb + 5u), byte_at(bb + 7u));
             const uvec4 weight = uvec4(wt(w.x), wt(w.y), wt(w.z), wt(w.w));
             for (uint x = 0u; x < 3u; x++) {
-                const uint offset = 4u * x;
-                const uvec4 m0 = w.x != 0u ? ldq(address.x + offset) : uvec4(0u);
-                const uvec4 m1 = w.y != 0u ? ldq(address.y + offset) : uvec4(0u);
-                const uvec4 m2 = w.z != 0u ? ldq(address.z + offset) : uvec4(0u);
-                const uvec4 m3 = w.w != 0u ? ldq(address.w + offset) : uvec4(0u);
+                const uvec4 m0 = w.x != 0u ? palRow(pal, pooled, index.x, x) : uvec4(0u);
+                const uvec4 m1 = w.y != 0u ? palRow(pal, pooled, index.y, x) : uvec4(0u);
+                const uvec4 m2 = w.z != 0u ? palRow(pal, pooled, index.z, x) : uvec4(0u);
+                const uvec4 m3 = w.w != 0u ? palRow(pal, pooled, index.w, x) : uvec4(0u);
                 uvec4 acc = fm4(weight.xxxx, m0);
                 acc = fma4(weight.yyyy, m1, acc);
                 acc = fma4(weight.zzzz, m2, acc);
@@ -129,7 +153,7 @@ void skin(uint j, uint v)
             }
         } else {
             const uint ix = byte_at(blob[j + 7u] + v);
-            for (int x = 0; x < 3; x++) q[x] = ldq(pal + 12u * ix + 4u * uint(x));
+            for (uint x = 0u; x < 3u; x++) q[x] = palRow(pal, pooled, ix, x);
         }
         uvec4 A = q[0], B = q[1], C = q[2];
         const uvec4 T = uvec4(A.w, B.w, C.w, 0u);
@@ -227,6 +251,38 @@ void expandAux(uint base, uint i, uint row)
     dst[o] = value.x; dst[o+1u] = value.y; dst[o+2u] = value.z; dst[o+3u] = value.w;
 }
 
+// BEGIN_INTERLEAVED
+// The host bounds the job and arena ranges. Interleaved records occupy
+// Jobs directly, with an absolute word offset independent of the skin ABI.
+void expandInterleaved(uint jb, uint i)
+{
+    const uint pitch = job[jb + 1u], shape = job[jb + 4u];
+    const uint stride = shape & 255u;
+    if (pitch == 0u || pitch > 16u || stride < 32u || stride > 96u || (stride & 15u) != 0u) return;
+    const uint source = job[jb + 5u] + i * pitch;
+    const uint row = (job[jb + 3u] + i * stride) >> 2u;
+    const uint offsets = job[jb + 7u];
+    for (uint slot = 0u; slot < (stride >> 4u); ++slot) {
+        const uint shift = slot * 4u;
+        const uint tag = (shape >> (8u + shift)) & 15u;
+        const uint offset = (offsets >> shift) & 15u;
+        if (tag == 0u || tag == 6u || tag > 13u) return;
+        const uint words = tag >= 11u ? tag - 9u :
+            (tag == 2u || tag == 7u || tag == 10u) ? 2u : 1u;
+        if (offset + words > pitch) return;
+        // The last attribute can end at the last word of the descriptor.
+        const uint at = source + offset;
+        uvec4 raw = uvec4(job[at], 0u, 0u, 0u);
+        if (words > 1u) raw.y = job[at + 1u];
+        if (words > 2u) raw.z = job[at + 2u];
+        if (words > 3u) raw.w = job[at + 3u];
+        const uvec4 value = unpackAttribute(tag, raw);
+        const uint outWord = row + 4u * slot;
+        dst[outWord] = value.x; dst[outWord+1u] = value.y;
+        dst[outWord+2u] = value.z; dst[outWord+3u] = value.w;
+    }
+}
+
 void main()
 {
     const uint g = pc.first_group + gl_WorkGroupID.x;
@@ -242,6 +298,7 @@ void main()
         i = grp[g*2u+1u] + gl_LocalInvocationID.x;
     }
     if (i >= job[jb + 2u]) return;
+    if (job[jb] == 0xffffffffu) { expandInterleaved(jb, i); return; }
     const uint j = job[jb], v = job[jb + 1u] + i;
     skin(j, v);
     // For a verified position along the normal, reuse the normal just computed.
