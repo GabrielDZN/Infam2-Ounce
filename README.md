@@ -39,6 +39,20 @@ on a Switch 2 in handheld mode with the settings this repository ships:
 The game is CPU-bound on Switch 2 in busy scenes: all six cores are busy and the GPU is idle for half of each
 frame, so resolution has little effect on the frame rate. Frame pacing in busy scenes is uneven.
 
+## Disc copies
+
+This branch also builds from a **disc copy**, without RPCS3: BCUS98125 (USA), BCES01143, BCES01144, BCES01229,
+BCAS20181. The copy must be decrypted (a folder that holds `PS3_GAME`). In the steps below use
+
+```bash
+python switch2/tools/prepare_disc.py --game "<the folder that holds PS3_GAME>"     # instead of prepare_psn.py
+switch2/scripts/sdcard.sh <card root> --game "<the folder that holds PS3_GAME>"    # no --rpcs3
+```
+
+`prepare_disc.py` gets the 1.04 update and the three firmware modules from Sony's servers (about 440 MB) and checks
+them. For the Brazilian dub and text set `PS3_LANG=pt-br` in `env.txt`.
+**Not run on a console yet.**
+
 ## What you need
 
 | | |
