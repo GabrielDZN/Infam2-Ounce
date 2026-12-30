@@ -1,0 +1,234 @@
+/* The menu before the game starts (Switch 2 port, 2026-12-30). Portuguese, on libnx's text console.
+ *
+ * Everything it sets is an env.txt line, so the file, this menu and the in-game one (L+R+ZL+ZR) always agree. A choice
+ * whose value is NULL removes the line (the port's default). HZ_LAUNCHER=0: no menu. It starts the game by itself after
+ * HZ_LAUNCHER_SECONDS (10) when no button is pressed.
+ *
+ * HZ_OPT=<0|1|2>: the optimisations of the Switch 1 checkpoint 286, most of which are off unless asked for:
+ * 0 = none, 1 = the CPU natives that check themselves, 2 = everything of its test profile that this port can use.
+ * They are applied under env.txt (a line there wins), in the constructor that reads it: a few are read before main(),
+ * so a level changed in the menu is complete from the next start on. */
+#include <hz_launcher.h>
+#include <hz_menu.h>
+#include <switch.h>
+#include <stdarg.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+#define ENV_FILE HZ_ENV_FILE
+
+typedef struct { const char *key, *value; } hz_pair;
+#include "hz_launcher_opt.inc"
+
+typedef struct { const char *label, *value; } choice;
+typedef struct {
+    const char *label, *key;
+    const choice *choices;
+    int count, def;
+    const char *hint;
+} item;
+
+static const choice c_voice[] = {{"Do console", NULL}, {"Portugues (Brasil)", "brazilian"}, {"Ingles", "english"},
+    {"Espanhol (latino)", "latino"}, {"Espanhol (Espanha)", "spanish"}, {"Frances", "french"}, {"Italiano", "italian"},
+    {"Alemao", "german"}, {"Portugues (Portugal)", "portuguese"}, {"Japones", "japanese"}};
+static const choice c_cap[] = {{"30", "30"}, {"40", "40"}, {"60", "60"}, {"Sem limite", "0"}};
+static const choice c_onoff[] = {{"Desligado", "0"}, {"Ligado", "1"}};
+static const choice c_rumble[] = {{"Desligada", "0"}, {"Fraca", "50"}, {"Normal", "100"}, {"Forte", "150"}};
+static const choice c_opt[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}};
+static const choice c_peds[] = {{"100%", NULL}, {"75%", "0.75"}, {"50%", "0.5"}, {"25%", "0.25"}};
+static const choice c_cars[] = {{"100%", NULL}, {"50%", "0.5"}, {"Sem carros", "0"}};
+static const choice c_detail[] = {{"Nenhuma", "0"}, {"Leve", "2"}, {"Media (padrao)", "3"}, {"Alta", "5"}, {"Muito alta", "8"}};
+static const choice c_shadow[] = {{"1 nivel (padrao)", "1"}, {"2 niveis", "2"}, {"Completas", "-1"}};
+static const choice c_scale[] = {{"720p", "1.0"}, {"900p", "1.25"}, {"1080p", "1.5"}};
+static const choice c_aa[] = {{"Desligada", "off"}, {"FXAA", "fxaa"}, {"SMAA", "smaa"}};
+static const choice c_sharp[] = {{"Desligada", "0"}, {"Leve", "0.30"}, {"Forte", "0.60"}};
+static const choice c_tex[] = {{"2048", "2048"}, {"4096 (padrao)", "4096"}};
+static const choice c_hud[] = {{"Desligado", "0"}, {"So fps", "1"}, {"Completo", "2"}};
+#define C(x) x, (int)(sizeof x / sizeof x[0])
+
+static const item s_items[] = {
+    {"JOGO", NULL, NULL, 0, 0, NULL},
+    {"Dublagem", "PS3_VOICE_LANG", C(c_voice), 0, "O idioma das vozes e das cutscenes"},
+    {"Legendas e menus", "PS3_TEXT_LANG", C(c_voice), 0, "Pode ser diferente da dublagem"},
+    {"Limite de fps", "PS3RECOMP_FPS_CAP", C(c_cap), 0, "30 e o ritmo original; sem limite serve para medir"},
+    {"Pular cutscenes com +", "PS3_MOVIE_SKIP", C(c_onoff), 1, "Segure + por um segundo durante um video"},
+    {"Vibracao", "PS3_RUMBLE_STRENGTH", C(c_rumble), 2, "Forca da vibracao dos controles"},
+    {"DESEMPENHO", NULL, NULL, 0, 0, NULL},
+    {"Otimizacoes da 286", "HZ_OPT", C(c_opt), 1, "Comece por Seguras. Se mudar, feche e abra o jogo de novo"},
+    {"Pedestres", "HZ_PED_DENSITY", C(c_peds), 0, "Menos gente na rua, mais fps"},
+    {"Transito", "HZ_TRAFFIC", C(c_cars), 0, "Menos carros, mais fps"},
+    {"Reducao de detalhes", "HZ_DETAIL_STEP", C(c_detail), 2, "Mais reducao, mais fps e objetos mais simples ao longe"},
+    {"Texturas na memoria", "PS3RECOMP_ENG_TEXCACHE", C(c_tex), 1, "Mais RAM em uso, menos recarga de texturas"},
+    {"IMAGEM", NULL, NULL, 0, 0, NULL},
+    {"Sombras do sol", "HZ_DETAIL_SHADOWS", C(c_shadow), 0, "Completas pode melhorar a luz no rosto do Cole; custa fps"},
+    {"Resolucao interna", "PS3RECOMP_RENDER_SCALE", C(c_scale), 0, "Acima de 720p ainda e teste"},
+    {"Suavizacao", "PS3RECOMP_AA", C(c_aa), 1, "SMAA e melhor e um pouco mais pesada"},
+    {"Nitidez", "PS3RECOMP_SHARPEN", C(c_sharp), 0, "Realca os contornos"},
+    {"Medidor na tela", "HZ_FPS_HUD", C(c_hud), 2, "Completo mostra fps, media, CPU, GPU e RAM"},
+};
+enum { N = sizeof s_items / sizeof s_items[0], ROW_START = N, ROW_RESET, ROWS };
+
+/* ---- env.txt ------------------------------------------------------------------------------------------------- */
+/* Rewrites `path`: the active KEY= line of each pair replaced (or dropped, value NULL), missing ones added at the end;
+ * every other line stays. Written beside it, then renamed. 0 = the file is as it was. */
+int hz_launcher_env_write(const char *path, const hz_pair *p, int n)
+{
+    char tmp[256], line[1024];
+    unsigned char done[64] = {0};
+    if (n > (int)sizeof done || snprintf(tmp, sizeof tmp, "%s.new", path) >= (int)sizeof tmp) return 0;
+    FILE *out = fopen(tmp, "wb");
+    if (!out) return 0;
+    int ok = 1, newline = 1, keep = 1;
+    FILE *in = fopen(path, "rb");
+    while (in && fgets(line, sizeof line, in)) {
+        const size_t len = strlen(line);
+        if (newline) {   /* the start of a line; a longer one than the buffer goes on with the same verdict */
+            keep = 1;
+            for (int i = 0; i < n; ++i) {
+                const size_t k = strlen(p[i].key);
+                if (strncmp(line, p[i].key, k) || line[k] != '=') continue;
+                keep = 0;
+                if (!done[i] && p[i].value && fprintf(out, "%s=%s\n", p[i].key, p[i].value) < 0) ok = 0;
+                done[i] = 1;
+                break;
+            }
+        }
+        newline = len && line[len - 1] == '\n';
+        if (keep && fputs(line, out) < 0) ok = 0;
+    }
+    if (in) { if (ferror(in)) ok = 0; fclose(in); }
+    if (!newline && keep) fputc('\n', out);
+    for (int i = 0; i < n; ++i)
+        if (!done[i] && p[i].value && fprintf(out, "%s=%s\n", p[i].key, p[i].value) < 0) ok = 0;
+    if (fclose(out)) ok = 0;
+    if (!ok) { remove(tmp); return 0; }
+    remove(path);
+    return rename(tmp, path) == 0;
+}
+
+void hz_launcher_early(void)
+{
+    const char *e = getenv("HZ_OPT");
+    const int level = e && *e ? atoi(e) : 1;
+    if (level >= 1) for (size_t i = 0; i < sizeof s_opt_safe / sizeof s_opt_safe[0]; ++i) setenv(s_opt_safe[i].key, s_opt_safe[i].value, 0);
+    if (level >= 2) for (size_t i = 0; i < sizeof s_opt_all / sizeof s_opt_all[0]; ++i) setenv(s_opt_all[i].key, s_opt_all[i].value, 0);
+}
+
+/* ---- the menu ------------------------------------------------------------------------------------------------- */
+/* The stdout stream is a log file by now; descriptor 1 is still the console (hz_entry.c). */
+static void out(const char *format, ...)
+{
+    char line[256];
+    va_list args;
+    va_start(args, format);
+    const int n = vsnprintf(line, sizeof line, format, args);
+    va_end(args);
+    if (n > 0) write(STDOUT_FILENO, line, (size_t)(n < (int)sizeof line ? n : (int)sizeof line - 1));
+}
+
+static int s_pick[N];             /* -1 = env.txt holds a value that is none of the choices: kept unless changed */
+static char s_other[N][24];
+
+static int same(const char *a, const char *b)
+{
+    char *ea, *eb;
+    if (!strcmp(a, b)) return 1;
+    const double x = strtod(a, &ea), y = strtod(b, &eb);
+    return ea != a && eb != b && !*ea && !*eb && x == y;
+}
+static void load(void)
+{
+    for (int i = 0; i < N; ++i) {
+        const item *it = &s_items[i];
+        const char *v = it->key ? getenv(it->key) : NULL;
+        s_pick[i] = it->def;
+        if (!v || !*v) continue;
+        s_pick[i] = -1;
+        snprintf(s_other[i], sizeof s_other[i], "%s", v);
+        for (int c = 0; c < it->count; ++c)
+            if (it->choices[c].value && same(it->choices[c].value, v)) { s_pick[i] = c; break; }
+    }
+}
+static int store(void)
+{
+    hz_pair p[N];
+    int n = 0;
+    for (int i = 0; i < N; ++i) {
+        const item *it = &s_items[i];
+        if (!it->key || s_pick[i] < 0) continue;
+        const char *v = it->choices[s_pick[i]].value;
+        if (v) setenv(it->key, v, 1); else unsetenv(it->key);
+        p[n++] = (hz_pair){it->key, v};
+    }
+    hz_launcher_early();   /* the level just chosen, for this run too */
+    return hz_launcher_env_write(ENV_FILE, p, n);
+}
+static void draw(int sel, int left, const char *note)
+{
+    out("\x1b[2;1H\x1b[36;1m   inFAMOUS 2 - Switch 2\x1b[0m\x1b[K\n\n");
+    for (int i = 0; i < N; ++i) {
+        const item *it = &s_items[i];
+        if (!it->key) { out("\x1b[33;1m   %s\x1b[0m\x1b[K\n", it->label); continue; }
+        const char *v = s_pick[i] < 0 ? s_other[i] : it->choices[s_pick[i]].label;
+        out("%s   %s %-26s < %-20s >\x1b[0m\x1b[K\n", i == sel ? "\x1b[7m" : "", i == sel ? ">" : " ", it->label, v);
+    }
+    out("\x1b[K\n%s   %s INICIAR O JOGO\x1b[0m\x1b[K\n", sel == ROW_START ? "\x1b[7m" : "", sel == ROW_START ? ">" : " ");
+    out("%s   %s Restaurar o padrao\x1b[0m\x1b[K\n\x1b[K\n", sel == ROW_RESET ? "\x1b[7m" : "", sel == ROW_RESET ? ">" : " ");
+    out("   %s\x1b[K\n\x1b[K\n", note ? note : sel < N && s_items[sel].hint ? s_items[sel].hint : "");
+    out("   Cima/Baixo: escolher   Esquerda/Direita: mudar   A: confirmar   +: iniciar\x1b[K\n");
+    if (left > 0) out("   O jogo comeca sozinho em %d s. Aperte qualquer botao para ficar aqui.\x1b[K\n", left);
+    else out("\x1b[K\n");
+}
+
+void hz_launcher_run(void)
+{
+    const char *e = getenv("HZ_LAUNCHER");
+    if (e && !strcmp(e, "0")) return;
+    e = getenv("HZ_LAUNCHER_SECONDS");
+    int seconds = e && *e ? atoi(e) : 10;
+    PadState pad;
+    padInitializeAny(&pad);
+    load();
+    int sel = ROW_START, touched = seconds <= 0, start = 0, armed = 0;
+    const char *note = NULL;
+    const u64 begin = armGetSystemTick(), freq = armGetSystemTickFreq();
+    u64 repeat_at = 0;
+    const u64 up = HidNpadButton_AnyUp, down = HidNpadButton_AnyDown, l = HidNpadButton_AnyLeft, r = HidNpadButton_AnyRight;
+    out("\x1b[2J");
+    while (!start && appletMainLoop()) {
+        padUpdate(&pad);
+        u64 pressed = padGetButtonsDown(&pad);
+        const u64 held = padGetButtons(&pad), now = armGetSystemTick();
+        if (!armed) { armed = !held; pressed = 0; }   /* the button that launched the port is let go first */
+        if (pressed) { touched = 1; note = NULL; repeat_at = now + freq * 2 / 5; }
+        else if (armed && (held & (up | down | l | r)) && now >= repeat_at) { pressed = held & (up | down | l | r); repeat_at = now + freq / 10; }
+        if (pressed & (up | down)) {
+            const int step = pressed & up ? ROWS - 1 : 1;
+            do sel = (sel + step) % ROWS; while (sel < N && !s_items[sel].key);
+        }
+        if (sel < N && (pressed & (l | r | HidNpadButton_A))) {
+            const int n = s_items[sel].count;
+            s_pick[sel] = s_pick[sel] < 0 ? s_items[sel].def : (s_pick[sel] + (pressed & l ? n - 1 : 1)) % n;
+        } else if (sel == ROW_RESET && (pressed & HidNpadButton_A)) {
+            for (int i = 0; i < N; ++i) s_pick[i] = s_items[i].def;
+            note = "Tudo no padrao. Escolha INICIAR para gravar.";
+        } else if (sel == ROW_START && (pressed & HidNpadButton_A)) start = 1;
+        if (pressed & HidNpadButton_Plus) start = 1;
+        const int left = touched ? 0 : seconds - (int)((now - begin) / freq);
+        if (!touched && left <= 0) start = 1;
+        draw(sel, left, note);
+        consoleUpdate(NULL);
+    }
+    out("\x1b[2J\x1b[1;1H");
+    if (touched && seconds > 0) {
+        const int ok = store();
+        fprintf(stderr, "[launcher] settings %s\n", ok ? "saved to env.txt" : "NOT saved (env.txt cannot be written)");
+        if (!ok) out("Aviso: nao consegui gravar as escolhas; as escolhas valem so para esta vez.\n");
+    } else if (touched) store();
+    for (int i = 0; i < N; ++i)
+        if (s_items[i].key) { const char *v = getenv(s_items[i].key); fprintf(stderr, "[launcher] %s=%s\n", s_items[i].key, v ? v : "(default)"); }
+    consoleUpdate(NULL);
+}

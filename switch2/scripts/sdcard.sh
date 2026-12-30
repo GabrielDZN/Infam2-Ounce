@@ -38,13 +38,13 @@ D="$ROOT/switch/infamous2-port"
 O="$R/work/out-switch2"
 fail() { echo "== FAILED: $*"; exit 1; }
 [ -d "$ROOT" ] || fail "no $ROOT"
-[ -f "$O/Infamous2Recomp.nro" ] || fail "no work/out-switch2/Infamous2Recomp.nro: run switch2/build.sh link first"
+[ -f "$O/Infamous2Recomp-286.nro" ] || fail "no work/out-switch2/Infamous2Recomp-286.nro: run switch2/build.sh link first"
 [ -f "$R/eboot/EBOOT_upd104.elf" ] || fail "no eboot/EBOOT_upd104.elf: run switch2/tools/prepare_disc.py (or prepare_psn.py) first"
 mkdir -p "$D/logs"
 # The NROs go straight into switch/ (the program finds its folder by its fixed path, not the NRO's); copies an
 # older layout left in the app folder are removed so the homebrew menu does not list each launcher twice.
 mkdir -p "$ROOT/switch"
-for n in Infamous2Recomp Infamous2Recomp-quiet Infamous2Recomp-fg Infamous2Recomp-fg-quiet; do
+for n in Infamous2Recomp-286 Infamous2Recomp-286-quiet Infamous2Recomp-286-fg Infamous2Recomp-286-fg-quiet; do
     [ -f "$O/$n.nro" ] && cp -f "$O/$n.nro" "$ROOT/switch/" && rm -f "$D/$n.nro"
 done
 cp -f "$R/eboot/EBOOT_upd104.elf" "$D/EBOOT.elf"
@@ -52,7 +52,7 @@ cp -f "$R/eboot/EBOOT_upd104.elf" "$D/EBOOT.elf"
 rm -f "$D/logs/cmd.txt"
 P="$R/switch2/probe/inf2probe.nro"; [ -f "$P" ] || P="$R/../sdcard/switch/inf2probe/inf2probe.nro"
 if [ -f "$P" ]; then mkdir -p "$ROOT/switch/inf2probe/logs"; cp -f "$P" "$ROOT/switch/inf2probe/"; echo "== probe: $ROOT/switch/inf2probe"; fi
-echo "== program: $ROOT/switch/Infamous2Recomp*.nro ($(du -sh "$O/Infamous2Recomp.nro" | cut -f1)), data: $D"
+echo "== program: $ROOT/switch/Infamous2Recomp-286*.nro ($(du -sh "$O/Infamous2Recomp-286.nro" | cut -f1)), data: $D"
 [ $only = 1 ] && exit 0
 
 PY=""; for c in python3 python; do "$c" -c "" 2>/dev/null && { PY=$c; break; }; done; [ -n "$PY" ] || fail "no Python"

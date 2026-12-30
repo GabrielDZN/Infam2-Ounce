@@ -1,0 +1,159 @@
+/* The performance meter (hz_perf.h). */
+#include <hz_perf.h>
+#include <hz_fps_hud.h>
+#include <hz_layer.h>
+#include <switch.h>
+#include <pthread.h>
+#include <stdio.h>
+#include <string.h>
+#ifdef __SWITCH2__
+#include <switch2/memory/heap.h>
+#endif
+
+enum { BINS = 512 };   /* frame times in 0.5 ms steps, the last one = 255.5 ms and more */
+static volatile uint32_t s_bin[BINS];
+static volatile uint64_t s_gpu_ns, s_gpu_frames;
+static volatile unsigned s_cpu_mhz, s_gpu_mhz;
+static volatile int s_reset;
+static Mutex s_lock;
+static hz_menu_view s_view;
+
+void hz_perf_reset(void) { __atomic_store_n(&s_reset, 1, __ATOMIC_RELEASE); }
+void hz_perf_clocks(unsigned cpu, unsigned gpu) { s_cpu_mhz = cpu; s_gpu_mhz = gpu; }
+void hz_perf_gpu_us(double us)
+{
+    if (!(us > 0 && us < 1e6)) return;
+    __atomic_add_fetch(&s_gpu_ns, (uint64_t)(us * 1000.0), __ATOMIC_RELAXED);
+    __atomic_add_fetch(&s_gpu_frames, 1, __ATOMIC_RELAXED);
+}
+void hz_perf_frame(uint64_t ns, uint64_t guest)   /* one presenting thread */
+{
+    static uint64_t last_ns, last_guest;
+    if (guest == last_guest) return;              /* the same game frame shown again */
+    if (last_ns && ns > last_ns && guest > last_guest) {
+        const uint64_t half_ms = (ns - last_ns) / (guest - last_guest) / 500000u;
+        __atomic_add_fetch(&s_bin[half_ms < BINS ? half_ms : BINS - 1], (uint32_t)(guest - last_guest), __ATOMIC_RELAXED);
+    }
+    last_ns = ns; last_guest = guest;
+}
+
+static void bar(char *out, int pct)   /* 10 cells */
+{
+    const int n = pct < 0 ? 0 : pct >= 100 ? 10 : (pct + 5) / 10;
+    memset(out, '#', (size_t)n); memset(out + n, '-', (size_t)(10 - n)); out[10] = 0;
+}
+static int load_style(int pct, int warn) { return pct >= warn ? HZ_MENU_EDITING : HZ_MENU_NORMAL; }
+
+/* the share of the last window each core was not idle: the counter is readable only from the core itself */
+static void cores(int busy[8])
+{
+    static uint64_t idle_was[8], at[8];
+    for (int c = 0; c < 8; ++c) {
+        u64 idle = 0;
+        busy[c] = -1;
+        if (!(hz_core_mask >> c & 1) || R_FAILED(svcSetThreadCoreMask(CUR_THREAD_HANDLE, c, 1u << c))) continue;
+        const uint64_t now = armGetSystemTick();
+        if (R_FAILED(svcGetInfo(&idle, InfoType_IdleTickCount, INVALID_HANDLE, (u64)-1))) continue;
+        if (at[c] && now > at[c]) {
+            const uint64_t span = now - at[c], rest = idle - idle_was[c];
+            busy[c] = (int)(100 - (rest > span ? span : rest) * 100 / span);
+        }
+        idle_was[c] = idle; at[c] = now;
+    }
+    svcSetThreadCoreMask(CUR_THREAD_HANDLE, -2, (u32)hz_core_mask);
+}
+
+static void *perf_thread(void *unused)
+{
+    (void)unused;
+    svcSetThreadPriority(threadGetCurHandle(), 44);
+    uint64_t t_was = armTicksToNs(armGetSystemTick()), f_was = hz_guest_frame_count(), t0 = t_was, f0 = f_was, gpu_was = 0, gf_was = 0;
+    for (;;) {
+        svcSleepThread(1000000000ll);
+        if (hz_menu_hud_on() != 2) continue;
+        const uint64_t t = armTicksToNs(armGetSystemTick()), f = hz_guest_frame_count();
+        const double dt = (double)(t - t_was) / 1e9;
+        const double fps = dt > 0 ? (double)(f - f_was) / dt : 0;
+        if (__atomic_exchange_n(&s_reset, 0, __ATOMIC_ACQ_REL) || dt > 3.0) {   /* changed, or the console slept / the meter was off */
+            t0 = t; f0 = f;
+            for (int i = 0; i < BINS; ++i) __atomic_store_n(&s_bin[i], 0, __ATOMIC_RELAXED);
+        }
+        const uint64_t gn = __atomic_load_n(&s_gpu_ns, __ATOMIC_RELAXED), gf = __atomic_load_n(&s_gpu_frames, __ATOMIC_RELAXED);
+        const int gpu = gf > gf_was && dt > 0 ? (int)((double)(gn - gpu_was) / 1e7 / dt + 0.5) : -1;
+        const double gpu_ms = gf > gf_was ? (double)(gn - gpu_was) / 1e6 / (double)(gf - gf_was) : 0;
+        gpu_was = gn; gf_was = gf; t_was = t; f_was = f;
+        uint64_t total = 0, slow = 0;
+        double low = 0;
+        for (int i = 0; i < BINS; ++i) total += __atomic_load_n(&s_bin[i], __ATOMIC_RELAXED);
+        for (int i = BINS - 1; i > 0 && total >= 100; --i)
+            if ((slow += __atomic_load_n(&s_bin[i], __ATOMIC_RELAXED)) * 100 >= total) { low = 2000.0 / (i + 0.5); break; }
+        int busy[8], sum = 0, n = 0, top = 0;
+        cores(busy);
+        for (int c = 0; c < 8; ++c) if (busy[c] >= 0) { sum += busy[c]; ++n; if (busy[c] > top) top = busy[c]; }
+
+        hz_menu_view v;
+        char b[11];
+        int r = 0;
+        memset(&v, 0, sizeof v);
+        v.open = 1; v.cols = 34; v.place = HZ_MENU_TOP_LEFT;
+        snprintf(v.text[r], sizeof v.text[r], " FPS %5.1f", fps); v.style[r++] = HZ_MENU_TITLE;
+        if (t > t0) snprintf(v.text[r], sizeof v.text[r], " MEDIA %5.1f  (%llu S)", (double)(f - f0) * 1e9 / (double)(t - t0), (unsigned long long)((t - t0) / 1000000000ull));
+        else snprintf(v.text[r], sizeof v.text[r], " MEDIA   --");
+        ++r;
+        if (low > 0) snprintf(v.text[r], sizeof v.text[r], " PIOR 1%% %4.1f", low); else snprintf(v.text[r], sizeof v.text[r], " PIOR 1%%  --");
+        ++r;
+        if (n) {
+            bar(b, sum / n);
+            snprintf(v.text[r], sizeof v.text[r], " CPU %3d%% %s %4u MHZ", sum / n, b, s_cpu_mhz);
+            v.style[r++] = (uint8_t)load_style(sum / n, 85);
+            int o = snprintf(v.text[r], sizeof v.text[r], "  ");
+            for (int c = 0; c < 8; ++c) if (busy[c] >= 0 && o < 40) o += snprintf(v.text[r] + o, sizeof v.text[r] - (size_t)o, "%4d", busy[c]);
+            v.style[r++] = (uint8_t)load_style(top, 95);
+        }
+        if (gpu >= 0) {
+            bar(b, gpu);
+            snprintf(v.text[r], sizeof v.text[r], " GPU %3d%% %s %4.1f MS", gpu > 100 ? 100 : gpu, b, gpu_ms);
+            v.style[r++] = (uint8_t)load_style(gpu, 90);
+        } else snprintf(v.text[r++], sizeof v.text[0], " GPU  --");
+        u64 all = 0;
+        svcGetInfo(&all, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
+#ifdef __SWITCH2__
+        const u64 spare = heapGetFreeSize();   /* the process holds all of its memory from the start: what is not handed out */
+#else
+        u64 used = 0;
+        svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
+        const u64 spare = all > used ? all - used : 0;
+#endif
+        if (all) {
+            const int pct = (int)((all - (spare < all ? spare : all)) * 100 / all);
+            bar(b, pct);
+            snprintf(v.text[r], sizeof v.text[r], " RAM %3d%% %s %.1f/%.1f GB", pct, b, (double)(all - (spare < all ? spare : all)) / 1073741824.0, (double)all / 1073741824.0);
+            v.style[r++] = (uint8_t)load_style(pct, 92);
+        }
+        v.rows = r;
+        mutexLock(&s_lock); s_view = v; mutexUnlock(&s_lock);
+        static unsigned logged;
+        if (++logged % 10 == 0)
+            fprintf(stderr, "[perf] fps %.1f mean %.1f low1%% %.1f cpu %d%% top core %d%% gpu %d%% (%.1f ms) heap free %llu MiB\n", fps,
+                    t > t0 ? (double)(f - f0) * 1e9 / (double)(t - t0) : 0.0, low, n ? sum / n : -1, top, gpu, gpu_ms, (unsigned long long)(spare >> 20));
+    }
+    return NULL;
+}
+
+int hz_perf_view(hz_menu_view *view)
+{
+    if (hz_menu_hud_on() != 2) return 0;
+    mutexLock(&s_lock); *view = s_view; mutexUnlock(&s_lock);
+    return view->rows > 0;
+}
+
+void hz_perf_start(void)
+{
+    static int started;
+    pthread_t t;
+    if (started) return;
+    started = 1;
+    mutexInit(&s_lock);
+    if (pthread_create(&t, NULL, perf_thread, NULL) == 0) pthread_detach(t);
+    else fprintf(stderr, "[perf] the meter's thread could not start\n");
+}

@@ -3,6 +3,7 @@
 #include <hz_input_probe.h>
 #include <hz_fps_hud.h>
 #include <hz_menu.h>
+#include <hz_perf.h>
 
 enum { HUD_CELL_WIDTH = 12, HUD_CELL_HEIGHT = 18, HUD_COLUMNS = 36 };
 static const char hud_alphabet[] = " 0123456789.hz-BASEOTLFPgfast";
@@ -168,7 +169,7 @@ static struct {
     VkPipeline pipeline;
     VkPipelineLayout menu_layout;
     VkPipeline menu_pipeline;
-    hz_menu_view menu;
+    hz_menu_view menu, meter;
     VkImageView views[8];
     VkFramebuffer frames[8];
     hz_fps_window rate;
@@ -258,12 +259,49 @@ failed:
     return (VkExtent2D){0};
 }
 
+/* A text panel, one draw per line. */
+static void vk_menu_panel(VkCommandBuffer cmd, VkExtent2D ext, const hz_menu_view *m)
+{
+    const u32 scale = ext.height >= 1000 ? 3u : 2u;
+    const u32 cell_w = 6u * scale, row_h = 10u * scale, pad = 2u * scale;
+    const u32 cols = m->cols > 0 && m->cols < HZ_MENU_COLS ? (u32)m->cols : (u32)HZ_MENU_COLS;
+    const u32 width = cols * cell_w + 2u * pad, height = (u32)m->rows * row_h + 2u * pad;
+    if (width <= ext.width && height + row_h <= ext.height) {
+        const u32 x0 = m->place == HZ_MENU_TOP_LEFT ? 0u : (ext.width - width) / 2u;
+        const u32 y0 = m->place == HZ_MENU_TOP_LEFT ? 0u : m->place == HZ_MENU_BOTTOM ? ext.height - height - row_h : (ext.height - height) / 2u;
+        pvkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, fps_hud.menu_pipeline);
+        for (int r = -1; r <= m->rows; ++r) {
+            uint32_t pc[16] = {0};
+            /* rows -1 and rows: the panel's top and bottom margins, drawn as empty lines */
+            const u32 top = r < 0 ? y0 : r == m->rows ? y0 + pad + (u32)m->rows * row_h : y0 + pad + (u32)r * row_h;
+            const u32 h = (r < 0 || r == m->rows) ? pad : row_h;
+            if (r >= 0 && r < m->rows) {
+                for (u32 i = 0; i < cols && m->text[r][i]; ++i) {
+                    const unsigned char ch = (unsigned char)m->text[r][i];
+                    const u32 g = ch >= 32 && ch < 96 ? ch - 32u : 0u;
+                    pc[i / 4] |= g << (8 * (i % 4));
+                }
+            }
+            pc[12] = (x0 + pad) | ((top) << 16);
+            pc[13] = (r >= 0 && r < m->rows ? m->style[r] : 0u) | (scale << 8);
+            VkViewport vp = {(float)x0, (float)top, (float)width, (float)h, 0, 1};
+            VkRect2D sc = {{(int32_t)x0, (int32_t)top}, {width, h}};
+            pvkCmdSetViewport(cmd, 0, 1, &vp);
+            pvkCmdSetScissor(cmd, 0, 1, &sc);
+            pvkCmdPushConstants(cmd, fps_hud.menu_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
+            pvkCmdDraw(cmd, 3, 1, 0, 0);
+        }
+    }
+}
+
 static int vk_fps_hud_record(VkCommandBuffer cmd, u32 index)
 {
+    hz_perf_frame(ps3_ft_now(), hz_guest_frame_count());
     if (!fps_hud.pipeline) return 0;
-    const int show_hud = hz_menu_hud_on();
+    const int show_hud = hz_menu_hud_on() == 1;
+    const int show_meter = fps_hud.menu_pipeline && hz_perf_view(&fps_hud.meter);
     const int show_menu = fps_hud.menu_pipeline && hz_menu_copy(&fps_hud.menu) && fps_hud.menu.rows > 0;
-    if (!show_hud && !show_menu) return 0;
+    if (!show_hud && !show_menu && !show_meter) return 0;
     hz_fps_window *w = &fps_hud.rate;
     const int changed = hz_fps_update(w, ps3_ft_now(), hz_guest_frame_count(), hz_output_frame_count());
     const int show_stamps = hz_input_overlay_enabled();
@@ -293,7 +331,7 @@ static int vk_fps_hud_record(VkCommandBuffer cmd, u32 index)
     const VkExtent2D ext = s_vk.sc_extent;
     const VkRect2D whole = {{0, 0}, ext};
     VkRenderPassBeginInfo begin = {.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
-        .renderPass = fps_hud.pass, .framebuffer = fps_hud.frames[index], .renderArea = show_menu ? whole : hud_rect};
+        .renderPass = fps_hud.pass, .framebuffer = fps_hud.frames[index], .renderArea = show_menu || show_meter ? whole : hud_rect};
     pvkCmdBeginRenderPass(cmd, &begin, VK_SUBPASS_CONTENTS_INLINE);
     if (show_hud) {
         VkViewport vp = {0, 0, hud_rect.extent.width, hud_rect.extent.height, 0, 1};
@@ -303,37 +341,8 @@ static int vk_fps_hud_record(VkCommandBuffer cmd, u32 index)
         pvkCmdPushConstants(cmd, fps_hud.layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof fps_hud.packed, fps_hud.packed);
         pvkCmdDraw(cmd, 3, 1, 0, 0);
     }
-    if (show_menu) {   /* a panel in the middle of the screen, one draw per line */
-        const hz_menu_view *m = &fps_hud.menu;
-        const u32 scale = ext.height >= 1000 ? 3u : 2u;
-        const u32 cell_w = 6u * scale, row_h = 10u * scale, pad = 2u * scale;
-        const u32 width = HZ_MENU_COLS * cell_w + 2u * pad, height = (u32)m->rows * row_h + 2u * pad;
-        if (width <= ext.width && height <= ext.height) {
-            const u32 x0 = (ext.width - width) / 2u, y0 = (ext.height - height) / 2u;
-            pvkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, fps_hud.menu_pipeline);
-            for (int r = -1; r <= m->rows; ++r) {
-                uint32_t pc[16] = {0};
-                /* rows -1 and rows: the panel's top and bottom margins, drawn as empty lines */
-                const u32 top = r < 0 ? y0 : r == m->rows ? y0 + pad + (u32)m->rows * row_h : y0 + pad + (u32)r * row_h;
-                const u32 h = (r < 0 || r == m->rows) ? pad : row_h;
-                if (r >= 0 && r < m->rows) {
-                    for (u32 i = 0; i < HZ_MENU_COLS && m->text[r][i]; ++i) {
-                        const unsigned char ch = (unsigned char)m->text[r][i];
-                        const u32 g = ch >= 32 && ch < 96 ? ch - 32u : 0u;
-                        pc[i / 4] |= g << (8 * (i % 4));
-                    }
-                }
-                pc[12] = (x0 + pad) | ((top) << 16);
-                pc[13] = (r >= 0 && r < m->rows ? m->style[r] : 0u) | (scale << 8);
-                VkViewport vp = {(float)x0, (float)top, (float)width, (float)h, 0, 1};
-                VkRect2D sc = {{(int32_t)x0, (int32_t)top}, {width, h}};
-                pvkCmdSetViewport(cmd, 0, 1, &vp);
-                pvkCmdSetScissor(cmd, 0, 1, &sc);
-                pvkCmdPushConstants(cmd, fps_hud.menu_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
-                pvkCmdDraw(cmd, 3, 1, 0, 0);
-            }
-        }
-    }
+    if (show_meter) vk_menu_panel(cmd, ext, &fps_hud.meter);
+    if (show_menu) vk_menu_panel(cmd, ext, &fps_hud.menu);
     pvkCmdEndRenderPass(cmd);
     return 1;
 }

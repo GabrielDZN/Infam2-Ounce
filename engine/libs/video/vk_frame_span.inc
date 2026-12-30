@@ -1,3 +1,4 @@
+#include <hz_perf.h>
 /* Owned by the unthreaded Vulkan renderer. Record three stamps in the final
  * game command buffer. Read only after the normal slot wait, without WAIT_BIT.
  * Mid-frame flushes, the preceding Edge dispatch and later LSFG work are outside
@@ -8,7 +9,7 @@ typedef struct {
     unsigned image,draws,edge,marks,pending;
 } frame_span;
 static frame_span spans[VK_FIF_MAX];
-static int span_on=-1;
+static int span_on=-1,span_log;
 static unsigned span_bits;
 static double span_period;
 static uint64_t span_serial;
@@ -27,7 +28,8 @@ static void vk_span_release(void)
 static void vk_span_init(VkPhysicalDevice gpu,unsigned bits)
 {
     const char *opt=getenv("HZ_GPU_SPAN");
-    span_on=opt && !strcmp(opt,"1");
+    span_log=opt && !strcmp(opt,"1");
+    span_on=!(opt && !strcmp(opt,"0"));   /* without the log lines: the performance meter's GPU figure (hz_perf.c) */
     if (!span_on) return;
     VkPhysicalDeviceProperties props;
     pvkGetPhysicalDeviceProperties(gpu,&props);
@@ -81,7 +83,8 @@ static void vk_span_retire(unsigned slot,uint64_t begin,uint64_t end)
     double render=valid ? span_delta(t[0],t[1],span_bits)*span_period/1000.0 : -1;
     double blit=valid ? span_delta(t[1],t[2],span_bits)*span_period/1000.0 : -1;
     s->marks=0;
-    if (end<begin || begin<s->submitted) return;
+    if (valid) hz_perf_gpu_us(render+blit);
+    if (!span_log || end<begin || begin<s->submitted) return;
     fprintf(stderr,"[gpu-span] f=%u serial=%llu slot=%u image=%u draws=%u edge=%u age_ns=%llu wait_ns=%llu valid=%d game_us=%.2f blit_us=%.2f\n",
         (unsigned)(s->stamp>>32),(unsigned long long)s->serial,slot,s->image,s->draws,s->edge,
         (unsigned long long)(begin-s->submitted),(unsigned long long)(end-begin),valid,render,blit);

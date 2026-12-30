@@ -48,6 +48,10 @@ extern "C" void ydkj_host_bt(const char* tag);
 extern "C" uint8_t* vm_base;
 extern "C" void ppu_guest_caller(char* out, size_t n);
 extern "C" uint32_t ppu_vm_size;
+#ifdef __SWITCH__
+extern "C" void inf2_movie_note_open(int fd, const char* gpath, const char* hpath);   /* libs/input/inf2_movie_skip.c */
+extern "C" void inf2_movie_note_close(int fd);
+#endif
 extern "C" void     ps3_hle_register_ctx(uint32_t nid, const char* name, void (*fn)(ppu_context*));
 extern "C" void     vm_write32(uint64_t a, uint32_t v);
 extern "C" void     vm_write64(uint64_t a, uint64_t v);
@@ -339,6 +343,9 @@ static void cellFsOpen(ppu_context* ctx)
     if (fd_ptr) vm_write32(fd_ptr, (uint32_t)fd);
     g_fd_usm[fd] = (strstr(gpath, ".usm") != nullptr) ? 1 : 0;
     lang_on_open(fd, hpath);   /* a language's archive TOC / movie tracks to patch on read */
+#ifdef __SWITCH__
+    inf2_movie_note_open(fd, gpath, hpath);   /* a cutscene movie: skippable while open */
+#endif
     gmods::on_open(fd, hpath);  /* an archive: the files mods change hidden from its TOC */
     /* FS_CALLER=1: name the guest function that opened each file. A title whose
      * streaming layer opens a file and never reads it (You Don't Know Jack's
@@ -461,6 +468,9 @@ static void cellFsClose(ppu_context* ctx)
         if (g_fd_usm[fd] && getenv("PS3_FSLOG_READS")) fprintf(stderr, "[USMRD] CLOSE usm fd=%d\n", fd);
         fclose(g_files[fd]); g_files[fd] = nullptr; g_fd_usm[fd] = 0;
         lang_on_close(fd);
+#ifdef __SWITCH__
+        inf2_movie_note_close(fd);
+#endif
     }
     ctx->gpr[3] = CELL_OK;
 }

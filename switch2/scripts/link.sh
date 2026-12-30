@@ -92,8 +92,8 @@ if [ ! -f "$B/Infamous2Recomp.elf" ] || [ -s "$B/undefined.txt" ]; then
     echo "== FAILED: link (see work/logs/link.log and undefined.txt)"; exit 1
 fi
 # The ELF of each variant, for switch/tools/hz_profile.py on a profile taken with that build.
-V="${LSFG:+-fg}"; TITLE="inFAMOUS 2 port${LSFG:+ (frame gen)}"
-[ "$PGO" = gen ] && { V="-pgo"; TITLE="inFAMOUS 2 port (PGO training)"; }
+V="-286${LSFG:+-fg}"; TITLE="inFAMOUS 2 port 286${LSFG:+ (frame gen)}"
+[ "$PGO" = gen ] && { V="-286-pgo"; TITLE="inFAMOUS 2 port (PGO training)"; }
 cp -f "$B/Infamous2Recomp.elf" "$B/Infamous2Recomp$V.elf.keep"
 VERSION="$(sed -n 's/^#define HZ_VERSION "\(.*\)"/\1/p' "$S/horizon/include/hz_build.h")-s2"
 # hbmenu lists an NRO by the title in its NACP, so each variant has its own: with frame generation linked the

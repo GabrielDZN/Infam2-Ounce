@@ -38,6 +38,9 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <hz_launcher.h>
+#include <hz_perf.h>
+#include <hz_menu.h>
 #define HZ_APP "sdmc:/switch/infamous2-port"
 #include <hz_build.h>
 #include <hz_fps_hud.h>
@@ -673,7 +676,12 @@ static void default_environment(void)
         {"PS3RECOMP_RENDER_SCALE", "1.0"}, {"PS3RECOMP_AA", "off"}, {"PS3RECOMP_SHARPEN", "0"},
         {"PS3RECOMP_SOFT_SHADOWS", "0"}, {"PS3RECOMP_SSAO", "0"}, {"PS3RECOMP_VK_FIF", "1"},
         /* texture cache: 512 entries evicted live textures thousands of times (console run 4) */
-        {"PS3RECOMP_VK_ARENA_GROW", "0"}, {"PS3RECOMP_ENG_TEXCACHE", "2048"},
+        {"PS3RECOMP_VK_ARENA_GROW", "0"},
+#ifdef __SWITCH2__   /* ~3 GB of the heap were free in the first sessions: the engine's full table */
+        {"PS3RECOMP_ENG_TEXCACHE", "4096"},
+#else
+        {"PS3RECOMP_ENG_TEXCACHE", "2048"},
+#endif
         /* the picture: the backend's "window" is the Switch screen (hz_window.c) */
         /* present "immediate": with "fifo" vkQueuePresentKHR took 20-110 ms a frame on the console
          * (run 5); on Horizon an immediate present does not tear, it only stops the queue blocking */
@@ -685,7 +693,7 @@ static void default_environment(void)
         /* the renderer: NVK linked in, offscreen (no PS3RECOMP_VK_WINDOW: no surface yet), the
          * game's own shader programs through glslang, translated shaders kept on the card */
         {"PS3RECOMP_VK_GUEST_PROGRAMS", "1"},
-        {"PS3RECOMP_VK_SHADER_CACHE", HZ_APP "/shader_cache"},
+        {"PS3RECOMP_VK_SHADER_CACHE", HZ_APP "/shader_cache-286"},
         {"PS3RECOMP_FPS_CAP", "30"},
         /* upstream v0.5.2's new switches (ps3recomp u052 build), for a 3-4 core ARM console:
          * PS3_JOB_WORKERS=5: the game's own five SPU job workers. "auto" would pick 5 too (6 wants
@@ -760,7 +768,16 @@ static int file_environment(void)   /* env.txt: KEY=VALUE per line, # comments; 
 {
     char line[512];
     int count = 0;
-    FILE *f = fopen(HZ_APP "/env.txt", "r");
+    FILE *f = fopen(HZ_ENV_FILE, "r");
+    if (!f) {   /* the first start of this build: its settings begin as env.txt's, which stays the other build's */
+        FILE *from = fopen(HZ_APP "/env.txt", "r"), *to = from ? fopen(HZ_ENV_FILE, "w") : NULL;
+        int ok = to != NULL;
+        while (ok && fgets(line, sizeof line, from)) if (fputs(line, to) < 0) ok = 0;
+        if (from) fclose(from);
+        if (to && fclose(to)) ok = 0;
+        if (to && !ok) remove(HZ_ENV_FILE);
+        f = fopen(ok ? HZ_ENV_FILE : HZ_APP "/env.txt", "r");
+    }
     if (!f) return 0;
     s_env_key_n = 0;
     while (fgets(line, sizeof line, f)) {
@@ -804,6 +821,7 @@ __attribute__((constructor(102))) static void hz_environment_early(void)
 {
     default_environment();
     s_env_from_file = file_environment();
+    hz_launcher_early();   /* HZ_OPT: the optimisations under env.txt */
 #if defined(HZ_RENDERER_PGO) || defined(HZ_RENDERER_PROFILE_USE)
     /* 3 is only the default: an env.txt line for this key wins (console run 188 asked for 2 and got 3 when this overwrote it) */
     setenv("PS3RECOMP_LSFG_MULTIPLIER", "3", 0);
@@ -820,7 +838,8 @@ enum { REPORT_COMBO_MINUS_PLUS = 1, REPORT_COMBO_L3_R3 = 2 };
 static int report_combo_mask(void)
 {
     const char *value = getenv("HZ_REPORT_COMBO");
-    if (!value || !*value || !strcmp(value, "minusplus")) return REPORT_COMBO_MINUS_PLUS;
+    if (!value || !*value || !strcmp(value, "menu")) return 0;   /* PLUS + MINUS opens the menu, which has the REPORT */
+    if (!strcmp(value, "minusplus")) return REPORT_COMBO_MINUS_PLUS;
     if (!strcmp(value, "l3r3")) {
         fprintf(stderr, "[hz] HZ_REPORT_COMBO=l3r3: REPORT on L3+R3 (MINUS+PLUS no longer reports)\n");
         return REPORT_COMBO_L3_R3;
@@ -1089,7 +1108,7 @@ int __wrap_main(int argc, char **argv)
 
     mkdir(HZ_APP, 0777);
     mkdir(HZ_APP "/logs", 0777);
-    mkdir(HZ_APP "/shader_cache", 0777);
+    mkdir(HZ_APP "/shader_cache-286", 0777);
     /* settings first: whether this is the no-logs variant decides how the streams are set up */
     if (s_env_from_file <= 0) hz_environment_early();   /* again, in case the card was not readable that early */
     from_file = s_env_from_file;
@@ -1134,11 +1153,12 @@ int __wrap_main(int argc, char **argv)
                 s_writer_started ? "background" : "status", !!s_logs[LOG_OUT], !!s_logs[LOG_ERR],
                 !!s_logs[LOG_PLAY], HZ_LOG_CAPACITY);
     }
+    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    if (s_screen_owned) hz_launcher_run();   /* the start menu: before anything below reads its settings */
     hz_light_configure(env_number("HZ_LIGHT_WAKE", 0) == 1);
     hz_rsx_ref_configure(env_number("PS3RECOMP_RSX_REF_WAKE", 0) == 1,
                           !s_quiet && env_number("PS3RECOMP_RSX_REF_WAKE_STATS", 0) == 1,
                           env_number("PS3RECOMP_RSX_REF_IDLE", 0) == 1);
-    padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     /* any controller id: no REPORT fired in runs 14-23 (hz-0.18 .. hz-0.24) with only player 1 +
      * handheld read here, while the game's SDL input layer sets the controllers up its own way */
     padInitializeAny(&pad);
@@ -1403,6 +1423,7 @@ int __wrap_main(int argc, char **argv)
                 hz_cpu_log_10s(seconds, s_core_busy);
                 hz_rsx_ref_report(seconds);
                 hz_light_report();
+                hz_perf_clocks(cpu_mhz(), module_clock_mhz(PcvModuleId_GPU, PcvModule_GPU));
                 fprintf(stderr, "[hz-clocks] t=%us GPU %u MHz, memory %u MHz (0=unavailable; read-only)\n", seconds,
                         module_clock_mhz(PcvModuleId_GPU, PcvModule_GPU),
                         module_clock_mhz(PcvModuleId_EMC, PcvModule_EMC));
@@ -1439,6 +1460,10 @@ int __wrap_main(int argc, char **argv)
             }
             for (int k = 0; k < s_profile_at_count; ++k)
                 if (s_profile_at[k] && seconds >= s_profile_at[k]) { s_profile_at[k] = 0; timed = 1; }
+            {
+                extern volatile int hz_report_request;   /* hz_menu.c */
+                if (hz_report_request) { hz_report_request = 0; timed = 1; }
+            }
             /* hz-0.31: a frame stall (no picture presented for HZ_STALL_MS, default 3000; 0 = off) takes
              * a REPORT and a 10 s profile by itself, at most 3 a run: the multi-second freezes of runs 24,
              * 26, 29 and 33 (GCM semaphore given up, SPUs idle) had never been caught with thread stacks. */

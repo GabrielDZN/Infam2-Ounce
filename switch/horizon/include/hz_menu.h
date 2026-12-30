@@ -5,12 +5,16 @@
  * is open the game gets a neutral pad (cellPad's g_pad_overlay_open) and frame generation pauses. */
 #include <stdint.h>
 
+#define HZ_ENV_FILE "sdmc:/switch/infamous2-port/env-286.txt"   /* this build's own settings; copied from env.txt at first */
+
 enum { HZ_MENU_COLS = 46, HZ_MENU_ROWS = 30 };
+enum { HZ_MENU_CENTER, HZ_MENU_BOTTOM, HZ_MENU_TOP_LEFT };
 enum { HZ_MENU_NORMAL, HZ_MENU_HEADER, HZ_MENU_SELECTED, HZ_MENU_EDITING, HZ_MENU_TITLE, HZ_MENU_HINT };
 
 typedef struct {
     int open;                                   /* 0 = nothing to draw */
     int rows;                                   /* lines in use */
+    int cols, place;                            /* width when not HZ_MENU_COLS (0); HZ_MENU_CENTER... */
     char text[HZ_MENU_ROWS][HZ_MENU_COLS + 1];  /* upper case ASCII 32..95 */
     uint8_t style[HZ_MENU_ROWS];
 } hz_menu_view;
@@ -20,5 +24,5 @@ void hz_menu_start(void);
 int hz_menu_copy(hz_menu_view *view);
 /* Nonzero while the menu is on screen: frame generation holds off. */
 int hz_menu_visible(void);
-/* The upper-left FPS counter (HZ_FPS_HUD; the menu's "FPS counter" item). */
+/* The upper-left counter (HZ_FPS_HUD): 0 = none, 1 = the FPS text, 2 = the performance meter (hz_perf.h). */
 int hz_menu_hud_on(void);

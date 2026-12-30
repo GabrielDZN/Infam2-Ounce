@@ -683,8 +683,14 @@ static const char* pad_sdl_type_name(int t)
 }
 
 /* Send port i's rumble state to its controller (with a fresh duration). */
+#ifdef __SWITCH__
+void hz_rumble_set(int port, uint16_t lo, uint16_t hi, unsigned hold_ms);   /* switch/horizon/src/hz_rumble.c */
+#endif
 static void pad_sdl_rumble_send(int i)
 {
+#ifdef __SWITCH__
+    hz_rumble_set(i, s_rumble[i].lo, s_rumble[i].hi, PAD_RUMBLE_HOLD_MS);
+#endif
     SDL_GameController* gc = s_sdl_controllers[i];
     if (!gc) return;
     PadRumble* r = &s_rumble[i];
@@ -2932,6 +2938,15 @@ emit:
     }
     pad_route_apply(port_no, data);   /* PS3_PAD_RECORD / PS3_PAD_REPLAY */
 #ifdef __SWITCH__
+    if (!port_no) {   /* a cutscene movie skips after a held START / CROSS (inf2_movie_skip.c; PS3_MOVIE_SKIP=0 = off) */
+        extern uint16_t inf2_movie_skip_pad(uint16_t buttons);
+        extern uint16_t hz_menu_pad(uint16_t buttons);   /* switch/horizon/src/hz_menu.c: PLUS + MINUS is the menu's */
+        u16 b = (u16)((data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] & 0xFF) | ((data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] & 0xFF) << 8));
+        b &= (u16)~inf2_movie_skip_pad(b);
+        b = hz_menu_pad(b);
+        data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] = (u16)(b & 0xFF);
+        data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] = (u16)(b >> 8);
+    }
     if (!port_no && data->len && hz_input_updates_enabled()) {
         const unsigned buttons = data->button[CELL_PAD_BTN_OFFSET_DIGITAL1] |
                                  (data->button[CELL_PAD_BTN_OFFSET_DIGITAL2] << 8);
