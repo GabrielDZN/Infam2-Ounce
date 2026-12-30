@@ -43,7 +43,12 @@
  * passes for the 256x192 TV feed (k_game_area; run 190 printed it, the model's block is not what the game passes, so every TV
  * frame ran the lifted decoder on the RADG5 thread). With it on, the first declined call of each reason is also printed once
  * (the registers, the descriptor and HBINK words) and the stats line counts the frames that used the game's block. First run
- * it together with PS3_NATIVE_BINK=2 (every call is checked against the lifted decoder), then with PS3_NATIVE_BINK=1. */
+ * it together with PS3_NATIVE_BINK=2 (every call is checked against the lifted decoder), then with PS3_NATIVE_BINK=1.
+ *
+ * Switch 2 port, 2026-12-30: with REAL_AREA on, a block that is neither the model's nor in k_game_area is taken on trial, and so
+ * are the 1280x720 cutscene movies (PS3_NATIVE_BINK_FILM=0: not these). The block holds the decoder's own buffer sizes, which do
+ * not enter the picture. On trial, the first TRIAL_FRAMES frames of a movie's buffers run both decoders as in the check run (the
+ * lifted result stays); any difference gives that movie back to the lifted decoder for good, no difference takes it over. */
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -60,7 +65,7 @@ void spu_0001_at_008BCE00_spu_func_0000B490(spu_context* ctx);
 
 enum {
     BINK_IMAGE = 2, FN_FRAME = 0xB490, CALL_LINK = 0xA98,
-    MAX_SESSIONS = 8, MAX_W = 512, MAX_H = 384, MAX_SURFACE = MAX_W * MAX_H * 3 / 2, MAX_PACKET = 1 << 20, STAGE_BYTES = 16384, DMA_TAG = 29,
+    MAX_SESSIONS = 8, MAX_W = 1280, MAX_H = 720, TV_W = 512, TV_H = 384, TRIAL_FRAMES = 4, MAX_SURFACE = MAX_W * MAX_H * 3 / 2, MAX_PACKET = 1 << 20, STAGE_BYTES = 16384, DMA_TAG = 29,
     HB_WIDTH = 0x00, HB_HEIGHT = 0x04, HB_FRAMENUM = 0x0C, HB_FLAGS = 0x20, HB_TYPE = 0x24, HB_TRACKS = 0x38,
     HB_DESC = 0xD0, HB_WORK = 0xDC, HB_DATA = 0xE8, HB_LSBUDGET = 0xF0, HB_SIZE = 0x11C, HB_KEY = 0x120, HB_AREA = 0x130,
     HB_BYTES = 344, DESC_BYTES = 120
@@ -96,6 +101,7 @@ enum { AREA_WORDS = 9 };
 static const struct { uint32_t w, h, word[AREA_WORDS]; } k_game_area[] = {
     { 256, 192, { 0x220, 0x210, 0xA40, 0x308, 0x220, 0x220, 0x440, 0x440, 0x840 } },
 };
+static int s_film = 1;                                    /* PS3_NATIVE_BINK_FILM */
 static int s_real_area;                                   /* PS3_NATIVE_BINK_REAL_AREA, read once with s_mode */
 static unsigned char s_decline_logged[R_COUNT];
 
@@ -106,6 +112,7 @@ typedef struct {
     uint32_t last_fn;                /* HBINK frame number of the last picture decoded natively */
     uint32_t seen_fn;                /* HBINK frame number of the last call for this movie, taken or declined */
     int poisoned;
+    int proved, rejected;            /* on trial: frames both decoders agreed on; 1 = they differed */
     size_t surf;
     uint8_t *last, *out, *pkt;
     size_t pkt_cap;
@@ -200,6 +207,7 @@ typedef struct {
     uint32_t dst_ea[3], prev_ea[3];       /* Y, V (cR), U (cB) */
     uint32_t id[8];
     size_t surf, ysz, csz;
+    int trial;                            /* a block or a size not verified yet */
     int game_area;                        /* the HBINK+0x130 block was the game's own (k_game_area), not the model's */
 } Job;
 
@@ -219,7 +227,7 @@ static int area_is_game_block(const spu_context* ctx, uint32_t area, uint32_t w,
 /* what the call is: 0 = the model takes it, else the decline reason + 1 */
 static int parse_job(spu_context* ctx, Job* j)
 {
-    j->game_area = 0;
+    j->game_area = j->trial = 0;
     if (reg(ctx, 0) != CALL_LINK) return R_CALLER + 1;
     const uint32_t desc = reg(ctx, 3), cmd = reg(ctx, 81);
     if (!ls_ok(desc, DESC_BYTES) || !ls_ok(cmd, HB_BYTES)) return R_ARGS + 1;
@@ -238,8 +246,9 @@ static int parse_job(spu_context* ctx, Job* j)
     if (reg(ctx, 4)) return R_WORK + 1;          /* HBINK+0xDC: the returned percentage is modelled for 0 only */
     j->w = ls32(ctx, desc + 4);
     j->h = ls32(ctx, desc + 8);
-    /* sizes: every gameplay movie is 128x96, 256x144 or 256x192; the 1280x720 cutscene movies (and the 4 s placeholder that
-     * stands in for them) stay with the lifted decoder, the host harness could not reproduce the PPU's inputs for them */
+    /* sizes: every gameplay movie is 128x96, 256x144 or 256x192; the cutscene movies are 1280x720 (on trial: the host harness
+     * could not reproduce the PPU's inputs for them) */
+    if ((j->w > TV_W || j->h > TV_H) && (!s_real_area || !s_film)) return R_DESC + 1;
     if (!j->w || !j->h || (j->w & 15u) || (j->h & 15u) || j->w > MAX_W || j->h > MAX_H || j->w != ls32(ctx, cmd + HB_WIDTH) ||
         j->h != ls32(ctx, cmd + HB_HEIGHT) || ls32(ctx, desc) != 2 || ls32(ctx, desc + 12) != j->w / 2 ||
         ls32(ctx, desc + 16) != j->h / 2)
@@ -251,6 +260,15 @@ static int parse_job(spu_context* ctx, Job* j)
         int bad = ls32(ctx, a) != 2 * j->w || ls32(ctx, a + 4) != j->h;
         for (uint32_t o = 8; o <= 0x1C && !bad; o += 4) bad = ls32(ctx, a + o) != q;
         if (bad && area_is_game_block(ctx, a, j->w, j->h)) { bad = 0; j->game_area = 1; }
+        if (bad && s_real_area) {
+            int sizes = 1;                               /* nine buffer sizes: whole quadwords inside the local store */
+            for (uint32_t k = 0; k < AREA_WORDS && sizes; k++) {
+                const uint32_t v = ls32(ctx, a + 4 * k);
+                sizes = v && !(v & 7u) && v < SPU_LS_SIZE;
+            }
+            if (sizes) { bad = 0; j->game_area = 1; j->trial = 1; }
+        }
+        if (j->w > TV_W || j->h > TV_H) j->trial = 1;
         if (bad) {
             if (!__atomic_exchange_n(&s_area_logged, 1, __ATOMIC_RELAXED)) {
                 fprintf(stderr, "[bink-native] HBINK+0x130 block not the modelled one (%ux%u), declined:", j->w, j->h);
@@ -366,6 +384,7 @@ static int decode_job(spu_context* ctx, Job* j, Session** out_s, int* pct)
         if (s->nat) { bink_native_close(s->nat); s->nat = NULL; }      /* a fresh decoder at every key frame */
         s->poisoned = 0;
     }
+    if (s->rejected) return R_AREA + 1;
     s->stamp = ++s_stamp;
     const uint32_t seen = s->seen_fn;
     s->seen_fn = j->fn;
@@ -494,13 +513,15 @@ static int bink_entry(spu_context* ctx)
 {
     if (__builtin_expect(__atomic_load_n(&s_mode, __ATOMIC_ACQUIRE) < 0, 0)) {
         const char* area = getenv("PS3_NATIVE_BINK_REAL_AREA");
+        const char* film = getenv("PS3_NATIVE_BINK_FILM");
+        __atomic_store_n(&s_film, !(film && film[0] == '0'), __ATOMIC_RELAXED);
         __atomic_store_n(&s_real_area, area && area[0] == '1', __ATOMIC_RELAXED);      /* published by the s_mode exchange below */
         const char* e = getenv("PS3_NATIVE_BINK");
         int m = e && e[0] ? (e[0] == '2' ? 2 : e[0] != '0') : 1, unset = -1;
         if (__atomic_compare_exchange_n(&s_mode, &unset, m, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
             fprintf(stderr, "[bink-native] RADG5 frame decode 0x%X: %s%s\n", FN_FRAME,
                     m == 2 ? "check run against the lifted decoder" : m ? "native (declines to the lifted decoder)" : "off",
-                    s_real_area ? ", the game's HBINK+0x130 block of the 256x192 TV feed accepted" : "");
+                    s_real_area ? ", the game's HBINK+0x130 block of the TV feeds accepted, others and the films on trial" : "");
     }
     if (!s_mode || t_in_check) return 0;
     const unsigned long long n = ADD(s_calls, 1) + 1;
@@ -515,7 +536,8 @@ static int bink_entry(spu_context* ctx)
         ok = !why;
         if (!ok) ctx->mfc_tag_mask = tag_mask0;
     }
-    if (ok && s_mode == 1) {
+    const int trial = ok && s_mode == 1 && j.trial && s->proved < TRIAL_FRAMES;
+    if (ok && s_mode == 1 && !trial) {
         commit(ctx, &j, s, pct, 1);
         ADD(s_native, 1);
         if (j.game_area) ADD(s_game_area_frames, 1);
@@ -591,10 +613,19 @@ static int bink_entry(spu_context* ctx)
                         "live local store %s (first byte %#lx), callee-saved registers %s (r%d)\n", nb, j.fn, j.w, j.h, j.key,
                         bad_pix ? "differs" : "same", pct, guest_pct, first_ls >= 0 ? "differs" : "same", first_ls < 0 ? 0L : first_ls,
                         bad_state > 1 ? "differ" : "same", bad_state > 1 ? bad_state - 2 : 0);
+            if (trial) {
+                s->rejected = 1;
+                fprintf(stderr, "[bink-native] %ux%u: the decoders differ, this movie stays with the lifted one\n", j.w, j.h);
+            }
             if (bad_pix) s->last_fn = j.fn - 1u;          /* stale: the next call loads the guest's picture */
         } else {
             ADD(s_native, 1);
             if (j.game_area) ADD(s_game_area_frames, 1);
+            if (trial && ++s->proved == TRIAL_FRAMES) {
+                fprintf(stderr, "[bink-native] %ux%u: %d frames equal to the lifted decoder's, native from here on (block", j.w, j.h, TRIAL_FRAMES);
+                for (uint32_t o = 0; o < 4 * AREA_WORDS; o += 4) fprintf(stderr, " %X", ls32(ctx, reg(ctx, 81) + HB_AREA + o));
+                fprintf(stderr, ")\n");
+            }
         }
         free(nat); free(g); free(ls0); free(ls1);
         pthread_mutex_unlock(&s_lock);
