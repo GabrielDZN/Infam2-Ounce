@@ -9,8 +9,8 @@ R=/src
 P="$R/work/port-switch2"
 PY=/opt/venv/bin/python
 fail() { echo "== FAILED: $*"; exit 1; }
-[ -f "$R/eboot/EBOOT_upd104.elf" ] || fail "no eboot/EBOOT_upd104.elf: run switch2/tools/prepare_psn.py first"
-for m in liblv2 libsysmodule libsre; do [ -f "$R/work/fw/$m.prx" ] || fail "no work/fw/$m.prx: run switch2/tools/prepare_psn.py first"; done
+[ -f "$R/eboot/EBOOT_upd104.elf" ] || fail "no eboot/EBOOT_upd104.elf: run switch2/tools/prepare_disc.py (or prepare_psn.py) first"
+for m in liblv2 libsysmodule libsre; do [ -f "$R/work/fw/$m.prx" ] || fail "no work/fw/$m.prx: run switch2/tools/prepare_disc.py (or prepare_psn.py) first"; done
 [ -f "$R/deps/sdl2-cmake-switch2/sdl2-config.cmake" ] || fail "no deps/sdl2-cmake-switch2: run switch2/build.sh deps first"
 jobs="${JOBS:-$(( $(nproc) / 2 ))}"; [ "$jobs" -gt 8 ] && jobs=8; [ "$jobs" -lt 1 ] && jobs=1
 export PORT_PY="$PY" PORT_LLVM=/opt/llvm PORT_SDL2_DIR="$R/deps/sdl2-cmake-switch2" PORT_JOBS="$jobs" PORT_LIFT_JOBS="$jobs"

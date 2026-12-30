@@ -1,23 +1,24 @@
 #!/bin/bash
 # Host step (Git Bash or Linux): lay out the Switch 2 SD card folder switch/infamous2-port/ under <dir> (the card's
-# root while it sits in the PC's reader, or any folder you copy to the card yourself). The US PSN copy (NPUA80638)
-# in the layout the PC port's setup uses for it: the game as the disc, Sony's 01.03 update on dev_hdd0.
+# root while it sits in the PC's reader, or any folder you copy to the card yourself). A disc copy (prepare_disc.py) or
+# the US PSN copy (prepare_psn.py), in the layout the PC port's setup uses: the game as the disc, the update on dev_hdd0.
 #   ../Infamous2Recomp.nro, ../Infamous2Recomp-quiet.nro   the program, in switch/ itself (work/out-switch2; the
 #                                                     -fg NROs too when frame generation was linked)
-#   EBOOT.elf                                         the decrypted 01.03 EBOOT (eboot/EBOOT_upd104.elf)
+#   EBOOT.elf                                         the decrypted v1.04 EBOOT (eboot/EBOOT_upd104.elf)
 #   env.txt                                           settings (switch/env.txt.example + switch2/env-switch2.txt; kept if there)
 #   logs/                                             live logs, read over FTP while the game runs
-#   game/disc/PS3_GAME                                the game folder (NPUA80638: PARAM.SFO, USRDIR, ...; ~15 GB)
-#   game/dev_hdd0/game/NPUA80638                      the 01.03 update (work/psn-update/NPUA80638)
-#   game/dev_flash                                    PS3 firmware files (RPCS3's dev_flash)
+#   game/disc/PS3_GAME                                the game folder (PARAM.SFO, USRDIR, ...; ~15 GB)
+#   game/dev_hdd0/game/<title>                        the update (disc: game/dev_hdd0, 01.04; PSN: work/psn-update, 01.03)
+#   game/dev_flash                                    PS3 firmware files (disc: game/dev_flash; PSN or --rpcs3: RPCS3's dev_flash)
 #   ../inf2probe/inf2probe.nro                        the hardware probe (switch2/probe), when it is built
 #
-#   sdcard.sh <dir> [--program-only] [--game <NPUA80638 folder>] [--rpcs3 <RPCS3 folder>]
+#   sdcard.sh <dir> [--program-only] [--game <folder>] [--rpcs3 <RPCS3 folder>]
+#   --game: a disc copy: the folder that holds PS3_GAME; the PSN copy: its NPUA80638 folder
 #   --program-only: the NROs, EBOOT.elf, env.txt and the probe only (for a new build; the game data stays)
 # Copies never delete or overwrite game data already on the card; an interrupted copy is redone on the next run.
 set -eu
 R="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"
-[ $# -ge 1 ] || { sed -n '2,15p' "$0"; exit 2; }
+[ $# -ge 1 ] || { sed -n '2,17p' "$0"; exit 2; }
 ROOT="$1"; shift
 command -v cygpath >/dev/null && ROOT="$(cygpath -u "$ROOT/")" && ROOT="${ROOT%/}"   # Git Bash: F: or F:\ -> /f
 game="$R/../inFamous 2 Extracted/NPUA80638"
@@ -32,12 +33,13 @@ while [ $# -gt 0 ]; do
     esac
     shift
 done
+if command -v cygpath >/dev/null; then game="$(cygpath -u "$game")"; [ -z "$rpcs3" ] || rpcs3="$(cygpath -u "$rpcs3")"; fi
 D="$ROOT/switch/infamous2-port"
 O="$R/work/out-switch2"
 fail() { echo "== FAILED: $*"; exit 1; }
 [ -d "$ROOT" ] || fail "no $ROOT"
 [ -f "$O/Infamous2Recomp.nro" ] || fail "no work/out-switch2/Infamous2Recomp.nro: run switch2/build.sh link first"
-[ -f "$R/eboot/EBOOT_upd104.elf" ] || fail "no eboot/EBOOT_upd104.elf: run switch2/tools/prepare_psn.py first"
+[ -f "$R/eboot/EBOOT_upd104.elf" ] || fail "no eboot/EBOOT_upd104.elf: run switch2/tools/prepare_disc.py (or prepare_psn.py) first"
 mkdir -p "$D/logs"
 # The NROs go straight into switch/ (the program finds its folder by its fixed path, not the NRO's); copies an
 # older layout left in the app folder are removed so the homebrew menu does not list each launcher twice.
@@ -54,20 +56,29 @@ echo "== program: $ROOT/switch/Infamous2Recomp*.nro ($(du -sh "$O/Infamous2Recom
 [ $only = 1 ] && exit 0
 
 PY=""; for c in python3 python; do "$c" -c "" 2>/dev/null && { PY=$c; break; }; done; [ -n "$PY" ] || fail "no Python"
-sfo_ver() {   # sfo_ver <PARAM.SFO>: its APP_VER
+sfo_get() {   # sfo_get <PARAM.SFO> <key>: its value
     "$PY" -I -c '
 import struct, sys
 d = open(sys.argv[1], "rb").read(); ko, do, n = struct.unpack_from("<III", d, 8)
 for i in range(n):
     kofs, fmt, ln, mx, dofs = struct.unpack_from("<HHIII", d, 20 + i * 16)
-    if d[ko + kofs:d.index(b"\0", ko + kofs)] == b"APP_VER": print(d[do + dofs:do + dofs + ln].rstrip(b"\0").decode())
-' "$1" 2>/dev/null
+    if d[ko + kofs:d.index(b"\0", ko + kofs)] == sys.argv[2].encode(): print(d[do + dofs:do + dofs + ln].rstrip(b"\0").decode())
+' "$1" "$2" 2>/dev/null | tr -d '\r'
 }
-U="$R/work/psn-update/NPUA80638"
+[ -f "$game/PS3_GAME/PARAM.SFO" ] && game="$game/PS3_GAME"   # a disc copy: what is copied is its PS3_GAME
+[ -f "$game/PARAM.SFO" ] && [ -d "$game/USRDIR" ] || fail "no game folder at $game (give --game)"
+title="$(sfo_get "$game/PARAM.SFO" TITLE_ID)"
 F="$rpcs3/dev_flash"
-[ -f "$game/PARAM.SFO" ] && [ -d "$game/USRDIR" ] || fail "no NPUA80638 game folder at $game (give --game)"
-[ "$(sfo_ver "$U/PARAM.SFO")" = "01.03" ] || fail "no 01.03 update in work/psn-update/NPUA80638: run switch2/tools/prepare_psn.py"
-[ -f "$F/sys/external/liblv2.sprx" ] || fail "no firmware in $F (give --rpcs3 <RPCS3's folder>)"
+case "$title" in
+    BCUS98125|BCES01143|BCES01144|BCES01229|BCAS20181)
+        U="$R/game/dev_hdd0/game/$title"; want=01.04; prep=prepare_disc.py
+        [ -n "$rpcs3" ] || F="$R/game/dev_flash" ;;
+    NPUA80638) U="$R/work/psn-update/$title"; want=01.03; prep=prepare_psn.py ;;
+    *) fail "$game is [$title], not a copy of inFAMOUS 2 this script knows" ;;
+esac
+[ "$(sfo_get "$U/PARAM.SFO" APP_VER)" = "$want" ] || fail "no $want update in $U: run switch2/tools/$prep"
+[ -f "$F/sys/external/liblv2.sprx" ] || fail "no firmware in $F: run switch2/tools/$prep, or give --rpcs3 <RPCS3's folder>"
+echo "== game: $title, update $want"
 
 copy() {   # copy <source dir> <destination dir>; skips one this script finished before, never deletes data there
     local src="$1" dst="$2" name parent
@@ -83,7 +94,7 @@ copy() {   # copy <source dir> <destination dir>; skips one this script finished
     cp -r "$src" "$parent/.$name.part" && mv "$parent/.$name.part" "$dst" && touch "$parent/.$name.done"
 }
 copy "$F" "$D/game/dev_flash"
-copy "$U" "$D/game/dev_hdd0/game/NPUA80638"
+copy "$U" "$D/game/dev_hdd0/game/$title"
 copy "$game" "$D/game/disc/PS3_GAME"
 mkdir -p "$D/game/gamedata"
 a=$(find "$game" -type f | wc -l); b=$(find "$D/game/disc/PS3_GAME" -type f | wc -l)

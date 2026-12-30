@@ -34,3 +34,7 @@ PS3RECOMP_AA=fxaa
 PS3RECOMP_VK_PRESENT=fifo
 # Frame generation (only in a build made with switch2/build.sh lsfg and your own Lossless.dll): 0 = off.
 PS3RECOMP_LSFG=0
+# The language of voices, subtitles and menus, when it should not follow the console's: pt-br, en, es, fr, de, it, ja ...
+# (the copy must have it: the US disc has the Brazilian dub). PS3_VOICE_LANG / PS3_TEXT_LANG split the two, by file name:
+# PS3_VOICE_LANG=english with PS3_TEXT_LANG=brazilian = English voices, Portuguese text.
+#PS3_LANG=pt-br
