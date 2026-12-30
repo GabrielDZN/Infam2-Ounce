@@ -29,6 +29,12 @@
  *      (shufb with a cwd/cwx pattern) or in a branch/address on word 0), so the native leaves those alone.
  * Declines: a FPCR other than round-toward-zero + flush-to-zero (the lifted TU's operations assume it).
  *
+ * audio-fight 2026-11-27: the block's float chain stays in the floating-point registers (aud_float.h: every result's range test and exponent-0 -> +0 pass on the float, no
+ * round trip through a general register per step), the double-precision step (spu_fesd / spu_dfm / spu_frds on word 0, two MSR FPCR and a call each in the
+ * engine's SPU__DP_RN) is integer arithmetic for the common operand classes (aud_ops.h: aud_fesd1 / aud_dfm1 / aud_frds1; the rest goes to the engine's
+ * functions), the 40 constants are read where they are used (blocktool.py), and the per-call counters are plain load + store, not LL/SC loops (this module
+ * runs on the audio thread only; the counters are diagnostics). PS3_NATIVE_AUD_GAINDP=0 sends the double-precision step to the engine's functions again.
+ *
  * PS3_NATIVE_AUD / PS3_NATIVE_AUD_GAIN: 1 (default) on, 0 off, 2 a check run: the hook computes the result and keeps it, the lifted block
  * runs, and the exit hook (0x1329, only called when g_aud_gain_check is set) compares word 0 of r9, r19, r20, r23 with it. A stats line
  * every 10 s and a line at the first native run. PS3_SPU_NATIVE=0 turns every native off. */
@@ -44,6 +50,17 @@
 #include "aud_ops.h"
 #include "gen/aud_gain_block.inc"
 
+/* The second copy of the curve (label loc_00000D68) moves quadwords between its float runs, so its native (gen/aud_gain2_block.inc, blockmix.py)
+ * works on the whole registers and stores. A check run has to undo the native's stores before the lifted block runs: they are logged. */
+typedef struct { int n; uint32_t addr[3]; u128 before[3], after[3]; } AudStoreLog;
+static inline __attribute__((always_inline)) void aud_block_store(spu_context* ctx, uint32_t addr, u128 v, AudStoreLog* log)
+{
+    if (log) { log->addr[log->n] = addr; log->before[log->n] = spu_ls_read128(ctx, addr); log->after[log->n] = v; log->n++; }
+    spu_ls_write128(ctx, addr, v);
+}
+#include "gen/aud_gain2_block.inc"
+_Static_assert(AUD_GAIN2_STORES == 3, "AudStoreLog holds the block's stores");
+
 int spu_native_register(int image_id, uint32_t addr, int (*fn)(spu_context*));
 
 #define GAIN_IMAGE 318u          /* relocmod_00905b00 in relocmods_register.c (lift_post.py checks it) */
@@ -57,19 +74,45 @@ static int s_mode = -1;
 static AudLog s_log;
 int g_aud_gain_check;                    /* 1 in the check run: the exit hook is only called then (patch_lifted.py guards the call) */
 #define ADD(f, n) __atomic_fetch_add(&(f), (n), __ATOMIC_RELAXED)
+/* a counter bumped on every call: a relaxed load + store (no LL/SC loop on the Cortex-A57); only the audio thread runs this module, and a lost increment would
+ * only move a diagnostic line */
+static inline unsigned long long bump(unsigned long long* p)
+{
+    const unsigned long long v = __atomic_load_n(p, __ATOMIC_RELAXED) + 1;
+    __atomic_store_n(p, v, __ATOMIC_RELAXED);
+    return v;
+}
 
 static const unsigned char s_out[4] = { 9, 19, 20, 23 };       /* the live-out registers (lanes.py B, minlive.py) */
+
+#define GAIN2_ENTRY 0xD68u
+#define GAIN2_EXIT  0xD69u
+#define GAIN_OTHER  0x408u       /* the third copy: only counted, in a check run */
+static Stat s_st2;
+static AudLog s_log2;
+static unsigned long long s_other_passes;
+int g_aud_gain2_check;
 
 static inline u128 splat(uint32_t v) { return aud_splat(v); }
 
 /* the block on the context's registers: out[i] = word 0 of s_out[i] after it (the generated scalar function: blocktool.py) */
 static inline void gain_run(const spu_context* ctx, uint32_t out[4]) { aud_gain_block(ctx, out); }
 
+static int s_mode2 = -1;
+
 static void stats(unsigned long long n)
 {
     fprintf(stderr, "[aud-gain] 10s stats: %llu calls: native %llu, declined %llu (fpcr %llu)", n, s_st.native, s_st.calls - s_st.native,
             s_st.declined[DECL_FPCR]);
     if (s_mode == 2) fprintf(stderr, ", check: compared %llu, differ %llu", s_st.cmp, s_st.bad);
+    fputc('\n', stderr);
+}
+
+static void stats2(unsigned long long n)
+{
+    fprintf(stderr, "[aud-gain2] 10s stats: %llu calls: native %llu, declined %llu (fpcr %llu)", n, s_st2.native, s_st2.calls - s_st2.native,
+            s_st2.declined[DECL_FPCR]);
+    if (s_mode2 == 2) fprintf(stderr, ", check: compared %llu, differ %llu; passes of the copy at 0x408: %llu", s_st2.cmp, s_st2.bad, s_other_passes);
     fputc('\n', stderr);
 }
 
@@ -80,9 +123,11 @@ static int gain_mode(void)
         m = aud_mode_from_env("GAIN");
         int unset = -1;
         __atomic_store_n(&g_aud_gain_check, m == 2, __ATOMIC_RELEASE);
+        __atomic_store_n(&g_aud_dp_fast, aud_mode_from_env("GAINDP") != 0, __ATOMIC_RELAXED);      /* before s_mode is published */
         if (__atomic_compare_exchange_n(&s_mode, &unset, m, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
-            fprintf(stderr, "[aud-gain] native channel gain curve (image %u at 0x%X, block sha %s): %s\n", GAIN_IMAGE, GAIN_ENTRY, AUD_GAIN_BLOCK_SHA,
-                    m == 2 ? "check run against the lifted block" : m ? "on" : "off");
+            fprintf(stderr, "[aud-gain] native channel gain curve (image %u at 0x%X, block sha %s): %s, double-precision step %s\n", GAIN_IMAGE, GAIN_ENTRY,
+                    AUD_GAIN_BLOCK_SHA, m == 2 ? "check run against the lifted block" : m ? "on" : "off",
+                    __atomic_load_n(&g_aud_dp_fast, __ATOMIC_RELAXED) ? "integer" : "the engine's");
     }
     return m;
 }
@@ -94,7 +139,7 @@ int aud_gain_hook(spu_context* ctx)
 {
     const int m = gain_mode();
     if (!m) return 0;
-    const unsigned long long call = __atomic_add_fetch(&s_st.calls, 1, __ATOMIC_RELAXED);
+    const unsigned long long call = bump(&s_st.calls);
     if (aud_stats_due(&s_log, call)) stats(call);
     if (!aud_fp_ok()) { ADD(s_st.declined[DECL_FPCR], 1); return 0; }
     uint32_t out[4];
@@ -105,7 +150,7 @@ int aud_gain_hook(spu_context* ctx)
         return 0;
     }
     for (int i = 0; i < 4; i++) ctx->gpr[s_out[i]] = splat(out[i]);
-    ADD(s_st.native, 1);
+    bump(&s_st.native);
     if (aud_first_run(&s_log)) fprintf(stderr, "[aud-gain] first native run: gain word %08X\n", out[0]);
     return 1;
 }
@@ -129,8 +174,78 @@ int aud_gain_exit(spu_context* ctx)
     return 0;
 }
 
+/* PS3_NATIVE_AUD_GAIN2 (else PS3_NATIVE_AUD): the second copy has its own switch */
+static int gain2_mode(void)
+{
+    int m = __atomic_load_n(&s_mode2, __ATOMIC_ACQUIRE);
+    if (__builtin_expect(m < 0, 0)) {
+        m = aud_mode_from_env("GAIN2");
+        int unset = -1;
+        __atomic_store_n(&g_aud_gain2_check, m == 2, __ATOMIC_RELEASE);
+        if (__atomic_compare_exchange_n(&s_mode2, &unset, m, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+            fprintf(stderr, "[aud-gain2] native second gain curve copy (image %u at 0x%X, block sha %s): %s\n", GAIN_IMAGE, GAIN2_ENTRY, AUD_GAIN2_BLOCK_SHA,
+                    m == 2 ? "check run against the lifted block" : m ? "on" : "off");
+    }
+    return m;
+}
+
+typedef struct { int valid; uint32_t w[AUD_GAIN2_NWRITTEN]; AudStoreLog stores; } Expect2;
+static _Thread_local Expect2 t_exp2;
+
+int aud_gain2_hook(spu_context* ctx)
+{
+    const int m = gain2_mode();
+    if (!m) return 0;
+    const unsigned long long call = bump(&s_st2.calls);
+    if (aud_stats_due(&s_log2, call)) stats2(call);
+    if (!aud_fp_ok()) { ADD(s_st2.declined[DECL_FPCR], 1); return 0; }
+    u128 out[AUD_GAIN2_NWRITTEN];
+    if (__builtin_expect(m == 2, 0)) {              /* keep the results and undo the stores: the lifted block runs next, the exit hook compares */
+        t_exp2.stores.n = 0;
+        aud_gain2_block(ctx, out, &t_exp2.stores);
+        for (int i = t_exp2.stores.n - 1; i >= 0; i--) spu_ls_write128(ctx, t_exp2.stores.addr[i], t_exp2.stores.before[i]);
+        for (int i = 0; i < AUD_GAIN2_NWRITTEN; i++) t_exp2.w[i] = out[i]._u32[0];
+        t_exp2.valid = 1;
+        return 0;
+    }
+    aud_gain2_block(ctx, out, NULL);
+    for (int i = 0; i < AUD_GAIN2_NWRITTEN; i++) ctx->gpr[aud_gain2_written[i]] = out[i];
+    bump(&s_st2.native);
+    if (aud_first_run(&s_log2)) fprintf(stderr, "[aud-gain2] first native run (block sha %s)\n", AUD_GAIN2_BLOCK_SHA);
+    return 1;
+}
+
+int aud_gain2_exit(spu_context* ctx)
+{
+    if (gain2_mode() != 2 || !t_exp2.valid) return 0;
+    t_exp2.valid = 0;
+    int bad_reg = -1, bad_store = -1;
+    for (int i = 0; i < AUD_GAIN2_NWRITTEN; i++)
+        if (ctx->gpr[aud_gain2_written[i]]._u32[0] != t_exp2.w[i]) { bad_reg = aud_gain2_written[i]; break; }
+    for (int i = 0; i < t_exp2.stores.n; i++) {       /* a later store of the block to the same line wins */
+        int superseded = 0;
+        for (int j = i + 1; j < t_exp2.stores.n; j++) superseded |= ((t_exp2.stores.addr[j] ^ t_exp2.stores.addr[i]) & (SPU_LS_SIZE - 16u)) == 0;
+        const u128 got = spu_ls_read128(ctx, t_exp2.stores.addr[i]);
+        if (!superseded && memcmp(&got, &t_exp2.stores.after[i], sizeof got)) { bad_store = i; break; }
+    }
+    ADD(s_st2.cmp, 1);
+    if (aud_first_run(&s_log2)) fprintf(stderr, "[aud-gain2] first check run: native and lifted block compared\n");
+    if (bad_reg >= 0 || bad_store >= 0) {
+        const unsigned long long nb = __atomic_add_fetch(&s_st2.bad, 1, __ATOMIC_RELAXED);
+        if (nb <= 12) fprintf(stderr, "[aud-gain2] check DIFFER #%llu: register %d, store %d\n", nb, bad_reg, bad_store);
+    }
+    return 0;
+}
+
+int aud_gain_other_pass(spu_context* ctx) { (void)ctx; if (gain2_mode() == 2) bump(&s_other_passes); return 0; }
+
 __attribute__((constructor)) static void aud_gain_register(void)
 {
     spu_native_register((int)GAIN_IMAGE, GAIN_ENTRY, aud_gain_hook);
     spu_native_register((int)GAIN_IMAGE, GAIN_EXIT, aud_gain_exit);
+    spu_native_register((int)GAIN_IMAGE, GAIN2_ENTRY, aud_gain2_hook);
+    spu_native_register((int)GAIN_IMAGE, GAIN2_EXIT, aud_gain2_exit);
+    spu_native_register((int)GAIN_IMAGE, GAIN_OTHER, aud_gain_other_pass);
 }
+
+#include "aud_pcm16.h"   /* last: its constructor registers after the gain entries */

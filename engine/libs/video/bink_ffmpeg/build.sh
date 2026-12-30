@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Build the common native codec from the upstream 7.1 release archive.
 set -euo pipefail
-if [[ $# != 3 || ($1 != host && $1 != switch) ]]; then
-    echo "usage: bash build.sh {host|switch} ffmpeg-7.1.tar.xz output-directory" >&2
+if [[ $# != 3 || ($1 != host && $1 != switch && $1 != switch2) ]]; then
+    echo "usage: bash build.sh {host|switch|switch2} ffmpeg-7.1.tar.xz output-directory" >&2
     exit 2
 fi
 target=$1
@@ -22,16 +22,19 @@ cd "$source_dir"
 patch --batch --fuzz=0 -p1 < "$here/ffmpeg-7.1-coded-percent.patch"
 options=(--disable-everything --disable-autodetect --disable-doc --disable-programs
          --disable-network --enable-decoder=bink --enable-pic)
-if [[ $target == switch ]]; then
+if [[ $target != host ]]; then
+    lib=libnx; cpu=cortex-a57; extra=()
+    # Switch 2: libounce is its libnx
+    [[ $target == switch2 ]] && { lib=libounce; cpu=cortex-a78; extra=(-D__SWITCH2__); }
     sdk=${DEVKITPRO:?set DEVKITPRO for the devkitA64/libnx SDK}
     export PATH="$sdk/devkitA64/bin:$PATH"
     compiler=aarch64-none-elf-gcc
     archiver=aarch64-none-elf-ar
-    cflags=(-D__SWITCH__ -D_GNU_SOURCE -mtp=soft -fPIE -ftls-model=local-exec "-I$sdk/libnx/include")
-    options+=(--disable-pthreads --enable-cross-compile --arch=aarch64 --cpu=cortex-a57
+    cflags=(-D__SWITCH__ "${extra[@]}" -D_GNU_SOURCE -mtp=soft -fPIE -ftls-model=local-exec "-I$sdk/$lib/include")
+    options+=(--disable-pthreads --enable-cross-compile --arch=aarch64 --cpu=$cpu
               --target-os=none --cross-prefix=aarch64-none-elf-
               "--extra-cflags=${cflags[*]}"
-              "--extra-ldflags=-fPIE -Wl,-z,notext -specs=$sdk/libnx/switch.specs -L$sdk/libnx/lib"
+              "--extra-ldflags=-fPIE -Wl,-z,notext -specs=$sdk/$lib/switch.specs -L$sdk/$lib/lib"
               "--extra-libs=-lnx -lm")
 else
     compiler=cc

@@ -31,8 +31,8 @@ static void fixture_copy_queries(VkCommandBuffer cmd,VkQueryPool pool,uint32_t f
     vkCmdCopyQueryPoolResults(cmd,pool,first,count,buf,offset,stride,
                              wait_for_copy ? flags | VK_QUERY_RESULT_WAIT_BIT : flags);
 }
-typedef struct { VkBuffer buf; VkDeviceMemory mem; void *ptr; VkDeviceSize size; int coherent; } vk_buffer;
-static struct { VkDevice device; VkPhysicalDevice phys; VkCommandBuffer cmd; unsigned timestamp_bits; } s_vk;
+typedef struct { VkBuffer buf; VkDeviceMemory mem; void *ptr; VkDeviceSize size; int coherent; VkBufferUsageFlags usage; VkMemoryPropertyFlags mem_flags; } vk_buffer;
+static struct { VkDevice device; VkPhysicalDevice phys; VkCommandBuffer cmd; unsigned timestamp_bits; VkPhysicalDeviceMemoryProperties memprops; } s_vk;
 static unsigned s_fif_cur;
 #define VK_FIF_MAX 2
 #define VK_CHECK(call, msg) do { if ((call) != VK_SUCCESS) return -1; } while (0)
@@ -55,6 +55,7 @@ int main(void) {
     u32 count=1;
     VkResult enumerated=vkEnumeratePhysicalDevices(instance,&count,&s_vk.phys);
     assert((enumerated==VK_SUCCESS || enumerated==VK_INCOMPLETE) && count);
+    vkGetPhysicalDeviceMemoryProperties(s_vk.phys,&s_vk.memprops);
     VkQueueFamilyProperties families[32];
     count=32; vkGetPhysicalDeviceQueueFamilyProperties(s_vk.phys,&count,families);
     u32 family=0;

@@ -9,7 +9,9 @@
  * Cases (style): 0 audio-range floats; 1 wide exponent range; 2 special words (exponent 255, denormals, -0, huge values) in the data; 3 zeros and ones;
  * 4 the size word with flag bits (|16, |1..3); 5 data that nearly overflows (results at FLT_MAX: the exact lean path); 6 the module's constants altered
  * in the store (the native must decline: result = lifted); 7 the data buffer placed over the module's constants and table (decline); 8 the same with the
- * constants restored after the data fill, so only the buffer-overlap test can decline (a native that ran here would read constants the function overwrote).
+ * constants restored after the data fill, so only the buffer-overlap test can decline (a native that ran here would read constants the function overwrote);
+ * 9 twiddle table words replaced; 10 audio-range data with a few special words (a hand loop must stop in the middle); 11 buffer not on a quadword or word.
+ * PS3_NATIVE_AUD_DEC_LOOPS (read by the native) selects the hand-written loops; every enabled group must have run passes.
  *   test_aud_dec <cases> <seed> [mode]     mode 0 = replay + negative controls; 1 = the native's check run (PS3_NATIVE_AUD=2); 2 = benchmark
  * The module image: $AUD_DEC_IMAGE (a file of 0x8080 bytes, see run_test_dec.sh). */
 #define _GNU_SOURCE
@@ -45,8 +47,8 @@ static uint32_t f2u(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 static float rfloat(float scale) { const float m = (float)(rnd() & 0xFFFFFF) / 16777216.0f; return (rnd() & 1 ? -m : m) * scale; }
 static void put32(uint8_t* ls, uint32_t a, uint32_t v) { if ((uint64_t)a + 4 > SPU_LS_SIZE) return; v = __builtin_bswap32(v); memcpy(ls + a, &v, 4); }
 
-enum { NSTYLES = 9 };
-static const char* const style_name[NSTYLES] = { "audio range", "wide exponents", "special words", "zeros and ones", "flag bits in the size", "near overflow", "constants altered", "buffer over the tables", "buffer over intact constants" };
+enum { NSTYLES = 12 };
+static const char* const style_name[NSTYLES] = { "audio range", "wide exponents", "special words", "zeros and ones", "flag bits in the size", "near overflow", "constants altered", "buffer over the tables", "buffer over intact constants", "twiddle table altered", "rare special words", "buffer unaligned" };
 static struct { int style; uint32_t r3; int overlap; } g_case;
 
 static uint32_t special_word(void)
@@ -68,9 +70,9 @@ static uint32_t data_word(int style)
     case 0: return f2u(rfloat(chance(10) ? 0.001f : 1.0f));
     case 1: { const int e = (int)rr(100, 154); return (rnd() & 0x807FFFFFu) | ((uint32_t)e << 23); }
     case 2: return chance(4) ? special_word() : f2u(rfloat(1.0f));
-    case 3: return chance(50) ? 0u : (chance(50) ? 0x3F800000u : 0xBF800000u);
+    case 3: return chance(50) ? (chance(20) ? 0x80000000u : 0u) : (chance(50) ? 0x3F800000u : 0xBF800000u);
     case 5: return chance(60) ? f2u(rfloat(2.0e38f)) : f2u(rfloat(1.0f));
-    case 6: case 7: case 8: return f2u(rfloat(1.0f));
+    case 6: case 7: case 8: case 9: case 10: case 11: return f2u(rfloat(1.0f));
     default: return f2u(rfloat(chance(5) ? 100.0f : 1.0f));
     }
 }
@@ -89,8 +91,16 @@ static void make_state(spu_context* ctx, int force_style)
     uint32_t buf = BUF + (chance(5) ? 16u * rr(1, 4) : 0u);
     if (style == 7) buf = RD_LSA + rr(0x5000, 0x6800) & ~15u;
     if (style == 8) buf = RD_LSA + (0x3000u + 16u * rr(0, 0x280));
+    if (style == 11) buf = BUF + rr(1, 15);
     for (uint32_t i = 0; i < 4u * (1u << k) + 64u; i += 4) put32(ls, buf + i, data_word(style));
     if (style == 8) memcpy(ls + RD_LSA + 0x5800, g_image + 0x5800, 0x400);   /* the constants intact again: the data fill did not reach them */
+    if (style == 9) {
+        const uint32_t words = rr(1, 200), mode = rnd() % 3;
+        for (uint32_t i = 0; i < words; i++)
+            put32(ls, RD_LSA + 0x6010 + 4u * rr(0, 0x43B), mode == 0 ? special_word() : mode == 1 ? f2u(rfloat(3.0e38f)) : f2u(rfloat(2.0f)));
+    }
+    if (style == 10)
+        for (uint32_t i = rr(1, 3); i; i--) put32(ls, buf + 4u * rr(0, (1u << k) - 1u), chance(50) ? special_word() : chance(50) ? 0x7F7FFFFFu : f2u(rfloat(3.4e38f)));
     if (style == 6) {                                            /* one pattern byte of the module's constants (the bit-reversal table or a shuffle quad) */
         static const uint32_t offs[] = { 0x5870, 0x58A0, 0x58F0, 0x5920, 0x5AD0, 0x5B10, 0x5BC0 };
         ls[RD_LSA + offs[rnd() % 7] + rr(0, 15)] ^= (uint8_t)(1u << rr(0, 7));
@@ -161,6 +171,42 @@ static void bench(unsigned long reps)
 }
 
 static unsigned long long total_native(void) { return t_st.native; }
+
+/* The pair pass against the engine's lane operations (aud_float.h): a -0 it stored would be erased by the function's later arithmetic,
+ * so the whole-function comparison cannot see it. */
+static int pair_kernel(unsigned long tries)
+{
+    static uint8_t ls[SPU_LS_SIZE];
+    unsigned long done = 0, bad = 0;
+    for (unsigned long i = 0; i < tries; i++) {
+        uint32_t x[2], t[2], got[2], want[2];
+        for (int k = 0; k < 2; k++) {
+            x[k] = chance(50) ? (chance(50) ? 0x80000000u : 0u) : data_word(chance(10) ? 2 : 0);
+            t[k] = chance(20) ? 0u : f2u(rfloat(1.0f));
+            put32(ls, 4u * (unsigned)k, x[k]);
+            put32(ls, 16u + 4u * (unsigned)k, t[k]);
+        }
+        const int multiply = (int)(rnd() & 1);
+        audp_mag mag = audp_mag_zero();
+        const audp r = aud_pair(audp_load(ls, 0, 4), audp_load(ls, 16, 20), multiply, &mag);
+        if (!audp_mag_ok(mag)) continue;
+        done++;
+        audp_store(ls, 32, 36, r);
+        for (int k = 0; k < 2; k++) { memcpy(&got[k], ls + 32 + 4 * k, 4); got[k] = __builtin_bswap32(got[k]); }
+        want[0] = aud_fma(x[0], t[!multiply], aud_fm(x[1], t[multiply]));
+        want[1] = aud_fms(x[1], t[!multiply], aud_fm(x[0], t[multiply]));
+        if (memcmp(got, want, sizeof got) && bad++ < 4)
+            fprintf(stderr, "pair kernel: x %08X %08X t %08X %08X multiply %d: got %08X %08X want %08X %08X\n", x[0], x[1], t[0], t[1], multiply, got[0], got[1], want[0], want[1]);
+    }
+    {
+        const u128 negative_zeros = { ._u32 = { 0x80000000u, 0x3F800000u, 0x80000000u, 0x00000000u } };
+        static const uint8_t flushed[16] = { 0, 0, 0, 0, 0x3F, 0x80, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };
+        audq_store(ls, 64, audq_reg(&negative_zeros));
+        if (memcmp(ls + 64, flushed, 16)) { bad++; fprintf(stderr, "quadword store: -0 not stored as +0\n"); }
+    }
+    printf("pair kernel against the lane operations: %lu compared, %lu differ\n", done, bad);
+    return bad != 0 || done < tries / 2;
+}
 
 static int negative_controls(spu_context* orig, spu_context* ref, spu_context* t, unsigned want)
 {
@@ -247,6 +293,12 @@ int main(int argc, char** argv)
     if (mode == 1) printf("; check: compared %llu differ %llu", t_st.cmp, t_st.bad);
     printf("\n");
     unsigned long long own = total_native();
+    printf("hand loops 0x%X: passes / left to the statements:", s_loops);
+    for (int i = 0; i < AUD_LOOP_GROUPS; i++) {
+        printf(" [%d] %llu/%llu", i, t_loop_passes[i], t_loop_bails[i]);
+        if ((s_loops >> i & 1u) && only < 0 && !t_loop_passes[i]) { fprintf(stderr, "hand loop group %d never ran a pass\n", i); bad++; }
+    }
+    printf("\n");
     printf("real dispatch: native table entries %d, misses %u\n", s_native_n, rd_native_misses(DEC_KEY));
     if (mode == 0) {
         if (taken == 0) { fprintf(stderr, "REAL_DISPATCH: the native never ran (taken 0 of %lu cases)\n", cases); bad++; }
@@ -254,6 +306,7 @@ int main(int argc, char** argv)
         printf("g_spu_native_ran %u == natives' own %llu\n", rd_native_ran(), own);
     } else if (!g_aud_dec_check || t_st.cmp == 0) { fprintf(stderr, "check run: g_aud_dec_check %d, compared %llu\n", g_aud_dec_check, t_st.cmp); bad++; }
     if (mode == 0 && negative_controls(a, b, (spu_context*)aligned_alloc(64, (sizeof(spu_context) + 63) & ~63ull), 100)) bad++;
+    if (mode == 0 && pair_kernel(200000)) bad++;
     printf("%s\n", bad ? "RESULT: FAIL" : "RESULT: PASS");
     return bad ? 1 : 0;
 }

@@ -215,6 +215,83 @@ extern volatile long g_rsx_hudlog_key;
 
 /* ---- the backend interface ---------------------------------------------- */
 
+/* (edge-gpu) one Edge item's slots in the next draw() call's vertices: the item header at ring word `hdr`, the draw's vertices
+ * [v0, v0 + count) (the item's vertex numbers), their rows from `row0` (the byte offset of v0's row in the draw's vertex data,
+ * relative to the first row the engine passes), spec[i] = slot << 8 | kind << 4 | word (kind 0 = unused; edge_slots.comp). */
+/* decode: four-bit raw attribute formats for full-span jobs, zero for
+ * ordinary rows. Never overlaps a slot named in spec. */
+#include "rsx_edge_stream.h"
+typedef struct rsx_be_edge_job {
+    u32 hdr, v0, count, row0;
+    u32 spec[3], decode;
+    rsx_edge_source source;
+    rsx_edge_aux aux;
+    u32 interleave;    /* Skin layout, or packed record offsets / flagged plane sizes. */
+} rsx_be_edge_job;
+enum { RSX_BE_EDGE_READY=1, RSX_BE_EDGE_PLANES=2 };
+/* (edge-gpu) the engine's counts, one line on stderr (the backend's PS3RECOMP_EDGE_GPUSKIN_LOG report) */
+void rsx_draw_engine_egpu_report(void);
+
+/* PS3_SHADOW_LIST: one group of shadow casters drawn with the bound program's instanced shader. */
+typedef struct {
+    u32 vertex_buffer, index_buffer;    /* binding identities: equal ones share a group */
+    s32 vertex_offset;
+    u32 first_index;
+} rsx_be_shadow_mesh;
+
+/* Standard indexed draw order so a backend can upload a group verbatim. */
+typedef struct {
+    u32 index_count, instances, first_index;
+    s32 vertex_offset;
+    u32 first_instance;
+} rsx_be_shadow_draw;
+
+/* A change of resident chunks just before the named draw, within one
+ * uniform window. Starts are strictly increasing and do not include zero. */
+typedef struct {
+    u32 first_draw, vertex_buffer, index_buffer;
+} rsx_be_shadow_binding;
+
+typedef struct {
+    rsx_topology topology;
+    u32 stride, vertex_buffer, index_buffer;
+    const u32* const* matrices;         /* per instance: 16 big-endian words, constant rows 256 to 259 */
+    u32 instances;
+    const rsx_be_shadow_draw* draws;
+    u32 draw_count;
+    const rsx_be_shadow_binding* changes;
+    u32 change_count;
+} rsx_be_shadow_group;
+
+enum {
+    RSX_BE_SHADOW_DIFF_VERTEX_BUFFER = 1u << 0,
+    RSX_BE_SHADOW_DIFF_VERTEX_OFFSET = 1u << 1,
+    RSX_BE_SHADOW_DIFF_INDEX_BUFFER = 1u << 2,
+    RSX_BE_SHADOW_DIFF_FIRST_INDEX = 1u << 3,
+    RSX_BE_SHADOW_DIFF_INDEX_COUNT = 1u << 4,
+    RSX_BE_SHADOW_DIFF_STRIDE = 1u << 5,
+    RSX_BE_SHADOW_DIFF_PIPELINE = 1u << 6,
+    RSX_BE_SHADOW_DIFF_BIAS = 1u << 7,
+    RSX_BE_SHADOW_DIFF_MATRIX_ROWS = 1u << 8,
+    RSX_BE_SHADOW_DIFF_OTHER_ROWS = 1u << 9,
+    RSX_BE_SHADOW_DIFF_NOT_RECORDED = 1u << 10,
+    RSX_BE_SHADOW_DIFF_FIELDS = 11,
+};
+
+typedef struct rsx_be_shadow_ops {
+    /* Objects one group may hold after the last recorded draw; 0: use the ordinary draws. */
+    u32 (*room)(void* user, rsx_topology topology, u32 stride);
+    int (*place)(void* user, u32 vbuf, u32 vertex_bytes, u32 ibuf, u32 index_bytes, u32 stride, rsx_be_shadow_mesh* out);
+    /* 0: nothing was recorded. */
+    int (*group)(void* user, const rsx_be_shadow_group* group);
+    /* Compare mode: watch before an ordinary draw, compare after it. */
+    int (*watch)(void* user, rsx_topology topology, u32 stride);
+    u32 (*compare)(void* user, const rsx_be_shadow_mesh* mesh, u32 index_count, u32 stride, const u32* matrix_be);
+    /* Optional device-lifetime capability. Only a nonzero result permits
+     * group() to receive an ordered buffer-change list. */
+    int (*can_rebind)(void* user);
+} rsx_be_shadow_ops;
+
 typedef struct rsx_draw_backend {
     void* user;
 
@@ -456,6 +533,28 @@ typedef struct rsx_draw_backend {
      * to the supplied nanosecond counter until detached with NULL. */
     void (*set_wait_counter)(void* user, u64* nanoseconds);
     void (*tag_depth_offset)(void* user, u32 handle, u32 location, u32 offset);
+    /* Optional (edge-gpu, PS3RECOMP_EDGE_GPUSKIN). Some slots of the vertices the next draw() call gets were left unfilled:
+     * these jobs name them, and a compute dispatch the backend records before that draw fills them (edge_slots.comp, from
+     * the Edge items the SPUs deferred: engine/runtime/spu/spu_edge_gpu.h). With jobs NULL the backend returns zero
+     * or RSX_BE_EDGE_READY plus optional capability bits. Otherwise 1 = taken (0: the engine fetches the slots itself). */
+    int (*edge_jobs)(void* user, const struct rsx_be_edge_job* jobs, u32 n);
+    /* Optional. Like draw_vbuf_ib, but with freshly fetched vertex bytes.
+     * The backend consumes or copies vertices before returning. */
+    void (*draw_vertices_ib)(void* user, rsx_topology topology, const void* vertices,
+                             u32 vertex_count, u32 stride, u32 ibuf, u32 index_count);
+    /* Optional ordered transfer of the pre-overlay color to/from a private image. */
+    int (*pause_scene_copy)(void* user, u32 surface, int restore);
+    /* Optional. The caller fills the reserved words immediately. The
+     * backend retains that immutable slice through the submission fence. */
+    rsx_edge_reserve_fn edge_reserve;
+    /* Optional (PS3_FD_STREAM). draw / draw_vertices_ib under the same promise
+     * as draw_vbuf_ib_again: since the draw before it only constants and the
+     * dynamic state that changed were sent. Same draw as those calls. */
+    void (*draw_again)(void* user, rsx_topology topology, const void* vertices,
+                       u32 vertex_count, u32 stride, const u32* indices, u32 index_count);
+    void (*draw_vertices_ib_again)(void* user, rsx_topology topology, const void* vertices,
+                                   u32 vertex_count, u32 stride, u32 ibuf, u32 index_count);
+    const rsx_be_shadow_ops* shadow;    /* optional (PS3_SHADOW_LIST) */
 } rsx_draw_backend;
 
 /* The light pass's constants, as the backend's shader reads them. */
@@ -514,6 +613,10 @@ void rsx_draw_engine_method(u32 method, u32 arg);
 /* count words of one FIFO header (guest byte order): method + 4 i (incr) or
  * method each time; method + 4 (count - 1) must stay below 0x2000. */
 void rsx_draw_engine_burst(u32 method, int incr, const u32* be_words, u32 count);
+/* PS3_RSX_OBJECT_RUN: 1 when the walker should offer headers (split: the engine is on its own thread). */
+int  rsx_draw_engine_object_run_counting(int split);
+/* The words from a command header to the end of what is stored; be_words[0] is the header. */
+void rsx_draw_engine_object_offer(const u32* be_words, u32 n_words, int handover);
 
 /* cellGcmSetDisplayBuffer, so the flip can resolve a buffer id to a surface
  * the engine has actually rendered rather than to whatever is bound. */
@@ -605,6 +708,11 @@ void rsx_draw_engine_write_topology_indices(u32 primitive, u32 source_refs,
  * replaced so far, whether a dump runs). */
 const char* rsx_texpack_dir(void);
 void rsx_texpack_status(unsigned* packs, unsigned* files, unsigned* applied, int* dumping);
+void rsx_draw_engine_occl_call(uint32_t target_ea, int split);
+uint32_t rsx_draw_engine_occl_marker(void);
+void rsx_draw_engine_occl_main_snapshot_begin(void);
+void rsx_draw_engine_occl_main_snapshot_end(void);
+int rsx_draw_engine_occl_snapshot_is_main(void);
 
 #ifdef __cplusplus
 }

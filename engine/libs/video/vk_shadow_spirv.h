@@ -7,6 +7,25 @@
 #include <string.h>
 
 typedef struct { unsigned count; uint16_t source[64]; } shadow_rows;
+enum { SHADOW_MATRIX_FIRST = 256, SHADOW_MATRIX_ROWS = 4 };
+
+/* A structured list supplies only one matrix per object. Keep the common
+ * register values at the front and put each matrix in register order. */
+static int shadow_shared_order(shadow_rows *layout, int *row_index)
+{
+    if (layout->count <= SHADOW_MATRIX_ROWS) return 0;
+    for (unsigned m = 0; m < SHADOW_MATRIX_ROWS; ++m)
+        if (row_index[SHADOW_MATRIX_FIRST + m] < 0) return 0;
+    unsigned at = 0;
+    for (unsigned i = 0; i < layout->count; ++i) {
+        const uint16_t row = layout->source[i];
+        if (row >= SHADOW_MATRIX_FIRST && row < SHADOW_MATRIX_FIRST + SHADOW_MATRIX_ROWS) continue;
+        layout->source[at++] = row;
+    }
+    for (unsigned m = 0; m < SHADOW_MATRIX_ROWS; ++m) layout->source[at++] = SHADOW_MATRIX_FIRST + m;
+    for (unsigned r = 0; r < at; ++r) row_index[layout->source[r]] = (int)r;
+    return 1;
+}
 
 enum shadow_op {
     SI_ENTRY=15, SI_INT=21, SI_FLOAT=22, SI_VECTOR=23, SI_ARRAY=28,
@@ -36,7 +55,8 @@ static int shadow_access_row(const uint32_t *p,const uint32_t **defs,uint32_t bo
     return (p[0]>>16)>=6 && shadow_literal(defs,bound,p[5],row) && *row<512;
 }
 
-static uint32_t *shadow_instance_spirv(const uint32_t *words,size_t length,shadow_rows *layout,size_t *out_length)
+static uint32_t *shadow_specialize_spirv(const uint32_t *words,size_t length,shadow_rows *layout,size_t *out_length,
+                                         int shared)
 {
     *out_length=0; layout->count=0;
     if (length<6 || length>262144 || words[0]!=0x07230203 || words[1]!=0x10000 ||
@@ -109,6 +129,9 @@ static uint32_t *shadow_instance_spirv(const uint32_t *words,size_t length,shado
         i+=n;
     }
     if(!accesses || offsets!=7 || !has_set || !array_stride || !block_dec) goto fail;
+    if (shared && !shadow_shared_order(layout, row_index)) goto fail;
+    const unsigned stride = shared ? SHADOW_MATRIX_ROWS : layout->count;
+    const unsigned common = layout->count - stride;
     /* Each rewritten access adds at most 15 words. */
     out=malloc((length+16u*(size_t)accesses+4u*(layout->count+1)+32)*sizeof(*out));
     if(!out) goto fail;
@@ -132,11 +155,17 @@ static uint32_t *shadow_instance_spirv(const uint32_t *words,size_t length,shado
         if(op==SI_ENTRY){
             *q++=((n+1)<<16)|op;memcpy(q,p+1,4*(n-1));q+=n-1;*q++=instance;
         } else if(op==SI_ACCESS && n>=5 && p[3]==uniform){
-            uint32_t row, idx=next++,base=next++,at=next++;unsigned skip;
+            uint32_t row;unsigned skip;
             if(!shadow_access_row(p,defs,bound,&skip,&row)) goto fail;
-            SI_EMIT(SI_LOAD,integer,idx,instance);
-            SI_EMIT(SI_MUL,integer,base,idx,constants+layout->count);
-            SI_EMIT(SI_ADD,integer,at,base,constants+(unsigned)row_index[row]);
+            const unsigned slot = (unsigned)row_index[row];
+            uint32_t at = constants + slot;
+            if (slot >= common) {
+                uint32_t idx=next++,base=next++;
+                at=next++;
+                SI_EMIT(SI_LOAD,integer,idx,instance);
+                SI_EMIT(SI_MUL,integer,base,idx,constants+stride);
+                SI_EMIT(SI_ADD,integer,at,base,constants+slot);
+            }
             *q++=((6+n-skip)<<16)|op;*q++=p[1];*q++=p[2];*q++=uniform;*q++=constants;*q++=at;
             memcpy(q,p+skip,4*(n-skip));q+=n-skip;
         } else { memcpy(q,p,4*n);q+=n; }
@@ -147,4 +176,14 @@ static uint32_t *shadow_instance_spirv(const uint32_t *words,size_t length,shado
     out[3]=next; *out_length=(size_t)(q-out);free(defs);return out;
 fail:
     free(defs);free(out);layout->count=0;return NULL;
+}
+
+static inline uint32_t *shadow_instance_spirv(const uint32_t *words, size_t length, shadow_rows *layout, size_t *out_length)
+{
+    return shadow_specialize_spirv(words, length, layout, out_length, 0);
+}
+
+static inline uint32_t *shadow_shared_spirv(const uint32_t *words, size_t length, shadow_rows *layout, size_t *out_length)
+{
+    return shadow_specialize_spirv(words, length, layout, out_length, 1);
 }

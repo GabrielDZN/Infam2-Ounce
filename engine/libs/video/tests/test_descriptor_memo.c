@@ -44,10 +44,10 @@ static VkDescriptorSet vk_batch_alloc_set(void)
     assert(record_count + 1 < 64);
     return (VkDescriptorSet)(uintptr_t)++record_count;
 }
-static void vk_eng_write_set(VkDescriptorSet set, VkBuffer ubuf,
+static void vk_eng_write_set(VkDescriptorSet set, VkBuffer vbuf, VkBuffer ubuf,
                              const VkDescriptorImageInfo* images, const VkDescriptorImageInfo* samplers)
 {
-    assert(ubuf);
+    assert(vbuf && ubuf);
     memcpy(records[(uintptr_t)set].images, images, sizeof records[0].images);
     memcpy(records[(uintptr_t)set].samplers, samplers, sizeof records[0].samplers);
 }
@@ -76,7 +76,7 @@ static void check_recent_hash(void)
 
 static VkDescriptorSet checked_draw(void)
 {
-    VkDescriptorSet set = vk_eng_batch_set((VkBuffer)(uintptr_t)1);
+    VkDescriptorSet set = vk_eng_batch_set((VkBuffer)(uintptr_t)1, (VkBuffer)(uintptr_t)1);
     VkDescriptorImageInfo images[16], samplers[16];
     vk_eng_image_infos(images, samplers);
     assert(!memcmp(records[(uintptr_t)set].images, images, sizeof images));

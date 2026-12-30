@@ -14,6 +14,9 @@
 
 #ifndef SPU_DMA_H
 #define SPU_DMA_H
+#ifdef __SWITCH__
+#include <hz_pose_link.h>
+#endif
 
 #if defined(__x86_64__) || defined(_M_X64)
 #include "spu_vis.h"
@@ -24,6 +27,9 @@
 #include "../../include/ps3emu/log_first.h"   /* PS3_LOG_FIRST */
 #include "../memory/guest_mem_atomic.h"
 #include "../syscalls/ps3_jobwait.h"   /* PS3_JOBWAIT_HOOK: PS3_MAIN_JOBWAIT wake on a PUT */
+#include "spu_get_observer.h"
+#include "spu_host_put.h"
+
 static inline void spu_get_copy(void* dst, const uint8_t* g, size_t n);   /* (spurt3) below: PS3_SPU_GET_WIDE */
 #include <stdint.h>
 #include <string.h>
@@ -107,10 +113,96 @@ static inline int spu_put_is_rsx(uint32_t ea, uint32_t n)
     int (*h)(uint32_t, uint32_t) = g_spu_put_rsx_hook;
     return h && h(ea, n);
 }
+/* PS3_SPU_DESC_FAST (default 1 under __SWITCH__ on AArch64 only; the PC builds keep gm_copy_to_desc, -DPS3_SPU_DESC_FAST=1 turns the wide
+ * form on there too; at run time PS3_SPU_DESC_FAST=0 = gm_copy_to_desc exactly as before, PS3_SPU_DESC_PF=<0..16> the prefetch distance).
+ * A PUT into memory the RSX reads (spu_put_is_rsx: Edge's vertex output, job 204's command blocks of 4096 bytes) is stored top-down with
+ * a release store per doubleword (gm_copy_to_desc, critic2). Console run 105 has 2.2% of the worker busy samples in that loop, sitting
+ * on the source loads between the store-releases. gm_copy_to_desc_wide (guest_mem_atomic.h) makes the same stores in the same order,
+ * but loads the source of 64 bytes first, and prefetches the destination lines for writing (PS3_SPU_DESC_PF lines ahead, default 6;
+ * 0 = no prefetch). Under 64 bytes there is nothing to widen: gm_copy_to_desc. */
+#ifndef PS3_SPU_DESC_FAST
+#  if defined(__SWITCH__) && defined(__aarch64__)
+#    define PS3_SPU_DESC_FAST 1
+#  else
+#    define PS3_SPU_DESC_FAST 0
+#  endif
+#endif
+#if PS3_SPU_DESC_FAST
+#  ifndef PS3_SPU_DESC_PF_DEFAULT
+#    define PS3_SPU_DESC_PF_DEFAULT 6
+#  endif
+#  if defined(_MSC_VER)
+__declspec(selectany) int g_spu_desc_cfg = -1;
+#  else
+__attribute__((weak)) int g_spu_desc_cfg = -1;     /* -1 not read yet; 0 = gm_copy_to_desc; n > 0 = the wide form, n - 1 lines of prefetch */
+#  endif
+static __attribute__((noinline, cold)) int spu_desc_cfg_init(void)
+{
+    const char* e = getenv("PS3_SPU_DESC_FAST");
+    int v = 0;
+    if (!(e && e[0] == '0')) {
+        const char* p = getenv("PS3_SPU_DESC_PF");
+        long pf = p && *p ? strtol(p, NULL, 10) : (long)PS3_SPU_DESC_PF_DEFAULT;
+        if (pf < 0) pf = 0;
+        if (pf > 16) pf = 16;
+        v = 1 + (int)pf;
+    }
+    __atomic_store_n(&g_spu_desc_cfg, v, __ATOMIC_RELAXED);
+    fprintf(stderr, "[spu-dma] PS3_SPU_DESC_FAST: PUTs into RSX-visible memory %s\n",
+            v ? "store 64 source bytes per step, destination prefetch (see PS3_SPU_DESC_PF)" : "use gm_copy_to_desc (one doubleword per step)");
+    return v;
+}
+static inline int spu_desc_cfg(void)
+{
+    int v = __atomic_load_n(&g_spu_desc_cfg, __ATOMIC_RELAXED);
+    if (__builtin_expect(v < 0, 0)) v = spu_desc_cfg_init();
+    return v;
+}
+#endif
+#ifdef PS3_SPU_DESC_TEST_COUNT              /* host tests only (host/dma_diff.c): which copy ran */
+extern unsigned long g_t_desc_wide, g_t_desc_ref;
+#  define SPU_DESC_COUNT(c) ((void)__atomic_fetch_add(&(c), 1ul, __ATOMIC_RELAXED))
+#else
+#  define SPU_DESC_COUNT(c) ((void)0)
+#endif
+#include "spu_dma_get.h"   /* PS3_SPU_DMA_GET: the short copy of an aligned GET / PUT (default off) */
+static int spu_put_copy_skipping(uint32_t ea, uint8_t* g, const void* s, uint32_t n);
 static inline void spu_put_copy(uint32_t ea, uint8_t* g, const void* s, uint32_t n)
 {
-    if (n > 4u && spu_put_is_rsx(ea, n)) gm_copy_to_desc(g, s, n);
-    else gm_copy_to(g, s, n);
+    if (__builtin_expect(g_spu_put_skip_hook != 0, 0) && spu_put_copy_skipping(ea, g, s, n)) return;
+    if (n > 4u && spu_put_is_rsx(ea, n)) {
+#if PS3_SPU_DESC_FAST
+        const int cfg = spu_desc_cfg();
+        if (cfg && n >= 64u) {   /* under 64 bytes it has nothing to widen */
+            SPU_DESC_COUNT(g_t_desc_wide);
+            gm_copy_to_desc_wide(g, s, n, (unsigned)(cfg - 1));
+            return;
+        }
+#endif
+        SPU_DESC_COUNT(g_t_desc_ref);
+        gm_copy_to_desc(g, s, n);
+    }
+    else {
+#if PS3_SPU_DMA_GET_ENABLE
+        const int dcfg = spu_dma_get_cfg();   /* PS3_SPU_DMA_GET */
+        if (dcfg && n != 0u && !(((uintptr_t)g | n) & 15u)) { spu_dma_put_copy(g, s, n, dcfg); return; }   /* g and n only: the source is the local store */
+        if (dcfg) SPU_DMAGET_COUNT(g_t_dmaput_fall);
+#endif
+        gm_copy_to(g, s, n);
+    }
+}
+/* (edge-gpu) PS3_EDGE_PUT_ELIDE: the hook knows the PUT it armed (same source, EA and size) and the dead bytes of it. The rest is
+ * stored high part first, as one top-down copy would: a stamp at the start is the last thing a reader can see. */
+static __attribute__((noinline, cold, unused)) int spu_put_copy_skipping(uint32_t ea, uint8_t* g, const void* s, uint32_t n)
+{
+    spu_put_skip skip;
+    spu_put_skip_fn hook = g_spu_put_skip_hook;
+    if (!hook(s, ea, n, &skip)) return 0;
+    if (skip.skip_from >= skip.skip_to || skip.skip_to > n) return 0;
+    const uint8_t* bytes = (const uint8_t*)s;
+    if (skip.skip_to < n) spu_put_copy(ea + skip.skip_to, g + skip.skip_to, bytes + skip.skip_to, n - skip.skip_to);
+    if (skip.skip_from != 0) spu_put_copy(ea, g, bytes, skip.skip_from);
+    return 1;
 }
 
 /* PS3_SPU_PUT_COH_INLINE (default 1 under __SWITCH__ only; the PC builds keep upstream's call into
@@ -724,7 +816,10 @@ static inline int mfc_do_transfer_raw(spu_context* spu, uint32_t lsa, uint64_t e
                   fputs(b, stderr);
               } } }
         /* GET: main memory -> local store */
+        const spu_get_observer *observer = __atomic_load_n(&g_spu_get_observer, __ATOMIC_RELAXED);
+        void *token = spu_get_before(observer, spu, lsa, ea, size);
         spu_get_copy(ls_ptr, (const uint8_t*)ea_ptr, size);   /* (spurt3) PS3_SPU_GET_WIDE */
+        spu_get_after(observer, spu, token);
         SPU_EDGE_VP_AFTER_GET(ls_ptr, size);   /* (edgevp) */
         /* SPU_STACKEA_WATCH (b): scan the just-loaded payload for a 0xD00Cxxxx
          * dword = the completion-word EA arriving in a job buffer. */
@@ -1110,15 +1205,25 @@ static inline __attribute__((always_inline)) int mfc_lean_check(spu_context* spu
     *plsa = lsa;
     return 1;
 }
-static __attribute__((noinline, unused)) int mfc_lean_get(spu_context* spu, uint32_t lsa, uint64_t ea, uint32_t size, uint32_t cmd)
+/* Keep the ordinary entry out of line. Only the dedicated command front
+ * instantiates a second copy, with the command known to be GET. */
+static inline __attribute__((always_inline)) int mfc_lean_get_body(spu_context* spu, uint32_t lsa, uint64_t ea, uint32_t size, uint32_t cmd)
 {
     int rc;
+#if PS3_SPU_DMA_GET_ENABLE
+    const int dcfg = spu_dma_read_cfg();  /* GET-only hints and copy settings, independent of PUT */
+    if (dcfg & SPU_DMA_GET_PF) spu_dma_pf_get(ea, size);
+#endif
     if (!mfc_lean_check(spu, &lsa, ea, size, cmd, &rc)) return rc;
     uint8_t* ls_ptr = &spu->ls[lsa];
     uint8_t* ea_ptr = vm_base + (uint32_t)ea;
     { extern int g_cri_video_dma;
       if (spu->image_id == 22 && size > 0x100)
           g_cri_video_dma = 1; }
+#if PS3_SPU_DMA_GET_ENABLE
+    if (dcfg) spu_dma_get_copy(ls_ptr, (const uint8_t*)ea_ptr, size, dcfg);   /* PS3_SPU_DMA_GET bit 1: the aligned short path */
+    else
+#endif
     spu_get_copy(ls_ptr, (const uint8_t*)ea_ptr, size);   /* (spurt3) PS3_SPU_GET_WIDE */
     SPU_EDGE_VP_AFTER_GET(ls_ptr, size);   /* (edgevp) */
     { extern void spu_overlay_note_get(spu_context*, uint32_t, const uint8_t*, uint32_t);
@@ -1127,12 +1232,18 @@ static __attribute__((noinline, unused)) int mfc_lean_get(spu_context* spu, uint
     if (__builtin_expect(g_spu_ls_watch_n != 0, 0)) mfc_lean_ls_watch_get(spu, lsa, ea, size);
     return 0;
 }
-static __attribute__((noinline, unused)) int mfc_lean_put(spu_context* spu, uint32_t lsa, uint64_t ea, uint32_t size, uint32_t cmd)
+static __attribute__((noinline, unused)) int mfc_lean_get(spu_context* spu, uint32_t lsa, uint64_t ea, uint32_t size, uint32_t cmd)
 {
-    int rc;
-    if (!mfc_lean_check(spu, &lsa, ea, size, cmd, &rc)) return rc;
-    uint8_t* ls_ptr = &spu->ls[lsa];
-    uint8_t* ea_ptr = vm_base + (uint32_t)ea;
+    return mfc_lean_get_body(spu, lsa, ea, size, cmd);
+}
+/* Shared publication for validated ordinary PUTs from local store or native job buffers. */
+static inline void mfc_lean_publish(spu_context* spu, uint32_t ea, const uint8_t* bytes, uint32_t size)
+{
+#ifdef __SWITCH__
+    /* WWS keeps the worker image installed while the job runs as an overlay. */
+    if (spu->resident_ovl==218 && hz_link_enabled && size>=96) hz_link_put(ea,bytes,size);
+#endif
+    uint8_t* ea_ptr = vm_base + ea;
     /* mfc_do_transfer_raw's PUT: the same copy-and-notify protocol. */
     extern int  spu_coh_is_reserved(uint32_t);
 #if PS3_SPU_PUT_COH_INLINE
@@ -1155,14 +1266,14 @@ static __attribute__((noinline, unused)) int mfc_lean_put(spu_context* spu, uint
     if (span_reserved) {
         const uint64_t llm = spu_lockline_mask_range((uint32_t)ea, size);
         spu_lockline_lock_mask(llm);
-        spu_put_copy((uint32_t)ea, (uint8_t*)ea_ptr, ls_ptr, size);   /* (critic2) */
+        spu_put_copy(ea, ea_ptr, bytes, size);   /* (critic2) */
         for (uint32_t a = a0; ; a += 128u) {
             if (SPU_PUT_RESV(a)) spu_coh_notify_write_except(a, spu);
             if (a == a1) break;
         }
         spu_lockline_unlock_mask(llm);
     } else {
-        spu_put_copy((uint32_t)ea, (uint8_t*)ea_ptr, ls_ptr, size);   /* (critic2) */
+        spu_put_copy(ea, ea_ptr, bytes, size);   /* (critic2) */
         for (uint32_t a = a0; ; a += 128u) {
             if (SPU_PUT_RESV(a)) {
                 const uint64_t llm = spu_lockline_mask_ea(a);
@@ -1174,11 +1285,21 @@ static __attribute__((noinline, unused)) int mfc_lean_put(spu_context* spu, uint
         }
     }
     { extern void (*g_spu_put_hook)(uint32_t ea, uint32_t size);
-      if (g_spu_put_hook) g_spu_put_hook((uint32_t)ea, size); }
+      if (g_spu_put_hook) g_spu_put_hook(ea, size); }
     PS3_JOBWAIT_HOOK(ea, size);   /* PS3_MAIN_JOBWAIT: after the copy and the lock-line stripes, wakes a parked job poll */
     { extern uint32_t g_barrier_sync_watch;
       const uint32_t b = g_barrier_sync_watch;
-      if (__builtin_expect(b != 0, 0)) mfc_lean_sync_put(spu, b, (uint32_t)ea, size, (const uint8_t*)ls_ptr); }
+      if (__builtin_expect(b != 0, 0)) mfc_lean_sync_put(spu, b, ea, size, bytes); }
+}
+
+static __attribute__((noinline, unused)) int mfc_lean_put(spu_context* spu, uint32_t lsa, uint64_t ea, uint32_t size, uint32_t cmd)
+{
+    int rc;
+#if PS3_SPU_DMA_GET_ENABLE
+    if (spu_dma_get_cfg() & SPU_DMA_GET_PF) spu_dma_pf_put(ea, size);   /* PS3_SPU_DMA_GET bit 2: the destination's first lines, for writing */
+#endif
+    if (!mfc_lean_check(spu, &lsa, ea, size, cmd, &rc)) return rc;
+    mfc_lean_publish(spu, (uint32_t)ea, spu->ls + lsa, size);
     return 0;
 }
 static __attribute__((noinline, cold, unused)) int mfc_lean_neither(spu_context* spu, uint32_t lsa, uint64_t ea,
@@ -1319,12 +1440,33 @@ static inline int mfc_do_transfer_lean(spu_context* spu, uint32_t lsa, uint64_t 
  * (spu_jobrec.h, PS3_JOBREC / PS3_JOBREPLAY) a job being recorded logs its
  * transfers and one being replayed is served from its recording. Off, this is
  * one load and a branch not taken. */
+/* (edge-gpu) every PUT, before its data moves: g_spu_put_ls_hook (spu_channels.c). Called by mfc_do_transfer and by
+ * spu_mfc_cmd's PS3_SPU_XFER_FRONT path, which goes to mfc_do_transfer_lean directly (the lifted code's PUTs on the console:
+ * run 129 missed them all). A new path to mfc_do_transfer_lean / _raw must call it too (runtime/spu/tests/test_spu_put_ls_hook.c). */
+static inline __attribute__((always_inline)) void mfc_put_ls_hook(spu_context* spu, uint32_t lsa, uint64_t ea,
+                                                                  uint32_t size, uint32_t cmd)
+{
+    extern void (*g_spu_put_ls_hook)(spu_context*, uint32_t, uint32_t, uint32_t);
+    if (__builtin_expect(g_spu_put_ls_hook != 0, 0) && mfc_is_put(cmd)) g_spu_put_ls_hook(spu, lsa, (uint32_t)ea, size);
+}
+
+/* (edge-gpu) A replayed PUT moves no bytes: the PUT the hook armed is claimed here, so its counts match the copy's on the console. */
+static __attribute__((noinline, cold, unused)) void mfc_replay_put_skip(spu_context* spu, uint32_t lsa, uint64_t ea, uint32_t size)
+{
+    spu_put_skip skip;
+    (void)g_spu_put_skip_hook(spu->ls + (lsa & SPU_LS_MASK), (uint32_t)ea, size, &skip);
+}
+
 static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
                                   uint32_t size, uint32_t cmd)
 {
+    mfc_put_ls_hook(spu, lsa, ea, size, cmd);   /* (edge-gpu) */
     if (__builtin_expect(g_spu_jobrec_mode != 0, 0)) {
         int rc;
-        if (spu_jobrec_dma(spu, lsa, ea, size, cmd, &rc)) return rc;
+        if (spu_jobrec_dma(spu, lsa, ea, size, cmd, &rc)) {
+            if (g_spu_put_skip_hook && (g_spu_jobrec_mode & SPU_JOBREC_REPLAY) && mfc_is_put(cmd)) mfc_replay_put_skip(spu, lsa, ea, size);
+            return rc;
+        }
     }
     if (__builtin_expect(spu_dma_fast(), 1)) return mfc_do_transfer_lean(spu, lsa, ea, size, cmd);
     return mfc_do_transfer_raw(spu, lsa, ea, size, cmd);
@@ -1341,10 +1483,12 @@ static inline int mfc_do_transfer(spu_context* spu, uint32_t lsa, uint64_t ea,
  * SPU event 0x2 (MFC DMA list stall-and-notify) and returns -- the WWS
  * jobmanager's interrupt handler processes the arrived portion and writes
  * MFC_WrListStallAck to resume the rest (mfc_list_stall_ack below). */
+#include "spu_list_pf.h"   /* PS3_SPU_LIST_PF: spu_list_pf_begin / spu_list_pf_elem */
 static inline int mfc_run_list(spu_context* spu, uint32_t elem_lsa,
                                uint32_t num_left, uint32_t dest_lsa,
                                uint64_t ea_base, uint32_t base_cmd, uint32_t tag)
 {
+    const unsigned pf_depth = spu_list_pf_begin(spu, elem_lsa, num_left, base_cmd);   /* 0 = the one-element look-ahead below */
     for (uint32_t i = 0; i < num_left; i++) {
         uint32_t el = (elem_lsa + i * 8) & SPU_LS_MASK;
         uint32_t size_and_flags = spu_ls_read32(spu, el);
@@ -1395,11 +1539,12 @@ static inline int mfc_run_list(spu_context* spu, uint32_t elem_lsa,
                       eal, xfer_size, (dest_lsa & ~15u) | (eal & 15u), spu_ls_read32(spu, 0x4010),
                       spu_ls_read32(spu, 0x4014), spu_ls_read32(spu, 0x4018), spu_ls_read32(spu, 0x4020)); }
 
+        if (pf_depth && i + pf_depth < num_left) spu_list_pf_elem(spu, elem_lsa + (i + pf_depth) * 8u, mfc_is_get(base_cmd));   /* PS3_SPU_LIST_PF */
 #ifdef __SWITCH__
         /* The Switch build: a GET list's copies wait on their source lines coming from memory (console run 52:
          * most of gm_copy_from's samples on its first loads; the transfers are many and small). Start the next
          * element's source on its way while this one is copied. A prefetch never faults. */
-        if ((base_cmd & 0x40) && i + 1 < num_left) {
+        if (!pf_depth && (base_cmd & 0x40) && i + 1 < num_left) {
             extern uint8_t* vm_base;
             const uint32_t nel = (elem_lsa + (i + 1) * 8) & SPU_LS_MASK;
             const uint32_t nsz = spu_ls_read32(spu, nel) & 0x7FFF;

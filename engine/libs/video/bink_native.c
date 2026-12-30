@@ -1,7 +1,7 @@
 #include "bink_native.h"
 
 #include <limits.h>
-#include <stdatomic.h>
+#include <pthread.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,29 +11,42 @@
 #include <libavutil/intreadwrite.h>
 #include <libavutil/mem.h>
 
-enum { MAX_DIMENSION = 4096, MAX_AUDIO_TRACKS = 256 };
+enum { MAX_DIMENSION = 4096, MAX_AUDIO_TRACKS = 256, MAX_INSTANCES = 16 };
 
-/* The minimal libavcodec build has no thread-safe global initialization.
- * Overlapping movies can take their guest path without waiting. */
-static atomic_flag codec_in_use = ATOMIC_FLAG_INIT;
+/* The minimal libavcodec build (--disable-pthreads) has no thread-safe global initialization: the Bink decoder builds
+ * its static tables on the first avcodec_open2. Opens (and closes) are therefore serialized; after that each instance
+ * is independent, so several movies can play at once (a title's TV feeds and UI clips overlap). The caller still
+ * must not use one instance from two threads at a time. More than MAX_INSTANCES movies at once are declined. */
+static pthread_mutex_t open_lock = PTHREAD_MUTEX_INITIALIZER;
+static int instances_open;
 
 struct BinkNative {
     AVCodecContext *decoder;
     AVFrame *frame;
+    AVFrame *reference;   /* the last picture returned; its planes are the ones the decoder predicts the next frame from */
     AVPacket *packet;
     int width, height;
-    bool failed;
+    bool failed, counted;
 };
+
+static void release_locked(BinkNative *movie)
+{
+    av_packet_free(&movie->packet);
+    av_frame_free(&movie->frame);
+    av_frame_free(&movie->reference);
+    avcodec_free_context(&movie->decoder);
+    if (movie->counted)
+        instances_open--;
+    free(movie);
+}
 
 void bink_native_close(BinkNative *movie)
 {
     if (!movie)
         return;
-    av_packet_free(&movie->packet);
-    av_frame_free(&movie->frame);
-    avcodec_free_context(&movie->decoder);
-    free(movie);
-    atomic_flag_clear_explicit(&codec_in_use, memory_order_release);
+    pthread_mutex_lock(&open_lock);
+    release_locked(movie);
+    pthread_mutex_unlock(&open_lock);
 }
 
 BinkNative *bink_native_open(uint32_t codec_tag, uint32_t width,
@@ -47,7 +60,9 @@ BinkNative *bink_native_open(uint32_t codec_tag, uint32_t width,
     BinkNative *movie = calloc(1, sizeof(*movie));
     if (!movie)
         return NULL;
-    if (atomic_flag_test_and_set_explicit(&codec_in_use, memory_order_acquire)) {
+    pthread_mutex_lock(&open_lock);
+    if (instances_open >= MAX_INSTANCES) {
+        pthread_mutex_unlock(&open_lock);
         free(movie);
         return NULL;
     }
@@ -59,7 +74,8 @@ BinkNative *bink_native_open(uint32_t codec_tag, uint32_t width,
     movie->decoder = avcodec_alloc_context3(codec);
     movie->frame = av_frame_alloc();
     movie->packet = av_packet_alloc();
-    if (!movie->decoder || !movie->frame || !movie->packet)
+    movie->reference = av_frame_alloc();
+    if (!movie->decoder || !movie->frame || !movie->reference || !movie->packet)
         goto fail;
     movie->decoder->codec_tag = codec_tag;
     movie->decoder->width = movie->width;
@@ -72,10 +88,14 @@ BinkNative *bink_native_open(uint32_t codec_tag, uint32_t width,
     AV_WL32(movie->decoder->extradata, video_flags);
     if (avcodec_open2(movie->decoder, codec, NULL) < 0)
         goto fail;
+    movie->counted = true;
+    instances_open++;
+    pthread_mutex_unlock(&open_lock);
     return movie;
 
 fail:
-    bink_native_close(movie);
+    release_locked(movie);
+    pthread_mutex_unlock(&open_lock);
     return NULL;
 }
 
@@ -93,6 +113,15 @@ static int coded_percent(const AVFrame *frame)
             return -1;
     }
     return percent;
+}
+
+/* libavutil's av_get_random_seed (random_seed.o) reads the AArch64 PMU cycle counter (pmccntr_el0), which Horizon does not let
+ * a program read. Nothing in the Bink decoder asks for a seed: the only callers are av_parse_color("random"/"bikeshed")
+ * and av_aes_ctr_set_random_iv, but libavutil's option parser (opt.o -> parseutils.o) pulls the member into every link.
+ * Defining the symbol here keeps the archive member (and its mrs) out of the NRO. Never called by the decoder. */
+uint32_t av_get_random_seed(void)
+{
+    return 0x9E3779B9u;
 }
 
 int bink_native_decode(BinkNative *movie, const uint8_t *packet,
@@ -145,7 +174,28 @@ int bink_native_decode(BinkNative *movie, const uint8_t *packet,
             yvu += width;
         }
     }
-    av_frame_unref(movie->frame);
+    av_frame_unref(movie->reference);
+    av_frame_move_ref(movie->reference, movie->frame);
     movie->failed = false;
     return percent;
+}
+
+/* Replaces the picture the next inter frame is predicted from with `yvu` (the layout bink_native_decode writes). libavcodec's
+ * Bink decoder keeps a reference to the buffers of the frame it returned, so writing into them sets its reference picture.
+ * Needs a frame decoded by this instance before. Returns 0, or -1 with nothing changed. */
+int bink_native_set_reference(BinkNative *movie, const uint8_t *yvu, size_t size)
+{
+    if (!movie || movie->failed || !yvu || size != (size_t)movie->width * movie->height * 3 / 2 || !movie->reference->data[0])
+        return -1;
+    const int yvu_planes[] = {0, 2, 1};
+    for (int i = 0; i < 3; ++i) {
+        int plane = yvu_planes[i];
+        int width = plane ? movie->width / 2 : movie->width;
+        int height = plane ? movie->height / 2 : movie->height;
+        for (int row = 0; row < height; ++row) {
+            memcpy(movie->reference->data[plane] + (size_t)row * movie->reference->linesize[plane], yvu, width);
+            yvu += width;
+        }
+    }
+    return 0;
 }

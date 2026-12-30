@@ -47,7 +47,7 @@ int main(void) {
         assert(hints[0]/64==hot || hints[1]/64==hot);
         if (hints[0]/64!=hot && ((uintptr_t)(&v[i]+1)-1)/64!=hot) ++missed_by_tail;
     }
-    assert(missed_by_tail==4);
+    assert(missed_by_tail==6);
     eng_ic_entry *iprev=NULL;
     ix[0].next=3; n=0;
     ENG_CACHE_PREDICT(ix, iprev, &ix[0], ENG_IC_PREFETCH_LAST);

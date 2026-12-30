@@ -11,6 +11,8 @@ with tempfile.TemporaryDirectory() as tmp:
     (work / "switch.h").write_text("""
 #include <stdint.h>
 typedef int Handle, Result;
+uint64_t armGetSystemTick(void);
+uint64_t armTicksToNs(uint64_t ticks);
 typedef struct { struct { uint64_t x; } pc; uint64_t lr; } ThreadContext;
 enum { ThreadActivity_Paused, ThreadActivity_Runnable };
 #define R_SUCCEEDED(r) ((r)==0)

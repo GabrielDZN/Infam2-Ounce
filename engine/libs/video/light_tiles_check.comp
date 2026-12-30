@@ -1,0 +1,42 @@
+#version 450
+// (light-tiles) PS3_VK_LIGHT_TILES=2: counts the pixels where the tiled light pass (bindings 0, 1) differs from the full
+// loop (bindings 2, 3) in either RGBA8 target, in the pass's stats entry (vk_light_tiles.inc). Texel values of an RGBA8
+// image are bytes / 255, so equal floats are equal bytes. No workgroup barrier and no shared memory: the Eglantine emulator
+// cannot translate BAR with a register operand; a differing pixel is rare, so one global atomic each costs nothing.
+//
+// Build (embedded as vk_light_tiles_spv.h by spv.sh):
+//   glslangValidator -V --target-env vulkan1.0 -S comp light_tiles_check.comp
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D tiledDiffuse;
+layout(set = 0, binding = 1) uniform sampler2D tiledSpecular;
+layout(set = 0, binding = 2) uniform sampler2D fullDiffuse;
+layout(set = 0, binding = 3) uniform sampler2D fullSpecular;
+layout(std430, set = 0, binding = 4) buffer Stats { uint s[]; } st;
+layout(push_constant) uniform PC { uint width; uint height; } pc;
+
+// These mirror VK_LT_STAT_* in vk_light_tiles.inc (static asserts there).
+const uint kStatDiffuseMismatches = 6u;
+const uint kStatSpecularMismatches = 7u;
+const uint kStatFullLitPixels = 10u;
+const uint kStatTiledLitPixels = 11u;
+
+bool differs(sampler2D a, sampler2D b, ivec2 px)
+{
+    return any(notEqual(texelFetch(a, px, 0), texelFetch(b, px, 0)));
+}
+
+bool isLit(sampler2D diffuse, sampler2D specular, ivec2 px)
+{
+    return any(notEqual(texelFetch(diffuse, px, 0), vec4(0.0))) || any(notEqual(texelFetch(specular, px, 0), vec4(0.0)));
+}
+
+void main()
+{
+    uvec2 px = gl_GlobalInvocationID.xy;
+    if (px.x >= pc.width || px.y >= pc.height) return;
+    if (differs(tiledDiffuse, fullDiffuse, ivec2(px))) atomicAdd(st.s[kStatDiffuseMismatches], 1u);
+    if (differs(tiledSpecular, fullSpecular, ivec2(px))) atomicAdd(st.s[kStatSpecularMismatches], 1u);
+    if (isLit(fullDiffuse, fullSpecular, ivec2(px))) atomicAdd(st.s[kStatFullLitPixels], 1u);
+    if (isLit(tiledDiffuse, tiledSpecular, ivec2(px))) atomicAdd(st.s[kStatTiledLitPixels], 1u);
+}

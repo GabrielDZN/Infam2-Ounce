@@ -1,4 +1,5 @@
 #include "rsx_vertex_compact.h"
+#include "rsx_vertex_implicit.h"
 #include "rsx_commands.h"
 #include "rsx_vertex_formats.h"
 
@@ -498,6 +499,14 @@ static inline const u8* rsx_fetch_source(
         memcpy(v, fetch->default_value, 16);                                 \
     }
 
+static inline void rsx_vertex_fill_default_slot(const rsx_vertex_fetch_plan* plan,
+    u32 slot, u32 count, u8* out)
+{
+    const float* value = plan->attr[plan->layout.attrs[slot]].default_value;
+    for (u32 i = 0; i < count; ++i)
+        memcpy(out + (u64)i * plan->layout.stride + slot * 16u, value, 16);
+}
+
 /* One slot of rsx_vertex_fetch_all: 0 exactly when some reference's
  * fetch_one would fail on this attribute (an invalid ATTR0). */
 static int rsx_vertex_fetch_slot(
@@ -509,9 +518,7 @@ static int rsx_vertex_fetch_slot(
     const rsx_vertex_fetch_attr* fetch = &plan->attr[attr];
     const u32 type = fetch->desc.type, size = fetch->desc.size;
     if (!type || !size) {
-        for (u32 i = 0; i < count; i++)
-            memcpy(out + (u64)i * ostride + slot * 16u,
-                   fetch->default_value, 16);
+        rsx_vertex_fill_default_slot(plan, slot, count, out);
         return 1;
     }
     if (type == RSX_VTX_TYPE_FLOAT && size == 3) {
@@ -704,9 +711,8 @@ static inline __attribute__((always_inline)) void rsx_vertex_fetch_partial_half_
     }
 }
 
-/* Select once per span. Keeping this outside the profiled parent preserves
- * the live dock-to-tower counters on the rest of the format dispatcher. */
-static __attribute__((noinline,no_profile_instrument_function)) void rsx_vertex_fetch_fixed_half(
+/* Select once per span. */
+static __attribute__((noinline)) void rsx_vertex_fetch_fixed_half(
     const u8* base, u8* out, u32 count, u32 source_stride, u32 output_stride, u32 components)
 {
     switch (components) {
@@ -948,6 +954,74 @@ int rsx_vertex_fetch_all_ex(
         } else if (!rsx_vertex_fetch_slot(plan, slot, refs, count, out)) return 0;
     }
     return 1;
+}
+
+/* (edge-gpu) rsx_vertex_fetch_all_ex with the slots in skip_slots (bit = slot) left unwritten: a compute dispatch fills them
+ * (PS3RECOMP_EDGE_GPUSKIN). skip_slots == 0 is rsx_vertex_fetch_all_ex itself. */
+int rsx_vertex_fetch_all_ex2(
+    const rsx_vertex_fetch_plan* plan, const rsx_vertex_ref* refs, u32 count,
+    u8* out, int consecutive, u32 skip_slots)
+{
+    if (!skip_slots)
+        return rsx_vertex_fetch_all_ex(plan, refs, count, out, consecutive);
+    if (!plan || (!refs && count))
+        return 0;
+    if (!count)
+        return 1;
+    if (!out && plan->layout.stride)
+        return 0;
+    const int fast = consecutive && refs && plan->layout.stride && out && !plan->inline_data;
+    const u32 e0 = fast ? rsx_vertex_element_index(refs[0].vertex_id, refs[0].base_index, 0, 0) : 0;
+    const int run = fast && (u64)e0 + count - 1u <= 0x000FFFFFu;
+    for (u32 slot = 0; slot < plan->layout.count; slot++) {
+        if ((skip_slots >> slot) & 1u) continue;
+        if (run && rsx_vertex_fetch_slot_fast(plan, slot, e0, count, out)) continue;
+        const u32 attr = plan->layout.attrs[slot];
+        if (run && plan->attr[attr].desc.frequency > 1 &&
+            !(plan->divider_mask & (1u << attr))) {
+            if (!rsx_vertex_fetch_consecutive_fallback(plan, slot, refs, count, out)) return 0;
+        } else if (!rsx_vertex_fetch_slot(plan, slot, refs, count, out)) return 0;
+    }
+    return 1;
+}
+
+int rsx_vertex_fetch_implicit(const rsx_vertex_fetch_plan* plan,
+    rsx_vertex_ref* refs, u32 count, u8* out, u32 skip_slots, u32* lazy)
+{
+    if (!plan || !refs || !count || !lazy || !*lazy) return 0;
+    const u32 first = rsx_vertex_element_index(refs[0].vertex_id, refs[0].base_index, 0, 0);
+    if (out && plan->layout.stride && !plan->inline_data &&
+        (u64)first + count - 1u <= 0x000FFFFFu) {
+        for (u32 slot = 0; slot < plan->layout.count; ++slot) {
+            if ((skip_slots >> slot) & 1u) continue;
+            const rsx_dsp_vertex_attr* desc = &plan->attr[plan->layout.attrs[slot]].desc;
+            if (!desc->type || !desc->size)
+                rsx_vertex_fill_default_slot(plan, slot, count, out);
+            else if (!rsx_vertex_fetch_slot_fast(plan, slot, first, count, out))
+                goto fallback;
+            /* A later slow slot must not cause completed slots to be
+             * reread, even if a source changed during this draw. */
+            skip_slots |= 1u << slot;
+        }
+        return 1;
+    }
+fallback:
+    rsx_fill_implicit_refs(refs, count);
+    *lazy = 0;
+    return rsx_vertex_fetch_all_ex2(plan, refs, count, out, 1, skip_slots);
+}
+
+/* (edge-gpu) the cmp32 decode as a table, made with the decoder itself: [0, 2048) the 11-bit x / y component's float bits,
+ * [2048, 3072) the 10-bit z's (edge_slots.comp decodes with it, so the GPU's slots equal the CPU fetch's bit for bit) */
+void rsx_vertex_cmp32_lut(u32 out[3072])
+{
+    for (u32 i = 0; i < 3072u; i++) {
+        const u32 w = i < 2048u ? i : (i - 2048u) << 22;
+        const u8 b[4] = { (u8)(w >> 24), (u8)(w >> 16), (u8)(w >> 8), (u8)w };
+        u32 d[4];
+        rsx_decode_cmp32(b, d);
+        out[i] = i < 2048u ? d[0] : d[2];
+    }
 }
 
 static u64 rsx_vertex_remap_hash(u64 value)

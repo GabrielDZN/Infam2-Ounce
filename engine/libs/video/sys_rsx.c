@@ -51,6 +51,7 @@
  */
 
 #include "../../runtime/syscalls/lv2_syscall_table.h"
+#include "rsx_hash_epoch.h"
 #include "../../runtime/ppu/ppu_memory.h"
 #include "../../runtime/memory/vm.h"          /* VM_HLE_INJECT_BASE */
 #include "../../include/ps3emu/error_codes.h"
@@ -196,6 +197,7 @@ static void rsx_send_event(uint64_t flags)
     uint32_t mask = vm_read32(RSX_DRIVER_INFO_EA + RSX_DI_HANDLERS);
     flags &= (uint64_t)mask;
     if (!flags) return;
+    rsx_hash_epoch_bump(RSX_HE_PUBLISH);
     sys_event_queue_push_by_id(s_isr_qid, 0, 0, flags, 0);
 }
 

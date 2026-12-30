@@ -11,8 +11,10 @@ extern "C" {
 typedef struct BinkNative BinkNative;
 
 /* Accepts BIKi (little-endian fourcc) with zero video flags and even dimensions
- * up to 4096. The minimal Switch codec permits one active movie process-wide.
- * Unsupported input, contention or allocation failure returns NULL. */
+ * up to 4096. Up to 16 movies may be open at once (opens and closes are
+ * serialized inside, the minimal codec has no thread-safe global init); one
+ * instance must not be used from two threads at once.
+ * Unsupported input, too many open movies or allocation failure returns NULL. */
 BinkNative *bink_native_open(uint32_t codec_tag, uint32_t width,
                              uint32_t height, uint32_t video_flags);
 
@@ -24,6 +26,11 @@ BinkNative *bink_native_open(uint32_t codec_tag, uint32_t width,
 int bink_native_decode(BinkNative *movie, const uint8_t *packet,
                        size_t packet_size, unsigned audio_tracks,
                        uint8_t *yvu, size_t yvu_capacity);
+
+/* Loads the previous picture (tight Y/V/U, width*height*3/2 bytes) after the
+ * caller decoded frames elsewhere. Returns 0 on success, negative on refusal. */
+int bink_native_set_reference(BinkNative *movie, const uint8_t *yvu,
+                              size_t size);
 
 void bink_native_close(BinkNative *movie);
 

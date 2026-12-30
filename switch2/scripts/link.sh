@@ -25,6 +25,11 @@ CC=$DKP/devkitA64/bin/aarch64-none-elf-gcc
 O="$B/horizon2-objs"
 E="$R/engine"
 [ -f "$B/build.ninja" ] || { echo "== FAILED: no work/build-switch2: run switch2/build.sh compile first"; exit 1; }
+# The Bink video decoder the movies use since Switch checkpoint 238g (switch2/scripts/bink.sh, built once).
+FF="$R/work/bink-sdk-switch2/ffmpeg-7.1"
+for lib in "$FF/libavcodec/libavcodec.a" "$FF/libavutil/libavutil.a"; do
+    [ -s "$lib" ] || { echo "== FAILED: no $lib: run switch2/build.sh bink first"; exit 1; }
+done
 mkdir -p "$O" "$OUT"
 # Frame generation (switch/lsfg, optional): linked when switch2/build.sh lsfg has built the backend (or
 # SWITCH_LSFG_SDK names one); SWITCH_LSFG_SDK=none leaves it out. Off at run time unless PS3RECOMP_LSFG=1.
@@ -64,9 +69,14 @@ HZLIB="$(bash "$S2/scripts/libounce_hz.sh")" || exit 1
 # devkitPro's Switch SDL2 (2.28.5, a Switch 1 portlib that libounce runs unchanged) serves the SDL calls the Horizon
 # layer does not replace (game controllers, timers, cursors); its EGL dependency resolves to OunceVK's GL
 # (portlibs/switch2 is searched first).
-python3 -I "$S2/scripts/switch2_link.py" "$B" $objs $pgo_libs "$@" -lSDL2 -lEGL -lglapi "$VK" -ldrm_nouveau -lstdc++ -lexpat -lzstd -lz \
+python3 -I "$S2/scripts/switch2_link.py" "$B" $objs $pgo_libs "$@" "$FF/libavcodec/libavcodec.a" "$FF/libavutil/libavutil.a" -lSDL2 -lEGL -lglapi "$VK" -ldrm_nouveau -lstdc++ -lexpat -lzstd -lz \
     -L"$HZLIB" -Wl,--wrap=_mallocInitialize -Wl,--wrap=main -Wl,--wrap=threadCreate -Wl,--wrap=pthread_attr_setstacksize -Wl,--wrap=getenv \
     -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=pthread_create -Wl,--wrap=pthread_detach -Wl,--wrap=pthread_exit -Wl,--wrap=open -Wl,--wrap=stat -Wl,--wrap=rename -Wl,--wrap=nwindowQueueBuffer \
+    -Wl,--wrap=mutexLock -Wl,--wrap=rmutexLock -Wl,--wrap=hz_cpu_log_10s -Wl,--wrap=nwindowConfigureBuffer -Wl,--wrap=nwindowCancelBuffer -Wl,--wrap=nwindowReleaseBuffers \
+    -Wl,--wrap=nwindowSetDimensions -Wl,--wrap=nwindowSetSwapInterval -Wl,--wrap=bqRequestBuffer -Wl,--wrap=bqCancelBuffer -Wl,--wrap=bqDequeueBuffer -Wl,--wrap=fsFileRead \
+    -Wl,--wrap=fsFileWrite -Wl,--wrap=fsFileFlush -Wl,--wrap=fsFileGetSize -Wl,--wrap=fsFileSetSize -Wl,--wrap=fsFileClose -Wl,--wrap=fsFsOpenFile \
+    -Wl,--wrap=fsFsCreateFile -Wl,--wrap=fsFsDeleteFile -Wl,--wrap=fsFsRenameFile -Wl,--wrap=fsFsGetEntryType -Wl,--wrap=fsFsOpenDirectory -Wl,--wrap=fsDirRead \
+    -Wl,--wrap=fsDirClose -Wl,--wrap=fsFsGetFileTimeStampRaw -Wl,--wrap=fsFsCreateDirectory \
     -Wl,--wrap=SDL_OpenAudioDevice -Wl,--wrap=SDL_PauseAudioDevice -Wl,--wrap=SDL_CloseAudioDevice \
     -Wl,--wrap=SDL_QueueAudio -Wl,--wrap=SDL_GetQueuedAudioSize \
     -Wl,--wrap=SDL_InitSubSystem -Wl,--wrap=SDL_QuitSubSystem -Wl,--wrap=SDL_GetCurrentVideoDriver \

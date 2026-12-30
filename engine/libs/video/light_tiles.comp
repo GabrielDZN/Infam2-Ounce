@@ -1,0 +1,225 @@
+#version 450
+// (light-tiles) PS3_VK_LIGHT_TILES: the culling stage of the tiled GPU light pass (vk_light_tiles.inc).
+//
+// The light fragment shader (kVkLightFS in vulkan/rsx_vk_passes_glsl.h) adds a light to a pixel only where
+// att * ndl > 0, and att is 0 from the outer radius on. This pass bins the lights into 16 x 16 pixel tiles so the
+// fragment shader loops over the lights that can reach its tile instead of all of them. The result must be the
+// bytes of the full loop, so every decision here errs towards keeping a light:
+//  - a tile keeps every light whose sphere (centre, outer radius) comes within a margin of the box that holds every
+//    view-space position the tile's pixels can reconstruct to. The box is built from the eight corners of the tile's
+//    (u, v, z) range through the fragment shader's own reconstruction h = u*m0 + v*m1 + z*m2 + m3, P = h.xyz / h.w
+//    (a projective map keeps a convex set convex while h.w keeps its sign, so the corners bound the tile), widened by
+//    a bound on the float rounding of both evaluations;
+//  - a light whose fields are not plain bounded numbers, or whose outer radius is below its inner one (its falloff
+//    then grows with the distance), is kept by every tile;
+//  - a tile whose h.w may reach zero, or whose box is not a plain bounded number, takes every light (count = kFull);
+//  - a tile with more than kListCap lights takes every light too.
+// The per-tile list is in ascending light index order, so the fragment shader adds the same terms in the same order.
+//
+// One invocation owns one tile, start to end: no workgroup barrier, no shared memory (the Eglantine emulator cannot
+// translate BAR with a register operand, and a tile is 256 depth reads and about 35 sphere tests, little for one thread).
+//
+// Stage 0 (one workgroup): the lights' spheres, once per pass, and the pass's counters set to 0. Stage 1 (one invocation
+// per tile): the tile's list and its share of the counters. Stage 2 (one workgroup, after everything that counts): the
+// counters into the host-readable entry (the counters are atomics, kept in device memory; the host reads after the fence).
+//
+// Build (embedded as vk_light_tiles_spv.h by spv.sh):
+//   glslangValidator -V --target-env vulkan1.0 -S comp light_tiles.comp
+layout(local_size_x = 8, local_size_y = 8) in;
+
+struct GLight { vec4 pos_type; vec4 col_inner; vec4 oacbn; vec4 dir; };
+layout(std140, set = 0, binding = 0) uniform GLParams { vec4 m[4]; vec4 misc; GLight l[512]; } p;
+layout(set = 0, binding = 2) uniform sampler2D zt;
+layout(std430, set = 0, binding = 3) writeonly buffer TileLists { uint d[]; } tl;
+layout(std430, set = 0, binding = 4) buffer Stats { uint s[]; } st;
+layout(std430, set = 0, binding = 5) buffer Spheres { vec4 s[]; } sph;
+layout(std430, set = 0, binding = 6) writeonly buffer HostStats { uint s[]; } hs;
+layout(push_constant) uniform PC { uint stage; uint width; uint height; uint tilesX; uint flags; } pc;
+
+// These mirror VK_LT_* in vk_light_tiles.inc (static asserts there).
+const uint kTilePx = 16u;
+const uint kListStride = 256u;
+const uint kListCap = 255u;
+const uint kFull = 0xFFFFFFFFu;
+const int kMaxLights = 512;
+const uint kGroupSize = 64u;
+const uint kStageSpheres = 0u;
+const uint kStageTiles = 1u;
+const uint kStagePublish = 2u;
+const uint kFlagDropLastLight = 1u;
+const uint kStatListedTiles = 0u;
+const uint kStatListSum = 1u;
+const uint kStatListMax = 2u;
+const uint kStatOverflowTiles = 3u;
+const uint kStatUnboundedTiles = 4u;
+const uint kStatEmptyTiles = 5u;
+const uint kStatSkyTiles = 8u;
+const uint kStatDepthPixels = 9u;
+const uint kStatGpuWords = 16u;
+
+// The fragment shader's constants.
+const float kDepthToUnit = 16777216.0;
+const float kDepthScale = 16777215.0;
+const uint kSkyDepth = 0xFFFFFFu;
+
+// float rounding of the fragment shader's reconstruction plus this one, as a share of the sum of the terms' magnitudes
+const float kReconstructionErrorShare = 1.0e-5;
+// the distance test's own slack, as a share of the largest magnitude in it, and an absolute floor
+const float kDistanceErrorShare = 2.0e-5;
+const float kDistanceFloor = 1.0e-4;
+// beyond this a squared distance or a dot product could overflow: the light or the tile is left to the full loop
+const float kBoundedLimit = 1.0e15;
+const float kKeepEveryTile = -1.0;
+
+bool bounded(float x) { return abs(x) < kBoundedLimit; }
+
+void writeSpheres(uint t)
+{
+    int n = min(int(p.misc.y), kMaxLights);
+    for (int k = int(t); k < n; k += int(kGroupSize)) {
+        GLight L = p.l[k];
+        bool plain = bounded(L.pos_type.x) && bounded(L.pos_type.y) && bounded(L.pos_type.z) &&
+                     bounded(L.col_inner.w) && bounded(L.oacbn.x) && bounded(L.oacbn.y) &&
+                     bounded(L.oacbn.z) && bounded(L.oacbn.w) &&
+                     bounded(L.dir.x) && bounded(L.dir.y) && bounded(L.dir.z);
+        bool falloffShrinks = L.oacbn.x >= L.col_inner.w;
+        sph.s[k] = (plain && falloffShrinks) ? vec4(L.pos_type.xyz, max(L.oacbn.x, 0.0))
+                                             : vec4(0.0, 0.0, 0.0, kKeepEveryTile);
+    }
+}
+
+float lowerBound(float numeratorLow, float denominatorLow, float denominatorHigh)
+{
+    return numeratorLow >= 0.0 ? numeratorLow / denominatorHigh : numeratorLow / denominatorLow;
+}
+
+float upperBound(float numeratorHigh, float denominatorLow, float denominatorHigh)
+{
+    return numeratorHigh >= 0.0 ? numeratorHigh / denominatorLow : numeratorHigh / denominatorHigh;
+}
+
+// The box of every position the pixels of the tile, with depths in [zMin, zMax], can reconstruct to. False: none can be
+// given (h.w may reach zero, or a bound is not a plain number).
+bool tileBox(uvec2 tile, uint zMin, uint zMax, out vec3 lo, out vec3 hi)
+{
+    float width = p.misc.z, height = p.misc.w;
+    uint x0 = tile.x * kTilePx, y0 = tile.y * kTilePx;
+    uint x1 = min(x0 + kTilePx - 1u, pc.width - 1u), y1 = min(y0 + kTilePx - 1u, pc.height - 1u);
+    float ua = float(x0) / width, ub = float(x1) / width;
+    float va = float(y0) / height, vb = float(y1) / height;
+    vec2 uRange = vec2(min(ua, ub), max(ua, ub));
+    vec2 vRange = vec2(min(va, vb), max(va, vb));
+    vec2 zRange = vec2(float(zMin) / kDepthToUnit, float(zMax) / kDepthToUnit);
+    vec4 magnitude = max(abs(uRange.x), abs(uRange.y)) * abs(p.m[0]) +
+                     max(abs(vRange.x), abs(vRange.y)) * abs(p.m[1]) +
+                     max(abs(zRange.x), abs(zRange.y)) * abs(p.m[2]) + abs(p.m[3]);
+    vec4 slack = magnitude * kReconstructionErrorShare;
+    lo = vec3(3.0e38);
+    hi = vec3(-3.0e38);
+    float side = 1.0;
+    for (int corner = 0; corner < 8; corner++) {
+        float u = (corner & 1) != 0 ? uRange.y : uRange.x;
+        float v = (corner & 2) != 0 ? vRange.y : vRange.x;
+        float z = (corner & 4) != 0 ? zRange.y : zRange.x;
+        vec4 h = u * p.m[0] + v * p.m[1] + z * p.m[2] + p.m[3];
+        if (corner == 0) side = h.w < 0.0 ? -1.0 : 1.0;
+        float denominator = side * h.w;
+        if (!(denominator - slack.w > 0.0)) return false;
+        float denominatorLow = denominator - slack.w, denominatorHigh = denominator + slack.w;
+        vec3 numerator = side * h.xyz;
+        vec3 numeratorLow = numerator - slack.xyz, numeratorHigh = numerator + slack.xyz;
+        for (int axis = 0; axis < 3; axis++) {
+            float axisLow = lowerBound(numeratorLow[axis], denominatorLow, denominatorHigh);
+            float axisHigh = upperBound(numeratorHigh[axis], denominatorLow, denominatorHigh);
+            if (!(bounded(axisLow) && bounded(axisHigh))) return false;
+            lo[axis] = min(lo[axis], axisLow);
+            hi[axis] = max(hi[axis], axisHigh);
+        }
+    }
+    return true;
+}
+
+bool lightMayReachTile(int k, vec3 lo, vec3 hi, float scale)
+{
+    vec4 s = sph.s[k];
+    if (s.w < 0.0) return true;
+    float magnitude = scale + s.w + max(abs(s.x), max(abs(s.y), abs(s.z)));
+    float reach = s.w + kDistanceFloor + kDistanceErrorShare * magnitude;
+    vec3 outside = max(max(lo - s.xyz, s.xyz - hi), vec3(0.0));
+    return !(dot(outside, outside) > reach * reach);
+}
+
+// The depth range of the non-sky pixels of the tile, as the fragment shader decodes them; zMin > zMax: every pixel is sky.
+void tileDepthRange(uvec2 tile, out uint zMin, out uint zMax, out uint depthPixels)
+{
+    uint x0 = tile.x * kTilePx, y0 = tile.y * kTilePx;
+    uint x1 = min(x0 + kTilePx - 1u, pc.width - 1u), y1 = min(y0 + kTilePx - 1u, pc.height - 1u);
+    zMin = 0xFFFFFFFFu;
+    zMax = 0u;
+    depthPixels = 0u;
+    for (uint y = y0; y <= y1; y++) {
+        for (uint x = x0; x <= x1; x++) {
+            uint z24 = uint(clamp(texelFetch(zt, ivec2(int(x), int(y)), 0).x, 0.0, 1.0) * kDepthScale);
+            if (z24 < kSkyDepth) {
+                zMin = min(zMin, z24);
+                zMax = max(zMax, z24);
+                depthPixels++;
+            }
+        }
+    }
+}
+
+void binTile(uvec2 tile)
+{
+    uint listBase = (tile.y * pc.tilesX + tile.x) * kListStride;
+    uint zMin, zMax, depthPixels;
+    tileDepthRange(tile, zMin, zMax, depthPixels);
+    if (zMin > zMax) {
+        tl.d[listBase] = 0u;
+        atomicAdd(st.s[kStatListedTiles], 1u);
+        atomicAdd(st.s[kStatEmptyTiles], 1u);
+        atomicAdd(st.s[kStatSkyTiles], 1u);
+        return;
+    }
+    atomicAdd(st.s[kStatDepthPixels], depthPixels);
+    vec3 lo, hi;
+    if (!tileBox(tile, zMin, zMax, lo, hi)) {
+        tl.d[listBase] = kFull;
+        atomicAdd(st.s[kStatUnboundedTiles], 1u);
+        return;
+    }
+    float scale = max(max(max(abs(lo.x), abs(lo.y)), max(abs(lo.z), abs(hi.x))), max(abs(hi.y), abs(hi.z)));
+    int n = min(int(p.misc.y), kMaxLights);
+    uint count = 0u;
+    for (int k = 0; k < n; k++) {
+        if (!lightMayReachTile(k, lo, hi, scale)) continue;
+        if (count == kListCap) {
+            tl.d[listBase] = kFull;
+            atomicAdd(st.s[kStatOverflowTiles], 1u);
+            return;
+        }
+        tl.d[listBase + 1u + count] = uint(k);
+        count++;
+    }
+    if ((pc.flags & kFlagDropLastLight) != 0u && count > 0u) count--;
+    tl.d[listBase] = count;
+    atomicAdd(st.s[kStatListedTiles], 1u);
+    atomicAdd(st.s[kStatListSum], count);
+    atomicMax(st.s[kStatListMax], count);
+    if (count == 0u) atomicAdd(st.s[kStatEmptyTiles], 1u);
+}
+
+void main()
+{
+    uint t = gl_LocalInvocationIndex;
+    if (pc.stage == kStageSpheres) {
+        if (t < kStatGpuWords) st.s[t] = 0u;
+        writeSpheres(t);
+    } else if (pc.stage == kStagePublish) {
+        if (t < kStatGpuWords) hs.s[t] = st.s[t];
+    } else {
+        uvec2 tile = gl_GlobalInvocationID.xy;
+        uint tilesY = (pc.height + kTilePx - 1u) / kTilePx;
+        if (tile.x < pc.tilesX && tile.y < tilesY) binTile(tile);
+    }
+}

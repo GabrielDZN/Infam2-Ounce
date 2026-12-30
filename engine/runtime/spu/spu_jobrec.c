@@ -28,6 +28,7 @@
 #include "spu_jobrec.h"
 #include "spurs_native.h"        /* PS3_SPURS_NATIVE_JOBS probe: libs/spurs/spurs_native.c */
 #include "spurs_pm_native.h"     /* PS3_SPURS_NATIVE_PM: the policy module's job-to-job window, natively (spurs_pm_native.c) */
+#include "spu_edge_mesh.h"       /* the console-mode replay's counters and checks */
 #include "ps3emu/ps3_ftrace.h"   /* PS3_FT_SPU_JOB: one span per job call (stats mode) */
 #include "../platform/win32_compat.h"
 #include <stdarg.h>
@@ -37,6 +38,7 @@
 #include <stdlib.h>
 #include <string.h>
 #ifndef _WIN32
+#include <sched.h>
 #include <dirent.h>   /* the replay's directory scan */
 #include "../platform/msvc_compat.h"   /* _fseeki64/_ftelli64, _aligned_malloc/_aligned_free */
 #endif
@@ -544,9 +546,19 @@ int spu_jobrec_job_call(spu_context* ctx)
     /* an iret dispatch (irq_saved until its restore) is never a job call */
     if (ctx->irq_saved || ctx->ls != ctx->ls_store || ctx->tramp_fn) return 0;
     if (pmn && !mode && !nat) {   /* PS3_SPURS_NATIVE_PM alone: no recorder state, just the job and then the native window loop */
-        if (!spurs_pm_native_enter()) return 0;   /* inside this wrapper's own job call, or the driver's: the dispatch goes on to the job */
+        if (!spurs_pm_native_enter()) {   /* inside this wrapper's own job call, or the driver's: the dispatch goes on to the job */
+            /* PS3_MAIN_JOBWAIT_WHO: most jobs start here, from the driver loop (spurs_pm_native_after_job -> pm_job_call), which
+             * notes their return (phase 3). For the wrapper's own job this repeats the note made below. */
+            PS3_JOBWAIT_NOTE_JOB(0, ctx->resident_ovl, 0);
+            return 0;
+        }
         const int32_t img = ctx->image_id;
+        const int who = PS3_JOBWAIT_WHO_ON();      /* PS3_MAIN_JOBWAIT_WHO (ps3_jobwait.h): which job this SPU thread runs */
+        const int who_ovl = ctx->resident_ovl;
+        const uint64_t who_q0 = who ? jr_qpc() : 0;
+        if (who) PS3_JOBWAIT_NOTE_JOB(0, who_ovl, 0);
         jr_call_job(ctx, s_ret_pc);
+        if (who) PS3_JOBWAIT_NOTE_JOB(1, who_ovl, jr_ns(jr_qpc() - who_q0));
         spurs_pm_native_after_job(ctx, img);
         spurs_pm_native_leave();
         return 1;
@@ -582,9 +594,11 @@ int spu_jobrec_job_call(spu_context* ctx)
     if (rec) { r0 = jr_qpc(); jr_rec_begin(t, ctx); r1 = jr_qpc(); }
     const uint64_t q0 = jr_qpc();
     if (nat) spurs_native_note_job_begin(ctx, ovl, ctx->ls, jr_ns(q0));
+    PS3_JOBWAIT_NOTE_JOB(0, ovl, 0);               /* PS3_MAIN_JOBWAIT_WHO (ps3_jobwait.h) */
     jr_call_job(ctx, s_ret_pc);
     const uint64_t q1 = jr_qpc();
     const uint64_t ns = jr_ns(q1 - q0);
+    PS3_JOBWAIT_NOTE_JOB(1, ovl, ns);
     if (nat) spurs_native_note_job_end(ctx, ovl, jr_ns(q1));
     if (PS3_FT_ON() && ns >= ps3_ft_min_ns())   /* PS3_FTRACE + PS3_JOBSTAT: the job timeline */
         ps3_ft_span(PS3_FT_SPU_JOB, ctx->spu_id, (uint32_t)ovl, pc, jr_ns(q0), jr_ns(q1));
@@ -610,6 +624,7 @@ int spu_jobrec_job_call(spu_context* ctx)
 void spu_jobrec_unwound(spu_context* ctx)
 {
     spurs_pm_native_leave();   /* a halt / restart unwound the native driver's host frames */
+    PS3_JOBWAIT_NOTE_JOB(2, 0, 0);   /* PS3_MAIN_JOBWAIT_WHO: no job runs on this thread any more */
     jr_tls* t = t_jr;
     if (t && t->pm && t->ctx == ctx) jr_pm_unwound(t);   /* a policy-module window cut short */
     if (t && t->active && t->ctx == ctx) {
@@ -800,7 +815,11 @@ int spu_jobrec_dma(spu_context* ctx, uint32_t lsa, uint64_t ea, uint32_t size, u
                 jr_fail(t, "PUT ea=0x%08X size=0x%X: byte +0x%X (LS 0x%05X) is %02X, recording %02X",
                         (uint32_t)ea, size, i, l + i, ctx->ls[l + i], rec[i]);
     } else if (e->len) {
+        const spu_get_observer *observer = __atomic_load_n(&g_spu_get_observer, __ATOMIC_RELAXED);
+        void *token = mfc_is_get(cmd) && e->len == size ?
+            spu_get_before(observer, ctx, l, ea, size) : NULL;
         memcpy(ctx->ls + l, t->f->data + e->off, e->len);
+        spu_get_after(observer, ctx, token);
         if (mfc_is_get(cmd))
             spu_overlay_note_get(ctx, (uint32_t)ea, ctx->ls + l, size);
     }
@@ -1004,7 +1023,7 @@ static const jr_field s_end_fields[] = {
 /* ------------------------------------------------------------------------- */
 extern uint8_t* vm_base;
 static SRWLOCK s_guest_lock = SRWLOCK_INIT;
-#define JR_DEAD_MAX 16
+#define JR_DEAD_MAX 1024   /* (edge-gpu) the GPU skinning test declares up to eight ranges a segment, dozens of segments a job */
 static SPU_THREAD_LOCAL struct { uint32_t lo, hi; } t_dead[JR_DEAD_MAX];
 static SPU_THREAD_LOCAL unsigned t_dead_n;
 static SPU_THREAD_LOCAL struct { uint32_t ea, size; } t_primed[4096];
@@ -1015,7 +1034,12 @@ static SPU_THREAD_LOCAL unsigned t_chunks_n;
 
 void spu_native_dead_ls(uint32_t lo, uint32_t hi)
 {
-    if (!(g_spu_jobrec_mode & SPU_JOBREC_REPLAY) || t_dead_n >= JR_DEAD_MAX || hi <= lo) return;
+    if (!(g_spu_jobrec_mode & SPU_JOBREC_REPLAY) || hi <= lo) return;
+    if (t_dead_n >= JR_DEAD_MAX) {   /* a range not declared: the end compare reports it */
+        static int s_warned;
+        if (!__atomic_exchange_n(&s_warned, 1, __ATOMIC_RELAXED)) fprintf(stderr, "[jobrec] more than %d dead local-store ranges in a job\n", JR_DEAD_MAX);
+        return;
+    }
     t_dead[t_dead_n].lo = lo & ~15u; t_dead[t_dead_n].hi = (hi + 15u) & ~15u; t_dead_n++;
 }
 
@@ -1059,7 +1083,27 @@ static __attribute__((noinline, cold)) int spu_native_ea_leaf_init(void)
     return on;
 }
 
+static __attribute__((noinline)) int spu_native_ea_ok_slow(uint32_t ea, uint32_t size);
+
+/* The answer the leaf above already gave in the game, in a function with no call but a tail call: the range is inside
+ * the mapped 4 GB above the first 64 KB, the recorder is off, the leaf is switched on (decided by an earlier call),
+ * and both ends' 64 KB pages are marked committed. This returns 1 only where spu_native_ea_ok_slow (the previous body
+ * of this function, unchanged) returns 1 for the same arguments; every other case, including the first call, runs
+ * that body. It needs no stack frame, which the previous body did (its first-call initialisation is a call). */
 int spu_native_ea_ok(uint32_t ea, uint32_t size)
+{
+    if (__builtin_expect(g_spu_jobrec_mode == 0, 1) && size && ea >= 0x10000u && (uint64_t)ea + size <= 0xFFFFFFFFull &&
+        __builtin_expect(__atomic_load_n(&s_native_ea_leaf, __ATOMIC_RELAXED) > 0, 1) && vm_base) {
+        extern uint8_t g_vm_page_bitmap[65536 / 8];
+        const uint32_t p0 = ea >> 16, p1 = (ea + size - 1) >> 16;
+        if (((__atomic_load_n(&g_vm_page_bitmap[p0 >> 3], __ATOMIC_ACQUIRE) >> (p0 & 7)) & 1) &&
+            (p0 == p1 || ((__atomic_load_n(&g_vm_page_bitmap[p1 >> 3], __ATOMIC_ACQUIRE) >> (p1 & 7)) & 1)))
+            return 1;
+    }
+    return spu_native_ea_ok_slow(ea, size);
+}
+
+static int spu_native_ea_ok_slow(uint32_t ea, uint32_t size)
 {
     if (ea < 0x10000u || (uint64_t)ea + size > 0xFFFFFFFFull) return 0;
     if (__builtin_expect(g_spu_jobrec_mode == 0, 1) && size) {
@@ -1371,6 +1415,768 @@ static void jr_replay_one(const jr_file* f, jr_result* r, uint8_t* rec_ls, jr_sl
     _aligned_free(ctx);
 }
 
+/* ---- console-mode replay (PS3_JOBREPLAY_LAX=1) ----------------------------------------------------------------------------
+ * The job runs with the recorder off, on guest memory made from the recordings, so every channel, DMA, PUT hook and atomic takes the
+ * path it takes in the game. The segments of a recording are laid out as one list (total = their number, next = 0), the job is run
+ * again while records are unclaimed, as the game's submitter does, and a stand-in for the command reader follows the filled holes and
+ * moves the labels. It checks that every record is finished once and no early stop is lost.
+ *
+ * PS3_JOBREPLAY_LAX_HOLE=1|2 unmarks one mesh's holes: a format word without type and size, or the index array moved by 16 onto a list of zeros.
+ * PS3_JOBREPLAY_LAX_WARM=job prints the counters as they stood before that job ([lax-warm]).
+ * Switches: PS3_JOBREPLAY_LAX_RING=bytes (size of each SPU's guest ring), _STALL=M:L (after every M finished records the labels stand
+ * for L launches), _LIMIT=ticks (the job's time limit), _FRAME=segments (segments per renderer frame), _THREADS=1|2 (contexts on one
+ * list), _HALT=M (every M-th job is halted inside a segment the lifted path took over), _CHANGE=segments:noted (one stream byte of a
+ * mesh is changed after that many segments, with or without a write note), _LEARN=segments:noted (the same, but while that mesh is being
+ * learned: after its lifted segment's hole is written and before the learn closes).
+ * At the end of every renderer frame each stamp the native loop published in that frame, and that still stands, must resolve. */
+extern void spu_egpu_set_ring(uint8_t* ring, uint32_t bytes) __attribute__((weak));
+extern void spu_egpu_frame(void) __attribute__((weak));
+extern uint32_t spu_egpu_gen(void) __attribute__((weak));
+extern void spu_emesh_counters_sum(unsigned long long out[SPU_EMESH_COUNTERS]) __attribute__((weak));
+extern void spu_emesh_occupancy(uint32_t* ready, uint32_t* refused, uint32_t* store_bytes, uint32_t* host_bytes) __attribute__((weak));
+extern spu_emesh_entry* spu_emesh_acquire(const spu_emesh_key* key, spu_emesh_verdict* why) __attribute__((weak));
+extern void spu_emesh_release(spu_emesh_entry* entry) __attribute__((weak));
+extern int spu_emesh_known(const spu_emesh_key* key) __attribute__((weak));
+extern int spu_emesh_vertex_view(const uint8_t* head, uint32_t ea0, spu_egpu_item* out) __attribute__((weak));
+extern int spu_emesh_index_view(const uint8_t* head, uint32_t ea, spu_eidx_view* out, spu_emesh_entry** hold) __attribute__((weak));
+extern void spu_emesh_index_release(spu_emesh_entry* hold) __attribute__((weak));
+extern void (*g_spu_put_hook)(uint32_t ea, uint32_t size);
+
+#ifndef EDGE_NATIVE_CHECK_MUTATION
+#define EDGE_NATIVE_CHECK_MUTATION 0
+#endif
+
+enum {
+    JR_LAX_SPUS = 5, JR_LAX_CONTEXTS = 2, JR_LAX_RECORDS = 512, JR_LAX_RING_BYTES = 128 << 20, JR_LAX_LINE = 128,
+    JR_LAX_SPU_NUMBER_LS = 0x1330, JR_LAX_RING_START_METHOD = 0x1710, JR_LAX_FORMAT_METHOD = 0x1740,
+    JR_LAX_INDEX_ARRAY_METHOD = 0x181C, JR_LAX_UNMARK_FORMAT = 1,
+    JR_LAX_LOCATION_BIT = 1u << 31, JR_LAX_HEADER_INDEX_COUNT = 0x0A, JR_LAX_FRAME_SEGMENTS = 1700, JR_LAX_PARAM_SITES = 8, JR_LAX_PATCHES = 4, JR_LAX_KEYS = 4096,
+    JR_LAX_HOLE_SCAN = 80, JR_LAX_LABEL_METHOD = 0x1D6C, JR_LAX_RELEASE_METHOD = 0x1D74, JR_LAX_SPARE_ROUNDS = 64,
+    JR_LAX_LOGGED = 24, JR_LAX_STAMPS = 1 << 14, JR_LAX_VERTEX_ARRAY_METHOD = 0x1680, JR_LAX_VERTEX_ARRAYS = 16
+};
+#define JR_LAX_LABEL_BASE 0x20000000u
+#define JR_LAX_JUMP 0x20000000u
+
+typedef struct { int known; uint32_t ea; uint8_t line[JR_LAX_LINE]; uint32_t cursor; } jr_lax_ring;
+
+typedef struct {
+    spu_context* ctx;
+    uint32_t spu;
+    const jr_file* f;
+    int halted;
+} jr_lax_context;
+
+typedef struct {
+    uint32_t records, list_ea, counter_ea, stop_ea, ring_ctrl;
+    uint8_t rec[JR_LAX_RECORDS][32];
+    uint32_t hole[JR_LAX_RECORDS];
+    uint32_t hole_puts[JR_LAX_RECORDS];
+    uint32_t ls_param[JR_LAX_PARAM_SITES], ls_params;
+} jr_lax_list;
+
+typedef struct { uint32_t ea; uint8_t bytes[16]; } jr_lax_stamp;
+
+/* allocated when the console mode is chosen: the file is in the game's binary too */
+typedef struct {
+    jr_lax_list list;
+    spu_emesh_key keys[JR_LAX_KEYS];
+    uint32_t key_uses[JR_LAX_KEYS];
+    jr_lax_stamp stamps[JR_LAX_STAMPS];
+} jr_lax_tables;
+
+static jr_lax_tables* s_lax_t;
+static uint32_t s_lax_stamp_count;
+static int s_lax_learn_watch;
+static int s_lax;
+static struct {
+    uint32_t ring_bytes, stall_every, stall_rounds, limit, frame, threads, halt_every, change_at, change_noted, learn_at, learn_noted, warm, unmark;
+    int limit_set;
+} s_lax_cfg;
+static jr_lax_ring s_lax_ring[JR_LAX_SPUS];
+static jr_lax_context s_lax_ctx[JR_LAX_CONTEXTS];
+static struct { uint32_t ea; uint8_t value; } s_lax_patch[JR_LAX_PATCHES];
+static unsigned s_lax_patches;
+static spu_emesh_key s_lax_changed_key;
+static unsigned long long s_lax_warm[SPU_EMESH_COUNTERS];
+static unsigned s_lax_key_count;
+static void (*s_lax_put_next)(uint32_t, uint32_t);
+static uint32_t s_lax_go, s_lax_done;
+static uint32_t s_lax_consumed, s_lax_stalled_for, s_lax_since_stall, s_lax_since_frame;
+static uint32_t s_lax_last_release[JR_LAX_SPUS];
+static uint8_t s_lax_releases[JR_LAX_SPUS], s_lax_cursor_released[JR_LAX_SPUS];
+static int s_lax_halt_armed;
+static unsigned long long s_lax_lifted_at_start;
+static SPU_THREAD_LOCAL spu_context* t_lax_ctx;
+static struct {
+    unsigned long long jobs, records, launches, relaunches, stops, unfinished, double_put, halted, failed, changed, label_backwards,
+        stamps_checked, stamps_lost, learn_changed, learned_changed;
+} s_lax_sum;
+
+static uint32_t jr_rd32(const uint8_t* p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
+static void jr_wr32(uint8_t* p, uint32_t v) { p[0] = (uint8_t)(v >> 24); p[1] = (uint8_t)(v >> 16); p[2] = (uint8_t)(v >> 8); p[3] = (uint8_t)v; }
+
+static void jr_lax_yield(void)
+{
+#ifdef _WIN32
+    SwitchToThread();
+#else
+    sched_yield();
+#endif
+}
+
+static unsigned long long jr_lax_counter(spu_emesh_counter c)
+{
+    if (!spu_emesh_counters_sum) return 0;
+    unsigned long long sum[SPU_EMESH_COUNTERS];
+    spu_emesh_counters_sum(sum);
+    return sum[c];
+}
+
+/* The data word the hole in guest memory carries for a method, NULL if it has none */
+static uint8_t* jr_lax_hole_word(uint8_t* hole, uint32_t wanted)
+{
+    for (uint32_t w = 0; w < JR_LAX_HOLE_SCAN; ) {
+        const uint32_t x = jr_rd32(hole + 4 * w);
+        if (!x) { w++; continue; }
+        const uint32_t method = x & 0x1FFCu, count = (x >> 18) & 0x7FFu;
+        if (method == 0x100) break;
+        if (wanted >= method && wanted < method + 4 * count) return hole + 4 * (w + 1 + (wanted - method) / 4);
+        w += 1 + count;
+    }
+    return NULL;
+}
+
+/* Guest memory behind an offset of one of the SPU rings, NULL if it is in none */
+static uint8_t* jr_lax_ring_bytes(uint32_t offset, uint32_t bytes)
+{
+    for (int s = 0; s < JR_LAX_SPUS; s++) {
+        if (!s_lax_ring[s].known) continue;
+        const uint32_t start = jr_rd32(s_lax_ring[s].line), io = jr_rd32(s_lax_ring[s].line + 4), end = jr_rd32(s_lax_ring[s].line + 8);
+        const uint32_t at = (offset & ~JR_LAX_LOCATION_BIT) - io;
+        if (at < end - start && bytes <= end - start - at) return vm_base + start + at;
+    }
+    return NULL;
+}
+
+/* PS3_JOBREPLAY_LAX_HOLE: one mesh's hole loses the mark a stored hole must carry, after every PUT of it */
+static void jr_lax_unmark(const uint8_t* record, uint8_t* hole)
+{
+    const spu_emesh_key key = spu_emesh_key_of(record);
+    if (!s_lax_sum.changed) { s_lax_changed_key = key; s_lax_sum.changed = 1; }
+    if (memcmp(&key, &s_lax_changed_key, sizeof key)) return;
+    if (s_lax_cfg.unmark == JR_LAX_UNMARK_FORMAT) {
+        uint8_t* const format = jr_lax_hole_word(hole, JR_LAX_FORMAT_METHOD);
+        if (format) format[3] = 0;
+    } else {
+        /* what the moved array names are valid indices (all 0), so only the rule on its address can refuse the list */
+        uint8_t* const array = jr_lax_hole_word(hole, JR_LAX_INDEX_ARRAY_METHOD);
+        const uint8_t* const header = vm_base + jr_rd32(record + SPU_EMESH_REC_HEADER);
+        const uint32_t bytes = 2u * ((uint32_t)header[JR_LAX_HEADER_INDEX_COUNT] << 8 | header[JR_LAX_HEADER_INDEX_COUNT + 1]);
+        if (!array) return;
+        jr_wr32(array, jr_rd32(array) + 16u);
+        uint8_t* const list = jr_lax_ring_bytes(jr_rd32(array), bytes);
+        if (list) memset(list, 0, bytes);
+    }
+}
+
+/* Change one byte in the middle third of the largest vertex stream of a record's mesh; 1 = changed */
+static int jr_lax_change(const uint8_t* record, int noted)
+{
+    const uint8_t* const header = vm_base + jr_rd32(record + SPU_EMESH_REC_HEADER);
+    static const uint8_t k_ea[] = { 0x14, 0x18, 0x20 }, k_size[] = { 0x26, 0x28, 0x30 };
+    uint32_t ea = 0, size = 0;
+    for (unsigned i = 0; i < 3; i++) {
+        const uint32_t n = (uint32_t)header[k_size[i]] << 8 | header[k_size[i] + 1];
+        if (jr_rd32(header + k_ea[i]) && n > size) { ea = jr_rd32(header + k_ea[i]); size = n; }
+    }
+    if (!ea || size < 128 || s_lax_patches == JR_LAX_PATCHES) return 0;
+    const uint32_t at = ea + (size / 3 & ~3u) + 3;
+    vm_base[at] ^= 1;
+    s_lax_patch[s_lax_patches].ea = at; s_lax_patch[s_lax_patches++].value = vm_base[at];
+    if (noted && s_lax_put_next) s_lax_put_next(at, 1);
+    s_lax_changed_key = spu_emesh_key_of(record);
+    s_lax_sum.changed++;
+    fprintf(stderr, "[lax] changed %s: mesh %08x variant %08x byte %08x of stream %08x+%u\n", noted ? "noted" : "silent",
+            s_lax_changed_key.header_ea, s_lax_changed_key.variant, at, ea, size);
+    return 1;
+}
+
+/* Another variant of the mesh may share its streams; one learned before an unnoted write is the audit's to find, not the learn's */
+static int jr_lax_variant_learned(const spu_emesh_key* key)
+{
+    for (unsigned i = 0; i < s_lax_key_count; i++)
+        if (s_lax_t->keys[i].header_ea == key->header_ea && spu_emesh_known(&s_lax_t->keys[i])) return 1;
+    return 0;
+}
+
+/* PS3_JOBREPLAY_LAX_LEARN: a hole is written while its mesh is still being learned, so the streams change between the opening and the
+ * closing of that learn. The learn must end refused: by the next hole, and at the job's end, the mesh is not in the store. */
+static void jr_lax_learn_change(const uint8_t* record)
+{
+    const spu_emesh_key key = spu_emesh_key_of(record);
+    spu_emesh_verdict why = SPU_EMESH_OK;
+    spu_emesh_entry* const entry = spu_emesh_acquire(&key, &why);
+    if (entry) spu_emesh_release(entry);
+    else if (why == SPU_EMESH_BUSY && !jr_lax_variant_learned(&key) && jr_lax_change(record, (int)s_lax_cfg.learn_noted)) {
+        s_lax_sum.learn_changed++;
+        s_lax_learn_watch = 1;
+    }
+}
+
+static void jr_lax_learn_verdict(void)
+{
+    if (!s_lax_learn_watch) return;
+    s_lax_learn_watch = 0;
+    spu_emesh_verdict why = SPU_EMESH_OK;
+    spu_emesh_entry* const entry = spu_emesh_acquire(&s_lax_changed_key, &why);
+    if (!entry) return;
+    spu_emesh_release(entry);
+    s_lax_sum.learned_changed++;
+}
+
+static void jr_lax_note_stamp(const uint8_t* head)
+{
+    const uint32_t i = __atomic_fetch_add(&s_lax_stamp_count, 1u, __ATOMIC_RELAXED);
+    if (i >= JR_LAX_STAMPS) return;
+    s_lax_t->stamps[i].ea = (uint32_t)(head - vm_base);
+    memcpy(s_lax_t->stamps[i].bytes, head, sizeof s_lax_t->stamps[i].bytes);
+}
+
+static const uint8_t* jr_lax_hole_target(uint8_t* hole, uint32_t method)
+{
+    const uint8_t* const word = jr_lax_hole_word(hole, method);
+    return word ? jr_lax_ring_bytes(jr_rd32(word), sizeof(spu_emesh_stamp)) : NULL;
+}
+
+/* A native segment's stamps, found as a reader finds them: at the addresses its hole's commands name. Only this frame's vertex stamp
+ * says the segment is native: a native item writes 16 bytes of its vertex range, so an older frame's stamp can survive inside it. */
+static void jr_lax_note_stamps(uint8_t* hole)
+{
+    if (!spu_egpu_gen) return;
+    int native = 0;
+    for (unsigned i = 0; i < JR_LAX_VERTEX_ARRAYS; i++) {
+        const uint8_t* const head = jr_lax_hole_target(hole, JR_LAX_VERTEX_ARRAY_METHOD + 4 * i);
+        if (!head || !spu_emesh_is_vertex_stamp(head)) continue;
+        uint32_t w[4];
+        memcpy(w, head, sizeof w);
+        if (spu_emesh_stamp_gen(w[2], spu_egpu_gen()) != spu_egpu_gen()) continue;
+        native = 1;
+        jr_lax_note_stamp(head);
+    }
+    const uint8_t* const list = jr_lax_hole_target(hole, JR_LAX_INDEX_ARRAY_METHOD);
+    if (native && list && spu_emesh_is_index_stamp(list)) jr_lax_note_stamp(list);
+}
+
+/* Before the frame advances: a published stamp nobody has written over since must still name data the renderer can take */
+static void jr_lax_check_stamps(void)
+{
+    const uint32_t n = s_lax_stamp_count < JR_LAX_STAMPS ? s_lax_stamp_count : JR_LAX_STAMPS;
+    s_lax_stamp_count = 0;
+    if (!spu_emesh_vertex_view || !spu_emesh_index_view) return;
+    for (uint32_t i = 0; i < n; i++) {
+        const jr_lax_stamp* const stamp = &s_lax_t->stamps[i];
+        const uint8_t* const head = vm_base + stamp->ea;
+        if (memcmp(head, stamp->bytes, sizeof stamp->bytes)) continue;
+        int resolves;
+        if (spu_emesh_is_vertex_stamp(head)) {
+            spu_egpu_item item;
+            resolves = spu_emesh_vertex_view(head, stamp->ea, &item);
+        } else {
+            spu_eidx_view view;
+            spu_emesh_entry* hold = NULL;
+            resolves = spu_emesh_index_view(head, stamp->ea, &view, &hold);
+            if (resolves) spu_emesh_index_release(hold);
+        }
+        s_lax_sum.stamps_checked++;
+        if (!resolves && s_lax_sum.stamps_lost++ < JR_LAX_LOGGED) fprintf(stderr, "[lax] stamp at %08x no longer resolves\n", stamp->ea);
+    }
+}
+
+/* Every PUT of the replayed job: counts the writes that fill each record's hole, notes published stamps and halts a job on request */
+static void jr_lax_put(uint32_t ea, uint32_t size)
+{
+    for (uint32_t i = 0; i < s_lax_t->list.records; i++)
+        if (s_lax_t->list.hole[i] >= ea && s_lax_t->list.hole[i] - ea < size) {
+            __atomic_fetch_add(&s_lax_t->list.hole_puts[i], 1u, __ATOMIC_RELAXED);
+            if (s_lax_cfg.unmark) jr_lax_unmark(s_lax_t->list.rec[i], vm_base + s_lax_t->list.hole[i]);
+            jr_lax_note_stamps(vm_base + s_lax_t->list.hole[i]);
+            jr_lax_learn_verdict();
+            if (s_lax_cfg.learn_at && !s_lax_sum.learn_changed && s_lax_sum.records >= s_lax_cfg.learn_at)
+                jr_lax_learn_change(s_lax_t->list.rec[i]);
+        }
+    if (s_lax_halt_armed && t_lax_ctx && jr_lax_counter(SPU_EMESH_C_LIFTED) > s_lax_lifted_at_start) {
+        s_lax_halt_armed = 0;
+        __atomic_store_n(&t_lax_ctx->stop_request, 1u, __ATOMIC_RELEASE);
+    }
+    if (s_lax_put_next) s_lax_put_next(ea, size);
+}
+
+static void jr_lax_apply_gets(const jr_file* f)
+{
+    for (uint32_t i = f->h->n_ev; i-- > 0; ) {      /* last first: what the job read first stays */
+        const jr_ev* e = &f->ev[i];
+        if (e->type == EV_DMA && e->len && mfc_is_get(e->ch)) memcpy(vm_base + e->b, f->data + e->off, e->len);
+    }
+}
+
+static int jr_lax_line_excluded(uint32_t ea)
+{
+    if (ea == (s_lax_t->list.counter_ea & ~127u) || ea == (s_lax_t->list.stop_ea & ~127u)) return 1;
+    for (int s = 0; s < JR_LAX_SPUS; s++)
+        if (s_lax_ring[s].known && s_lax_ring[s].ea == ea) return 1;
+    return 0;
+}
+
+static void jr_lax_apply_lines(const jr_file* f)
+{
+    for (uint32_t i = f->h->n_ev; i-- > 0; ) {
+        const jr_ev* e = &f->ev[i];
+        if (e->type == EV_ATOM && e->ch == MFC_GETLLAR_CMD && e->len >= 256 && !jr_lax_line_excluded(e->b))
+            memcpy(vm_base + e->b, f->data + e->off + 128, 128);
+    }
+}
+
+static void jr_lax_remember_key(const uint8_t* record)
+{
+    const spu_emesh_key k = spu_emesh_key_of(record);
+    for (unsigned i = 0; i < s_lax_key_count; i++)
+        if (!memcmp(&s_lax_t->keys[i], &k, sizeof k)) { s_lax_t->key_uses[i]++; return; }
+    if (s_lax_key_count < JR_LAX_KEYS) { s_lax_t->key_uses[s_lax_key_count] = 1; s_lax_t->keys[s_lax_key_count++] = k; }
+}
+
+/* the records a job claimed: each 32-byte GET whose mesh header the job read next */
+static uint32_t jr_lax_records(const jr_file* f, uint8_t rec[][32], uint32_t* ea_first)
+{
+    const jr_ev* prev = NULL;
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < f->h->n_ev; i++) {
+        const jr_ev* e = &f->ev[i];
+        if (e->type != EV_DMA || !e->len || !mfc_is_get(e->ch)) continue;
+        if (prev && prev->len == 32 && e->len == SPU_EMESH_HEADER_BYTES && jr_rd32(f->data + prev->off + SPU_EMESH_REC_HEADER) == e->b &&
+            n < JR_LAX_RECORDS) {
+            if (!n) *ea_first = prev->b;
+            memcpy(rec[n++], f->data + prev->off, 32);
+        }
+        prev = e;
+    }
+    return n;
+}
+
+static const uint8_t* jr_lax_find_line(const jr_file* f, uint32_t ea)
+{
+    for (uint32_t i = 0; i < f->h->n_ev; i++) {
+        const jr_ev* e = &f->ev[i];
+        if (e->type == EV_ATOM && e->ch == MFC_GETLLAR_CMD && e->len >= 256 && e->b == ea) return f->data + e->off + 128;
+    }
+    return NULL;
+}
+
+/* a parameter block: ring control, counter line, stop counter, time limit; the three addresses lie in the job manager's own block */
+static int jr_lax_is_param(const uint8_t* p, uint32_t counter_ea)
+{
+    const uint32_t ctrl = jr_rd32(p), stop = jr_rd32(p + 8);
+    return jr_rd32(p + 4) == counter_ea && stop && ctrl && !(stop & 127u) && !(ctrl & 127u) &&
+           ctrl >> 16 == counter_ea >> 16 && stop >> 16 == counter_ea >> 16;
+}
+
+static int jr_lax_read_list(const jr_file* f, char* why, size_t wn)
+{
+    jr_lax_list* const l = &s_lax_t->list;
+    uint32_t first = 0;
+    l->records = jr_lax_records(f, l->rec, &first);
+    l->list_ea = l->counter_ea = l->stop_ea = l->ring_ctrl = l->ls_params = 0;
+    memset(l->hole_puts, 0, sizeof l->hole_puts);
+    if (!l->records) return 1;
+    for (uint32_t i = 0; i < f->h->n_ev && !l->counter_ea; i++) {
+        const jr_ev* e = &f->ev[i];
+        if (e->type != EV_ATOM || e->ch != MFC_GETLLAR_CMD || e->len < 256 || (e->a & SPU_LS_MASK) != 0x80) continue;
+        const uint8_t* g = f->data + e->off + 128;
+        const uint32_t total = (uint32_t)g[2] << 8 | g[3], list = jr_rd32(g + 12);
+        if (list && first >= list && !((first - list) & 31u) && first - list < 32u * total) { l->counter_ea = e->b; l->list_ea = list; }
+    }
+    if (!l->counter_ea) { snprintf(why, wn, "no counter line in the recording"); return 0; }
+    for (uint32_t a = 0; a < SPU_LS_SIZE; a += 16)
+        if (jr_lax_is_param(f->ls0 + a, l->counter_ea)) {
+            l->ring_ctrl = jr_rd32(f->ls0 + a); l->stop_ea = jr_rd32(f->ls0 + a + 8);
+            if (l->ls_params < JR_LAX_PARAM_SITES) l->ls_param[l->ls_params++] = a;
+        }
+    for (uint32_t i = 0; i < f->h->n_ev; i++) {
+        const jr_ev* e = &f->ev[i];
+        if (e->type == EV_DMA && mfc_is_get(e->ch) && e->len >= 16 && jr_lax_is_param(f->data + e->off, l->counter_ea)) {
+            l->ring_ctrl = jr_rd32(f->data + e->off); l->stop_ea = jr_rd32(f->data + e->off + 8);
+        }
+    }
+    if (!l->stop_ea) { snprintf(why, wn, "no parameter block in the recording"); return 0; }
+    for (uint32_t i = 0; i < l->records; i++) l->hole[i] = jr_rd32(l->rec[i] + SPU_EMESH_REC_HOLE);
+    return 1;
+}
+
+/* each SPU's ring line, as the first recording that used it read it */
+static void jr_lax_learn_rings(const jr_file* f)
+{
+    char why[64];
+    if (!jr_lax_read_list(f, why, sizeof why) || !s_lax_t->list.records) return;
+    for (uint32_t i = 0; i < s_lax_t->list.records; i++) jr_lax_remember_key(s_lax_t->list.rec[i]);
+    const uint32_t spu = jr_rd32(f->ls0 + JR_LAX_SPU_NUMBER_LS);
+    if (spu >= JR_LAX_SPUS || s_lax_ring[spu].known) return;
+    const uint32_t ea = s_lax_t->list.ring_ctrl + JR_LAX_LINE + JR_LAX_LINE * spu;
+    const uint8_t* line = jr_lax_find_line(f, ea);
+    if (!line) return;
+    jr_lax_ring* const r = &s_lax_ring[spu];
+    r->known = 1; r->ea = ea;
+    memcpy(r->line, line, JR_LAX_LINE);
+    if (s_lax_cfg.ring_bytes) jr_wr32(r->line + 8, jr_rd32(r->line) + s_lax_cfg.ring_bytes);
+    r->cursor = s_lax_cfg.ring_bytes ? jr_rd32(r->line) : jr_rd32(r->line + 12);
+}
+
+static void jr_lax_apply_patches(void)
+{
+    for (unsigned i = 0; i < s_lax_patches; i++) vm_base[s_lax_patch[i].ea] = s_lax_patch[i].value;
+}
+
+static void jr_lax_prime(const jr_file* f)
+{
+    jr_lax_list* const l = &s_lax_t->list;
+    jr_lax_apply_gets(f);
+    jr_lax_apply_patches();
+    jr_lax_apply_lines(f);
+    if (!l->records) return;
+    uint8_t* const counter = vm_base + l->counter_ea;
+    const uint8_t* const recorded = jr_lax_find_line(f, l->counter_ea);
+    if (recorded) memcpy(counter, recorded, 128);
+    counter[2] = (uint8_t)(l->records >> 8); counter[3] = (uint8_t)l->records; counter[4] = counter[5] = 0;
+    for (uint32_t i = 0; i < l->records; i++) {
+        memcpy(vm_base + l->list_ea + 32u * i, l->rec[i], 32);
+        jr_wr32(vm_base + l->hole[i], JR_LAX_JUMP | (l->hole[i] & 0x1FFFFFFCu));
+    }
+    jr_wr32(vm_base + l->stop_ea, 0);
+    for (int s = 0; s < JR_LAX_SPUS; s++) {
+        jr_lax_ring* const r = &s_lax_ring[s];
+        if (!r->known) continue;
+        if (!s_lax_cfg.ring_bytes) {
+            const uint8_t* line = jr_lax_find_line(f, r->ea);
+            if (line) r->cursor = jr_rd32(line + 12);
+        }
+        memcpy(vm_base + r->ea, r->line, JR_LAX_LINE);
+        jr_wr32(vm_base + r->ea + 12, r->cursor);
+        jr_wr32(vm_base + jr_rd32(r->line + 20), r->cursor);
+        s_lax_last_release[s] = r->cursor;
+        s_lax_releases[s] = s_lax_cursor_released[s] = 0;
+    }
+}
+
+/* A label release, applied in list order as the command reader applies it. A release that moves a label back is counted unless its
+ * segment starts the ring over: otherwise the label had run ahead of holes still to be executed. */
+static void jr_lax_release(uint32_t label, uint32_t value, int starts_ring_over)
+{
+    jr_wr32(vm_base + JR_LAX_LABEL_BASE + label, value);
+    for (int s = 0; s < JR_LAX_SPUS; s++) {
+        const jr_lax_ring* const ring = &s_lax_ring[s];
+        if (!ring->known || jr_rd32(ring->line + 20) - JR_LAX_LABEL_BASE != label) continue;
+        if (s_lax_releases[s] && value < s_lax_last_release[s] && !starts_ring_over) s_lax_sum.label_backwards++;
+        s_lax_last_release[s] = value;
+        s_lax_releases[s] = 1;
+        if (value == jr_rd32(vm_base + ring->ea + 12)) s_lax_cursor_released[s] = 1;
+    }
+}
+
+/* the command reader: hole after hole in list order, up to the first one still unfilled; applies each label release */
+static void jr_lax_read_commands(int skip_unfilled)
+{
+    const jr_lax_list* const l = &s_lax_t->list;
+    for (; s_lax_consumed < l->records; s_lax_consumed++) {
+        const uint8_t* const hole = vm_base + l->hole[s_lax_consumed];
+        if (__atomic_load_n((const uint32_t*)hole, __ATOMIC_ACQUIRE) ==
+            __builtin_bswap32(JR_LAX_JUMP | (l->hole[s_lax_consumed] & 0x1FFFFFFCu))) {
+            if (skip_unfilled) continue;
+            return;
+        }
+        uint32_t label = 0, value = 0, first_method = 0;
+        for (uint32_t w = 0; w < JR_LAX_HOLE_SCAN; ) {
+            const uint32_t x = jr_rd32(hole + 4 * w);
+            if (!x) { w++; continue; }
+            const uint32_t method = x & 0x1FFCu;
+            if (!first_method) first_method = method;
+            if (method == 0x100) break;
+            if (method == JR_LAX_LABEL_METHOD) label = jr_rd32(hole + 4 * w + 4);
+            if (method == JR_LAX_RELEASE_METHOD) value = jr_rd32(hole + 4 * w + 4);
+            w += 1 + ((x >> 18) & 0x7FFu);
+        }
+        if (label) jr_lax_release(label, value, first_method == JR_LAX_RING_START_METHOD);
+        s_lax_since_stall++;
+    }
+}
+
+static void jr_lax_entry(spu_context* ctx)
+{
+    jr_tls* t = t_jr;
+    ctx->host_depth = t->f->st0->host_depth; ctx->steps = t->f->st0->steps; ctx->drain_ret_pc = t->f->st0->drain_ret_pc;
+    jr_call_job(ctx, t->f->h->ret_pc);
+    t->done = 1;
+}
+
+static void jr_lax_launch(jr_lax_context* c)
+{
+    jr_tls* t = jr_tls_get();
+    const jr_file* f = c->f;
+    spu_context* const ctx = c->ctx;
+    spu_context_init(ctx, (f->h->spu_id & ~15u) | c->spu);
+    jr_restore(ctx, f->st0);
+    ctx->spu_id = (f->h->spu_id & ~15u) | c->spu;
+    memcpy(ctx->gpr, f->gpr0, sizeof ctx->gpr);
+    memcpy(ctx->ls, f->ls0, SPU_LS_SIZE);
+    jr_wr32(ctx->ls + JR_LAX_SPU_NUMBER_LS, c->spu);
+    if (s_lax_cfg.limit_set)
+        for (uint32_t i = 0; i < s_lax_t->list.ls_params; i++) jr_wr32(ctx->ls + s_lax_t->list.ls_param[i] + 12, s_lax_cfg.limit);
+    t->f = f; t->active = 0; t->replaying = 0; t->done = 0; t->failed = 0;
+    t_lax_ctx = ctx;
+    const int halted = spu_run_with_halt(jr_lax_entry, ctx);
+    t_lax_ctx = NULL;
+    c->halted = halted || !t->done;
+    spu_mfc_release(ctx);
+}
+
+static DWORD WINAPI jr_lax_helper(LPVOID arg)
+{
+    jr_lax_context* const c = (jr_lax_context*)arg;
+    for (uint32_t seen = 0;;) {
+        while (__atomic_load_n(&s_lax_go, __ATOMIC_ACQUIRE) == seen) jr_lax_yield();
+        seen = __atomic_load_n(&s_lax_go, __ATOMIC_ACQUIRE);
+        jr_lax_launch(c);
+        __atomic_store_n(&s_lax_done, seen, __ATOMIC_RELEASE);
+    }
+    return 0;
+}
+
+static void jr_lax_round(const jr_file* f)
+{
+    const uint32_t spu = jr_rd32(f->ls0 + JR_LAX_SPU_NUMBER_LS);
+    for (uint32_t i = 0; i < s_lax_cfg.threads; i++) {
+        s_lax_ctx[i].f = f;
+        s_lax_ctx[i].spu = s_lax_t->list.records ? (spu + i) % JR_LAX_SPUS : spu;
+    }
+    uint32_t go = 0;
+    if (s_lax_cfg.threads > 1) go = __atomic_add_fetch(&s_lax_go, 1u, __ATOMIC_ACQ_REL);
+    jr_lax_launch(&s_lax_ctx[0]);
+    if (go)
+        while (__atomic_load_n(&s_lax_done, __ATOMIC_ACQUIRE) != go) jr_lax_yield();
+}
+
+static void jr_lax_fail(jr_result* r, const char* fmt, ...)
+{
+    static unsigned shown;
+    char why[512];
+    va_list ap; va_start(ap, fmt); vsnprintf(why, sizeof why, fmt, ap); va_end(ap);
+    if (r->pass) { r->pass = 0; snprintf(r->why, sizeof r->why, "%s", why); s_lax_sum.failed++; }
+    if (shown++ < JR_LAX_LOGGED) fprintf(stderr, "[lax] FAIL %s: %s\n", r->name, why);
+}
+
+static void jr_replay_lax(const jr_file* f, jr_result* r, jr_slot* slot, int job)
+{
+    jr_lax_list* const l = &s_lax_t->list;
+    r->pass = 1; r->hash = 0; r->rec_us = f->h->dur_ns / 1e3; r->why[0] = 0;
+    char why[128];
+    if (!jr_lax_read_list(f, why, sizeof why)) { jr_lax_fail(r, "%s", why); return; }
+    for (uint32_t i = 0; i < l->records; i++) jr_lax_remember_key(l->rec[i]);
+    jr_lax_prime(f);
+    s_lax_sum.jobs++; s_lax_sum.records += l->records;
+    if (s_lax_cfg.warm && (uint32_t)job == s_lax_cfg.warm && spu_emesh_counters_sum) spu_emesh_counters_sum(s_lax_warm);
+    if (s_lax_cfg.change_at && !s_lax_sum.changed && l->records && s_lax_sum.records >= s_lax_cfg.change_at)
+        jr_lax_change(l->rec[0], (int)s_lax_cfg.change_noted);
+    s_lax_consumed = 0;
+    s_lax_halt_armed = 0;
+    if (s_lax_cfg.halt_every && l->records && job % (int)s_lax_cfg.halt_every == 0) {
+        s_lax_lifted_at_start = jr_lax_counter(SPU_EMESH_C_LIFTED);
+        s_lax_halt_armed = 1;
+    }
+    AcquireSRWLockExclusive(&slot->lock); slot->ctx = s_lax_ctx[0].ctx; slot->t0_ms = jr_ms_now(); ReleaseSRWLockExclusive(&slot->lock);
+    const uint64_t q0 = jr_qpc();
+    uint32_t stops_seen = 0, halted = 0;
+    const uint32_t round_limit = 4 * l->records + s_lax_cfg.stall_rounds * (1 + l->records) + JR_LAX_SPARE_ROUNDS;
+    for (uint32_t round = 0;; round++) {
+        jr_lax_round(f);
+        s_lax_sum.launches++;
+        for (uint32_t i = 0; i < s_lax_cfg.threads; i++) halted += s_lax_ctx[i].halted != 0;
+        if (halted && !(s_lax_cfg.halt_every)) { jr_lax_fail(r, "a job did not return (pc 0x%05X)", s_lax_ctx[0].ctx->pc & SPU_LS_MASK); break; }
+        if (!l->records) break;
+        const uint32_t stops = jr_rd32(vm_base + l->stop_ea), added = stops - stops_seen;
+        const uint32_t next = (uint32_t)vm_base[l->counter_ea + 4] << 8 | vm_base[l->counter_ea + 5];
+        stops_seen = stops;
+        s_lax_sum.stops += added;
+        for (uint32_t i = 0; i < s_lax_cfg.threads; i++) {
+            const jr_lax_ring* const ring = &s_lax_ring[s_lax_ctx[i].spu];
+            if (ring->known) s_lax_ring[s_lax_ctx[i].spu].cursor = jr_rd32(vm_base + ring->ea + 12);
+        }
+        if (added > s_lax_cfg.threads) jr_lax_fail(r, "%u early stops counted in %u launches", added, s_lax_cfg.threads);
+        if (s_lax_stalled_for) s_lax_stalled_for--;
+        else {
+            jr_lax_read_commands((int)halted);
+            if (s_lax_cfg.stall_every && s_lax_since_stall >= s_lax_cfg.stall_every) {
+                s_lax_since_stall = 0;
+                s_lax_stalled_for = s_lax_cfg.stall_rounds;
+            }
+        }
+        if (halted || next >= l->records) break;
+        if (!added) { jr_lax_fail(r, "%u of %u records unclaimed and no early stop counted: nobody would take them", l->records - next, l->records); break; }
+        if (EDGE_NATIVE_CHECK_MUTATION == 7) break;
+        if (round >= round_limit) { jr_lax_fail(r, "no end after %u launches (next %u of %u)", round, next, l->records); break; }
+        s_lax_sum.relaunches++;
+        jr_lax_apply_lines(f);
+    }
+    r->us = jr_ns(jr_qpc() - q0) / 1e3;
+    AcquireSRWLockExclusive(&slot->lock); slot->ctx = NULL; ReleaseSRWLockExclusive(&slot->lock);
+    s_lax_stalled_for = 0;
+    s_lax_sum.halted += halted != 0;
+    if (l->records && !halted) {
+        jr_lax_read_commands(0);
+        const uint32_t next = (uint32_t)vm_base[l->counter_ea + 4] << 8 | vm_base[l->counter_ea + 5];
+        if (next != l->records) jr_lax_fail(r, "next %u, total %u", next, l->records);
+        for (uint32_t i = 0; i < l->records; i++) {
+            if (jr_rd32(vm_base + l->hole[i]) == (JR_LAX_JUMP | (l->hole[i] & 0x1FFFFFFCu))) {
+                s_lax_sum.unfinished++;
+                jr_lax_fail(r, "record %u was never finished (hole %08x)", i, l->hole[i]);
+            }
+            if (l->hole_puts[i] > 1) {
+                s_lax_sum.double_put++;
+                jr_lax_fail(r, "record %u was finished %u times", i, l->hole_puts[i]);
+            }
+        }
+        for (uint32_t i = 0; i < s_lax_cfg.threads; i++) {
+            const uint32_t s = s_lax_ctx[i].spu;
+            if (s_lax_ring[s].known && s_lax_consumed == l->records && s_lax_releases[s] && !s_lax_cursor_released[s])
+                jr_lax_fail(r, "SPU %u: no hole releases the ring cursor %08x (last release %08x)", s, s_lax_ring[s].cursor,
+                            s_lax_last_release[s]);
+        }
+    }
+    jr_lax_learn_verdict();
+    s_lax_since_frame += l->records;
+    l->records = 0;
+    if (s_lax_since_frame >= s_lax_cfg.frame && spu_egpu_frame) {
+        s_lax_since_frame = 0;
+        jr_lax_check_stamps();
+        spu_egpu_frame();
+    }
+}
+
+static uint32_t jr_lax_env(const char* name, uint32_t fallback)
+{
+    const char* e = getenv(name);
+    return e && *e ? (uint32_t)strtoul(e, 0, 0) : fallback;
+}
+
+/* before the first job: the switches, the GPU ring, and every byte any recording has for a guest address (a stream that one pass
+ * does not read is otherwise all zero until another job reads it, which looks like a changed mesh) */
+static int jr_lax_begin(char (*paths)[1200], int n)
+{
+    s_lax_t = (jr_lax_tables*)calloc(1, sizeof *s_lax_t);
+    if (!s_lax_t) return 0;
+    s_lax_cfg.ring_bytes = jr_lax_env("PS3_JOBREPLAY_LAX_RING", 0);
+    s_lax_cfg.frame = jr_lax_env("PS3_JOBREPLAY_LAX_FRAME", JR_LAX_FRAME_SEGMENTS);
+    s_lax_cfg.threads = jr_lax_env("PS3_JOBREPLAY_LAX_THREADS", 1) > 1 ? 2 : 1;
+    s_lax_cfg.halt_every = jr_lax_env("PS3_JOBREPLAY_LAX_HALT", 0);
+    s_lax_cfg.warm = jr_lax_env("PS3_JOBREPLAY_LAX_WARM", 0);
+    s_lax_cfg.unmark = jr_lax_env("PS3_JOBREPLAY_LAX_HOLE", 0);
+    s_lax_cfg.limit_set = getenv("PS3_JOBREPLAY_LAX_LIMIT") != NULL;
+    s_lax_cfg.limit = jr_lax_env("PS3_JOBREPLAY_LAX_LIMIT", 0);
+    const char* e = getenv("PS3_JOBREPLAY_LAX_STALL");
+    if (e) sscanf(e, "%u:%u", &s_lax_cfg.stall_every, &s_lax_cfg.stall_rounds);
+    if ((e = getenv("PS3_JOBREPLAY_LAX_CHANGE"))) sscanf(e, "%u:%u", &s_lax_cfg.change_at, &s_lax_cfg.change_noted);
+    if ((e = getenv("PS3_JOBREPLAY_LAX_LEARN"))) sscanf(e, "%u:%u", &s_lax_cfg.learn_at, &s_lax_cfg.learn_noted);
+    uint8_t* ring = NULL;
+    if (spu_egpu_set_ring) {
+        ring = (uint8_t*)_aligned_malloc(JR_LAX_RING_BYTES, 4096);
+        if (!ring) return 0;
+        memset(ring, 0, JR_LAX_RING_BYTES);
+        spu_egpu_set_ring(ring, JR_LAX_RING_BYTES);
+    }
+    for (int i = n - 1; i >= 0; i--) {
+        jr_file f; char err[256];
+        if (jr_file_load(paths[i], &f, err, sizeof err)) jr_lax_apply_gets(&f);
+        jr_file_free(&f);
+    }
+    for (int i = 0; i < n; i++) {
+        jr_file f; char err[256];
+        if (jr_file_load(paths[i], &f, err, sizeof err)) jr_lax_learn_rings(&f);
+        jr_file_free(&f);
+    }
+    s_lax_t->list.records = 0;
+    for (uint32_t i = 0; i < s_lax_cfg.threads; i++) {
+        s_lax_ctx[i].ctx = (spu_context*)_aligned_malloc(sizeof(spu_context), 64);
+        if (!s_lax_ctx[i].ctx) return 0;
+    }
+    s_lax_put_next = g_spu_put_hook;
+    g_spu_put_hook = jr_lax_put;
+    if (s_lax_cfg.threads > 1) CreateThread(NULL, 64u << 20, jr_lax_helper, &s_lax_ctx[1], STACK_SIZE_PARAM_IS_A_RESERVATION, NULL);
+    g_spu_jobrec_mode = 0;
+    fprintf(stderr, "[lax] console mode: %u context(s), ring %u, frame %u segments, gpu ring %s\n", s_lax_cfg.threads,
+            s_lax_cfg.ring_bytes, s_lax_cfg.frame, ring ? "set" : "absent");
+    return 1;
+}
+
+/* defined by the natives' comparator when they are linked */
+extern void edge_native_check_index_reads(uint32_t* stamped, uint32_t* raw) __attribute__((weak));
+extern void edge_native_check_fallback_counts(uint64_t* compared, uint64_t* differ, uint64_t* ns) __attribute__((weak));
+
+static int jr_lax_by_value(const void* a, const void* b) { return (int)*(const uint32_t*)a - (int)*(const uint32_t*)b; }
+
+static void jr_lax_report(void)
+{
+    static const char* const k_names[SPU_EMESH_COUNTERS] = {
+        "native", "lifted",
+        "ref_ok", "ref_unknown", "ref_not_learnable", "ref_busy", "ref_header", "ref_stamp", "ref_sentinel", "ref_optional",
+        "ref_rest_exponent", "ref_pose_exponent", "ref_wrap", "ref_gpu_room", "ref_memory", "ref_sampled",
+        "jobs", "stop_list", "stop_time", "stop_ring", "resumed", "wraps", "atomics", "item_bytes",
+        "cpu_ns", "cpu_segments", "cpu_mixed_ns", "cpu_mixed_segments",
+        "learned", "replaced", "learn_format", "learn_shape", "learn_stamp", "learn_not_published", "learn_no_space",
+        "learn_no_slot", "learn_later", "learn_dropped", "audit_bytes", "audit_laps", "audit_late", "audit_missed",
+        "compared", "not_published", "diff_header", "diff_palette", "diff_vertices", "diff_index", "diff_hole", "diff_cursor",
+        "draws", "lists", "lost", "too_old", "vertices_real", "lists_real",
+        "learn_unmarked", "learn_unskinned", "learn_one_bone", "evicted" };
+    _Static_assert(SPU_EMESH_C_EVICTED + 1 == SPU_EMESH_COUNTERS, "a name for every counter");
+    fprintf(stderr, "[lax] jobs=%llu records=%llu launches=%llu relaunches=%llu stops=%llu unfinished=%llu double=%llu halted=%llu "
+            "failed_jobs=%llu changed=%llu label_backwards=%llu\n", s_lax_sum.jobs, s_lax_sum.records, s_lax_sum.launches, s_lax_sum.relaunches,
+            s_lax_sum.stops, s_lax_sum.unfinished, s_lax_sum.double_put, s_lax_sum.halted, s_lax_sum.failed, s_lax_sum.changed, s_lax_sum.label_backwards);
+    jr_lax_check_stamps();
+    fprintf(stderr, "[lax-stamps] checked=%llu lost=%llu learn_changed=%llu learned_changed=%llu\n", s_lax_sum.stamps_checked,
+            s_lax_sum.stamps_lost, s_lax_sum.learn_changed, s_lax_sum.learned_changed);
+    uint64_t compared = 0, differ = 0, ns = 0;
+    if (edge_native_check_fallback_counts) edge_native_check_fallback_counts(&compared, &differ, &ns);
+    fprintf(stderr, "[lax-fallback] compared=%llu differ=%llu ns_each=%llu\n", (unsigned long long)compared, (unsigned long long)differ,
+            (unsigned long long)(compared ? ns / compared : 0));
+    unsigned long long sum[SPU_EMESH_COUNTERS] = { 0 };
+    if (spu_emesh_counters_sum) spu_emesh_counters_sum(sum);
+    fprintf(stderr, "[lax-count]");
+    for (int i = 0; i < SPU_EMESH_COUNTERS; i++) fprintf(stderr, " %s=%llu", k_names[i], sum[i]);
+    fprintf(stderr, "\n");
+    uint32_t ready = 0, refused = 0, store_bytes = 0, host_bytes = 0, references = 0;
+    if (spu_emesh_occupancy) spu_emesh_occupancy(&ready, &refused, &store_bytes, &host_bytes);
+    fprintf(stderr, "[lax-warm]");
+    for (int i = 0; i < SPU_EMESH_COUNTERS; i++) fprintf(stderr, " %s=%llu", k_names[i], s_lax_warm[i]);
+    fprintf(stderr, "\n");
+    int changed_why = -1;
+    uint32_t ring_bytes = 0, hole_words = 0, patches = 0, index_count = 0, stamped = 0, raw = 0;
+    for (unsigned i = 0; spu_emesh_acquire && i < s_lax_key_count; i++) {
+        spu_emesh_verdict verdict = SPU_EMESH_OK;
+        spu_emesh_entry* const entry = spu_emesh_acquire(&s_lax_t->keys[i], &verdict);
+        if (s_lax_sum.changed && !memcmp(&s_lax_t->keys[i], &s_lax_changed_key, sizeof s_lax_changed_key))
+            changed_why = entry ? SPU_EMESH_OK : (int)verdict;
+        if (!entry) continue;
+        references += __atomic_load_n(&entry->readers, __ATOMIC_ACQUIRE) - 1u;
+        if (entry->ring_bytes > ring_bytes) ring_bytes = entry->ring_bytes;
+        if (entry->hole_words > hole_words) hole_words = entry->hole_words;
+        if (entry->patches > patches) patches = entry->patches;
+        if (entry->index_count > index_count) index_count = entry->index_count;
+        spu_emesh_release(entry);
+    }
+    fprintf(stderr, "[lax-store] keys=%u ready=%u refused=%u static_bytes=%u host_bytes=%u references_held=%u changed_mesh=%d\n",
+            s_lax_key_count, ready, refused, store_bytes, host_bytes, references, changed_why);
+    if (edge_native_check_index_reads) edge_native_check_index_reads(&stamped, &raw);
+    qsort(s_lax_t->key_uses, s_lax_key_count, sizeof s_lax_t->key_uses[0], jr_lax_by_value);
+    fprintf(stderr, "[lax-entries] max_ring_bytes=%u max_hole_words=%u max_patches=%u max_index_count=%u index_compared_by_stamp=%u "
+            "index_compared_raw=%u median_uses_per_key=%u max_uses_per_key=%u\n", ring_bytes, hole_words, patches, index_count, stamped,
+            raw, s_lax_key_count ? s_lax_t->key_uses[s_lax_key_count / 2] : 0, s_lax_key_count ? s_lax_t->key_uses[s_lax_key_count - 1] : 0);
+}
+
 /* ---- worker pool ---- */
 typedef struct {
     char (*paths)[1200];
@@ -1418,7 +2224,8 @@ static DWORD WINAPI jr_worker(LPVOID arg)
                          f.h->n_irq, f.h->n_stop);
                 continue;
             }
-            jr_replay_one(&f, r, rec_ls, slot);
+            if (s_lax) jr_replay_lax(&f, r, slot, (int)i);
+            else jr_replay_one(&f, r, rec_ls, slot);
         }
         jr_file_free(&f);
         __atomic_add_fetch(&js->done, 1, __ATOMIC_RELAXED);
@@ -1494,6 +2301,10 @@ int spu_jobreplay_main(void)
            s_interp ? ", on the SPU INTERPRETER" : "",
            getenv("SPU_FLOAT_RZ") ? " (SPU_FLOAT_RZ set)" : "");
     fflush(stdout);
+    if ((s_lax = (e = getenv("PS3_JOBREPLAY_LAX")) && *e == '1')) {
+        threads = repeat = 1;   /* guest memory is one: the jobs run one after another (PS3_JOBREPLAY_LAX_THREADS = contexts) */
+        if (!jr_lax_begin(paths, n)) { fprintf(stderr, "[lax] out of memory\n"); return 1; }
+    }
     jr_job_set js; memset(&js, 0, sizeof js);
     js.paths = paths; js.n = n; js.repeat = repeat;
     js.res = (jr_result*)calloc((size_t)n * repeat + 1, sizeof(jr_result));
@@ -1520,6 +2331,7 @@ int spu_jobreplay_main(void)
     }
     for (int i = 0; i < threads; i++) CloseHandle(th[i]);
     const double secs = jr_ns(jr_qpc() - q0) / 1e9;
+    if (s_lax) jr_lax_report();
 
     /* report */
     char rp[1200];

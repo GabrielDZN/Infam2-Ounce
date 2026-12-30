@@ -7,6 +7,7 @@
  */
 
 #include "cellResc.h"
+#include "rsx_hash_epoch.h"
 #include "../../include/ps3emu/log_first.h"   /* PS3_LOG_FIRST */
 #include "../../runtime/ppu/ppu_memory.h"   /* GUEST_PTR, vm_write*: translate + byte-swap */
 #include "ps3emu/guest_call.h"   /* ps3_invoke_guest: handlers are guest OPDs */
@@ -201,6 +202,7 @@ s32 cellRescSetConvertAndFlip(s32 index)
         s_flip_target = (u32)((s_flip_target + 1) % nbuf);
     }
 
+    rsx_hash_epoch_bump(RSX_HE_FLIP);
     s_flip_status = 0;      /* flip complete */
     s_last_flip_time++;
 
@@ -257,6 +259,7 @@ s32 cellRescGetFlipStatus(void)
     /* Auto-complete pending flips when polled, so games don't stall
      * waiting for events in the null renderer. */
     if (s_flip_status == 1) {
+        rsx_hash_epoch_bump(RSX_HE_FLIP);
         s_flip_status = 0;
         s_last_flip_time++;
         if (s_flip_handler_opd)

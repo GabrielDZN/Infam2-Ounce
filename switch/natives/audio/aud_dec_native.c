@@ -18,6 +18,8 @@
  * says they are (the shuffle patterns the generator folded: AUD_DEC_K, compared at every call); the data buffer overlaps them (the function could
  * change them); a FPCR other than round-toward-zero + flush-to-zero.
  *
+ * PS3_NATIVE_AUD_DEC_LOOPS: a bit mask (default 0) that runs the hot float loops by hand, see aud_dec_loops.h.
+ *
  * PS3_NATIVE_AUD / PS3_NATIVE_AUD_DEC: 1 (default) on, 0 off, 2 a check run: the native runs on a copy of the whole context (all registers and the
  * local store), the lifted function runs on the real one, and the exit hooks (key 0x3651, before each SPU_RET, only called when g_aud_dec_check is
  * set) compare ALL 128 registers and the whole 256 KB store. A stats line every 10 s per thread and a line at the first native run.
@@ -43,6 +45,58 @@ static inline v4u v_of(u128 x) { v4u v; memcpy(&v, &x, 16); return v; }
 static inline u128 u_of(v4u v) { u128 x; memcpy(&x, &v, 16); return x; }
 #define SHUFW(a, b, i0, i1, i2, i3) u_of(__builtin_shufflevector(v_of(a), v_of(b), (i0), (i1), (i2), (i3)))   /* lanes 0..3 = a, 4..7 = b */
 
+/* ---- the bit-reversal loop at loc_00003D48 ------------------------------------------------------------------------------------------
+ * Pass i: rev = T[i & 15] << 8 | T[(i >> 4) & 15] << 4 | T[i >> 8] (T = the bytes at r14), a = r32 + ((rev >> r39) << 2), b = r9 - 8;
+ * if b > a, the first eight bytes at a and at b change places, each written back as a 16-byte unaligned store (a first, then b);
+ * r9 = b, again while b > r32. Every pass before the last one that swaps is done here with plain loads and stores; the generated
+ * statements then run from that pass on, with the two loop-carried registers (r9, r16) moved forward, so every register the
+ * function leaves is still the lifted code's. PS3_NATIVE_AUD_DEC_BITREV=0 turns this shortcut off. */
+#define BITREV_MAX_PASSES 0x10000u
+static int s_bitrev = 1;
+static _Thread_local unsigned long long t_bitrev_passes;
+
+static inline void ls_load16(const uint8_t* ls, uint32_t lsa, uint8_t out[16])
+{
+    lsa &= SPU_LS_MASK;
+    if (__builtin_expect(lsa <= SPU_LS_SIZE - 16u, 1)) memcpy(out, ls + lsa, 16);
+    else for (uint32_t i = 0; i < 16; i++) out[i] = ls[(lsa + i) & SPU_LS_MASK];
+}
+static inline void ls_store16(uint8_t* ls, uint32_t lsa, const uint8_t in[16])
+{
+    lsa &= SPU_LS_MASK;
+    if (__builtin_expect(lsa <= SPU_LS_SIZE - 16u, 1)) memcpy(ls + lsa, in, 16);
+    else for (uint32_t i = 0; i < 16; i++) ls[(lsa + i) & SPU_LS_MASK] = in[i];
+}
+
+static void aud_dec_bitrev_ahead(spu_context* ctx, u128* R)
+{
+    const uint32_t end = R[32]._u32[0], top = R[9]._u32[0], first = R[16]._u32[0], table = R[14]._u32[0], shift = R[39]._u32[0] & 63u;
+    if (__builtin_expect(!s_bitrev, 0) || SPU_LS_DBG_ON || end < 8u || top <= end || top - end > 8u * BITREV_MAX_PASSES) return;
+    const uint32_t passes = (top - end + 7u) / 8u;
+    uint8_t* const ls = SPU_LS_BASE(ctx);
+#define BITREV_AT(i) (end + ((shift > 31u ? 0u : (((uint32_t)ls[(table + ((i) & 15u)) & SPU_LS_MASK] << 8 | (uint32_t)ls[(table + (((i) & 240u) >> 4)) & SPU_LS_MASK] << 4 \
+                                                  | (uint32_t)ls[(table + (uint32_t)((int32_t)(i) >> 8)) & SPU_LS_MASK]) >> shift)) << 2))
+    uint32_t stop = passes - 1u;
+    while (stop && !(top - 8u * (stop + 1u) > BITREV_AT(first + stop))) stop--;
+    for (uint32_t pass = 0; pass < stop; pass++) {
+        const uint32_t a = BITREV_AT(first + pass), b = top - 8u * (pass + 1u);
+        if (b > a) {
+            uint8_t at_a[16], at_b[16], tmp[8];
+            ls_load16(ls, a, at_a);
+            ls_load16(ls, b, at_b);
+            memcpy(tmp, at_a, 8);
+            memcpy(at_a, at_b, 8);
+            memcpy(at_b, tmp, 8);
+            ls_store16(ls, a, at_a);
+            ls_store16(ls, b, at_b);
+        }
+    }
+#undef BITREV_AT
+    for (int lane = 0; lane < 4; lane++) { R[9]._u32[lane] -= 8u * stop; R[16]._u32[lane] += stop; }
+    t_bitrev_passes += stop;
+}
+
+#include "aud_dec_loops.h"
 #include "gen/aud_dec_3650.inc"
 
 enum { DECL_PAT = 0, DECL_OVERLAP, DECL_FPCR, DECL_N };
@@ -57,6 +111,11 @@ static void stats(void)
     fprintf(stderr, "[aud-dec] 10s stats (this thread): %llu calls: native %llu, declined %llu (constants %llu, buffer overlap %llu, fpcr %llu)", t_st.calls, t_st.native,
             t_st.calls - t_st.native, t_st.declined[DECL_PAT], t_st.declined[DECL_OVERLAP], t_st.declined[DECL_FPCR]);
     if (s_mode == 2) fprintf(stderr, ", check: compared %llu, differ %llu", t_st.cmp, t_st.bad);
+    fprintf(stderr, ", bit-reversal passes run ahead %llu", t_bitrev_passes);
+    if (s_loops) {
+        fprintf(stderr, ", hand loops 0x%X passes/left to the statements:", s_loops);
+        for (int g = 0; g < AUD_LOOP_GROUPS; g++) fprintf(stderr, " %llu/%llu", t_loop_passes[g], t_loop_bails[g]);
+    }
     fputc('\n', stderr);
 }
 
@@ -65,11 +124,15 @@ static int dec_mode(void)
     int m = __atomic_load_n(&s_mode, __ATOMIC_ACQUIRE);
     if (__builtin_expect(m < 0, 0)) {
         m = aud_mode_from_env("DEC");
+        s_bitrev = aud_mode_from_env("DEC_BITREV") != 0;
+        s_loops = aud_loops_from_env();
         int unset = -1;
         __atomic_store_n(&g_aud_dec_check, m == 2, __ATOMIC_RELEASE);
-        if (__atomic_compare_exchange_n(&s_mode, &unset, m, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE))
+        if (__atomic_compare_exchange_n(&s_mode, &unset, m, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
             fprintf(stderr, "[aud-dec] native IMDCT/FFT, whole function (image %u at 0x%X, %d shuffle constants checked per call, lift digest %s): %s\n", DEC_IMAGE, DEC_KEY,
                     AUD_DEC_NK, AUD_DEC_FN_SHA, m == 2 ? "check run against the lifted function" : m ? "on" : "off");
+            if (m && s_loops) fprintf(stderr, "[aud-dec] hand-written float loops: PS3_NATIVE_AUD_DEC_LOOPS 0x%X\n", s_loops);
+        }
     }
     return m;
 }

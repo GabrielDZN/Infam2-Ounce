@@ -1,5 +1,6 @@
 #include "rsx_constant_plan.h"
 #include "vk_staging_copy.h"
+#include "rsx_const_gpu.h"
 #include <assert.h>
 #include <stdio.h>
 #include <time.h>
@@ -28,6 +29,8 @@ static struct {
 static u32 s_dset_gen = 1;
 static int vk_batch_on(void) { return batch_on; }
 static u8* vk_batch_shadow(void) { return s_batch.shadow; }
+__attribute__((unused)) static int vk_cg_active(void) { return 0; }
+static int vk_cg_serve_window(VkDeviceSize base) { (void)base; return 0; }
 #include "vk_sparse_fixture.inc"
 
 static u8 arena[ARENA_BYTES], shadow[PS_OFFSET + PS_BYTES], shared[PS_OFFSET];
@@ -54,8 +57,10 @@ static VkDeviceSize draw(u32 slot, const rsx_constant_plan* p)
     const VkDeviceSize lead = s_e2.vs_first * 16u / 256u * 256u;
     const VkDeviceSize offset = slot * 16384u + lead, before = slot * 16384u;
     VkDeviceSize base, ps;
+    int vs_gpu = -1;
     s_batch.ucur = before + PS_OFFSET + PS_BYTES;
-    assert(!vk_eng_cwin(offset, lead, PS_OFFSET + PS_BYTES, s_dset_gen, before, &base, &ps));
+    assert(!vk_eng_cwin(offset, lead, PS_OFFSET + PS_BYTES, s_dset_gen, before, &base, &ps, &vs_gpu));
+    assert(vs_gpu == 0);
 #ifdef __SWITCH__
     if (p && rsx_constant_plan_valid(p, s_e2.vs_first, s_e2.vs_count)) {
         for (u32 i = 0; i < p->count; i++)
@@ -206,7 +211,8 @@ int main(int argc, char** argv)
     bind_plan(&a, 30000);
     VkDeviceSize x, y; s_batch.uarena.size = PS_OFFSET;
     const VkDeviceSize cursor = s_batch.ucur;
-    assert(vk_eng_cwin(0, 4096, PS_OFFSET + PS_BYTES, s_dset_gen, cursor, &x, &y) == -1);
+    int z = -1;
+    assert(vk_eng_cwin(0, 4096, PS_OFFSET + PS_BYTES, s_dset_gen, cursor, &x, &y, &z) == -1);
     assert(s_batch.ucur == cursor);
 #ifdef __SWITCH__
     assert(s_sparse.checks >= 10000 && !s_sparse.diffs);

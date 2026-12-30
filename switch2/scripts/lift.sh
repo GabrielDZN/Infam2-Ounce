@@ -36,8 +36,10 @@ fi
 for f in natives/spu/job204_native.c natives/spu/edge223_native.c natives/spu/job216_bsp_native.c \
          switch/natives/job210_native.c switch/natives/job208_native.c switch/natives/job209_native.c \
          switch/natives/job211_native.c switch/natives/job218_native.c switch/natives/job201_native.c \
+         switch/natives/job218_clip_native.c \
          switch/natives/job212_native.c switch/natives/job217_native.c switch/natives/job213_220_native.c switch/natives/audio/aud_fdn_native.c switch/natives/audio/aud_biquad_native.c \
-         switch/natives/audio/aud_flt4_native.c switch/natives/audio/aud_gain_native.c switch/natives/audio/aud_allpass_native.c switch/natives/audio/aud_tabmul_native.c switch/natives/audio/aud_dec_native.c; do
+         switch/natives/audio/aud_flt4_native.c switch/natives/audio/aud_gain_native.c switch/natives/audio/aud_allpass_native.c switch/natives/audio/aud_tabmul_native.c switch/natives/audio/aud_dec_native.c switch/natives/audio/aud_bits_native.c switch/natives/audio/aud_out_native.c switch/natives/audio/aud_cbook_native.c \
+         switch/natives/spurs_kernel_native.c switch/natives/spurs_select290_native.c switch/natives/bink_spu_native.c; do
     W="$P/spu/zz_native_$(basename "$f" .c)"
     mkdir -p "$W"
     printf '%s\n' '/* native SPU rewrite, built like the lifted SPU TUs */' "#include \"$R/$f\"" > "$W/spu_recomp.c"

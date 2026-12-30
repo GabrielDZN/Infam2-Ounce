@@ -27,7 +27,7 @@ static VkResult pvkResetDescriptorPool(VkDevice d, VkDescriptorPool p, VkDescrip
 }
 static struct { u32 vs_bytes, ps_bytes; } s_e2;
 static VkDescriptorSet writing;
-static VkBuffer expected_ubo;
+static VkBuffer expected_vertex_buffer, expected_ubo;
 static VkDescriptorImageInfo images[RSX_MAX_TEXTURES], samplers[RSX_MAX_TEXTURES];
 static unsigned writes;
 static void pvkUpdateDescriptorSets(VkDevice d, u32 count, const VkWriteDescriptorSet *w,
@@ -42,7 +42,7 @@ static void pvkUpdateDescriptorSets(VkDevice d, u32 count, const VkWriteDescript
             const int vertex = w[i].dstBinding == RSX_SPIRV_VPCONST_BINDING;
             seen |= vertex ? 1u : 2u;
             assert(w[i].descriptorType == VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC);
-            assert(w[i].descriptorCount == 1 && w[i].pBufferInfo[0].buffer == expected_ubo);
+            assert(w[i].descriptorCount == 1 && w[i].pBufferInfo[0].buffer == (vertex ? expected_vertex_buffer : expected_ubo));
             assert(!w[i].pBufferInfo[0].offset &&
                    w[i].pBufferInfo[0].range == (vertex ? s_e2.vs_bytes : s_e2.ps_bytes));
             break;
@@ -73,9 +73,9 @@ int main(void) {
         vk_batch_complete_sets(&s_batch_sets[s_fif_cur]);
         for (unsigned i=0;i<3;++i) {
             VkDescriptorSet set=vk_batch_alloc_set();
-            writing=set; expected_ubo=(VkBuffer)(uintptr_t)(100+i);
+            writing=set; expected_ubo=(VkBuffer)(uintptr_t)(100+i); expected_vertex_buffer=(VkBuffer)(uintptr_t)(200+i);
             s_e2.vs_bytes=16+i*16; s_e2.ps_bytes=32+s_fif_cur*16;
-            vk_eng_write_set(set, expected_ubo, images, samplers);
+            vk_eng_write_set(set, expected_vertex_buffer, expected_ubo, images, samplers);
 #ifdef __SWITCH__
             assert(set==orig[s_fif_cur][i]);
 #else
