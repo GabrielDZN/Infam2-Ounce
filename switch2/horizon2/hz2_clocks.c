@@ -9,8 +9,8 @@
  *   HZ2_CPU_MHZ=<MHz>   the CPU clock to ask for (default 1702; 0 = leave it alone). Read again every 10 s, so
  *                       cmd.txt can change it while the game runs (HZ2_CPU_MHZ=1100 = back to stock).
  *
- * clkrst rates outlive the process. The rate found at start is put back at a normal exit (atexit); HOME > Close
- * ends the process without that, so the CPU then stays at the set rate until the next reboot or launch. */
+ * clkrst rates outlive the process. The rate found at start is put back when the game closes (atexit, and
+ * hz_quit.c for the menus and HOME > Close); after a crash the CPU stays at the set rate until the next reboot or launch. */
 #include "hz2_clocks.h"
 #include <switch.h>
 #include <stdio.h>
@@ -61,7 +61,7 @@ static void apply(u32 mhz)
             (unsigned)(hz / 1000000u), (unsigned)rc, (unsigned)(now / 1000000u), measure_mhz());
 }
 
-static void restore_at_exit(void)
+void hz2_clocks_restore(void)
 {
     if (!s_open || !s_want_mhz || !s_original_hz) return;
     clkrstSetClockRate(&s_cpu, s_original_hz);
@@ -86,7 +86,7 @@ void hz2_clocks_start(void)
     }
     fprintf(stderr, "[hz2-clocks] CPU at %u MHz (measured %u); possible: %s\n", (unsigned)(s_original_hz / 1000000u),
             measure_mhz(), list);
-    atexit(restore_at_exit);
+    atexit(hz2_clocks_restore);
     const u32 want = wanted_mhz();
     if (want && want * 1000000u != s_original_hz) apply(want);
     else s_want_mhz = want;

@@ -14,6 +14,7 @@
 #include <hz_menu.h>
 #include <hz_fps_hud.h>
 #include <hz_perf.h>
+#include <hz_quit.h>
 #include <hz_rumble.h>
 #include <switch.h>
 #include <ps3emu/ps3_settings.h>
@@ -31,7 +32,7 @@ int inf2_movie_skip_ring(float *fill, float *alpha, int *glyph);   /* engine/lib
 
 enum { K_HEADER, K_INT, K_FLOAT, K_TOGGLE, K_CHOICE, K_ACTION };
 enum { OFF_NONE, OFF_AT_MIN, OFF_AT_MAX };
-enum { ACT_SAVE = 1, ACT_CLOSE, ACT_UNDO, ACT_REPORT };
+enum { ACT_SAVE = 1, ACT_CLOSE, ACT_UNDO, ACT_REPORT, ACT_QUIT };
 volatile int hz_report_request;   /* hz_entry.c's main loop: write a REPORT and a profile */
 
 typedef struct {
@@ -90,12 +91,13 @@ static const hz_menu_item s_items[] = {
     {"DESFAZER TUDO", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "VOLTA AO QUE ERA QUANDO O JOGO ABRIU", ACT_UNDO},
     {"GRAVAR RELATORIO", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "20 S DE MEDICAO NO LOG, PARA O CLAUDE LER", ACT_REPORT},
     {"FECHAR", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "OU APERTE B", ACT_CLOSE},
+    {"SAIR DO JOGO", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "FECHA O JOGO. SALVE A PARTIDA ANTES", ACT_QUIT},
 };
 enum { N_ITEMS = sizeof s_items / sizeof s_items[0] };
 
 static double s_value[N_ITEMS], s_boot[N_ITEMS];
 static int s_sel = 1, s_editing, s_open, s_hud_on = 2, s_pending = -1;
-static uint64_t s_pending_due, s_note_until;
+static uint64_t s_pending_due, s_note_until, s_quit_until;   /* s_quit_until: a second A before it closes the game */
 static char s_note[HZ_MENU_COLS + 1];
 static double s_fps = -1;
 static Mutex s_view_lock;
@@ -351,13 +353,14 @@ static void move(int dir)
     int i = s_sel;
     for (int k = 0; k < N_ITEMS; ++k) {
         i = (i + dir + N_ITEMS) % N_ITEMS;
-        if (s_items[i].kind != K_HEADER) { s_sel = i; return; }
+        if (s_items[i].kind != K_HEADER) { s_sel = i; s_quit_until = s_note_until = 0; return; }
     }
 }
 
 static void open_menu(void)
 {
     static int seen;
+    s_quit_until = 0;
     for (int i = 0; i < N_ITEMS; ++i)
         if (s_items[i].key) { s_value[i] = read_value(&s_items[i]); if (!seen) s_boot[i] = s_value[i]; }
     seen = 1;
@@ -486,6 +489,10 @@ static void *menu_thread(void *unused)
                 else if (it->action == ACT_SAVE) { flush_pending(); save_env(); }
                 else if (it->action == ACT_UNDO) undo_all();
                 else if (it->action == ACT_REPORT) { hz_report_request = 1; note("GRAVANDO: FECHE E JOGUE POR 20 SEGUNDOS"); }
+                else if (it->action == ACT_QUIT) {
+                    if (now < s_quit_until) { note("FECHANDO..."); layout(); hz_quit_request(); }
+                    else { note("APERTE A DE NOVO PARA FECHAR O JOGO"); s_quit_until = s_note_until; }
+                }
                 else if (it->action == ACT_CLOSE) { close_menu(); releasing = 1; release_by = now + 1500; continue; }
             } else if (down & HidNpadButton_B) {
                 close_menu(); releasing = 1; release_by = now + 1500; continue;

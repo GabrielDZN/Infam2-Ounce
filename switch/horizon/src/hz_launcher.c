@@ -69,7 +69,7 @@ static const item s_items[] = {
     {"Nitidez", "PS3RECOMP_SHARPEN", C(c_sharp), 0, "Realca os contornos"},
     {"Medidor na tela", "HZ_FPS_HUD", C(c_hud), 2, "Completo mostra fps, media, CPU, GPU e RAM"},
 };
-enum { N = sizeof s_items / sizeof s_items[0], ROW_START = N, ROW_RESET, ROWS };
+enum { N = sizeof s_items / sizeof s_items[0], ROW_START = N, ROW_RESET, ROW_QUIT, ROWS };
 
 /* ---- env.txt ------------------------------------------------------------------------------------------------- */
 /* Rewrites `path`: the active KEY= line of each pair replaced (or dropped, value NULL), missing ones added at the end;
@@ -176,17 +176,18 @@ static void draw(int sel, int left, const char *note)
         out("%s   %s %-26s < %-20s >\x1b[0m\x1b[K\n", i == sel ? "\x1b[7m" : "", i == sel ? ">" : " ", it->label, v);
     }
     out("\x1b[K\n%s   %s INICIAR O JOGO\x1b[0m\x1b[K\n", sel == ROW_START ? "\x1b[7m" : "", sel == ROW_START ? ">" : " ");
-    out("%s   %s Restaurar o padrao\x1b[0m\x1b[K\n\x1b[K\n", sel == ROW_RESET ? "\x1b[7m" : "", sel == ROW_RESET ? ">" : " ");
+    out("%s   %s Restaurar o padrao\x1b[0m\x1b[K\n", sel == ROW_RESET ? "\x1b[7m" : "", sel == ROW_RESET ? ">" : " ");
+    out("%s   %s Sair para o hbmenu\x1b[0m\x1b[K\n\x1b[K\n", sel == ROW_QUIT ? "\x1b[7m" : "", sel == ROW_QUIT ? ">" : " ");
     out("   %s\x1b[K\n\x1b[K\n", note ? note : sel < N && s_items[sel].hint ? s_items[sel].hint : "");
     out("   Cima/Baixo: escolher   Esquerda/Direita: mudar   A: confirmar   +: iniciar\x1b[K\n");
     if (left > 0) out("   O jogo comeca sozinho em %d s. Aperte qualquer botao para ficar aqui.\x1b[K\n", left);
     else out("\x1b[K\n");
 }
 
-void hz_launcher_run(void)
+int hz_launcher_run(void)
 {
     const char *e = getenv("HZ_LAUNCHER");
-    if (e && !strcmp(e, "0")) return;
+    if (e && !strcmp(e, "0")) return 1;
     e = getenv("HZ_LAUNCHER_SECONDS");
     int seconds = e && *e ? atoi(e) : 10;
     PadState pad;
@@ -215,13 +216,15 @@ void hz_launcher_run(void)
         } else if (sel == ROW_RESET && (pressed & HidNpadButton_A)) {
             for (int i = 0; i < N; ++i) s_pick[i] = s_items[i].def;
             note = "Tudo no padrao. Escolha INICIAR para gravar.";
-        } else if (sel == ROW_START && (pressed & HidNpadButton_A)) start = 1;
+        } else if (sel == ROW_QUIT && (pressed & HidNpadButton_A)) return 0;
+        else if (sel == ROW_START && (pressed & HidNpadButton_A)) start = 1;
         if (pressed & HidNpadButton_Plus) start = 1;
         const int left = touched ? 0 : seconds - (int)((now - begin) / freq);
         if (!touched && left <= 0) start = 1;
         draw(sel, left, note);
         consoleUpdate(NULL);
     }
+    if (!start) return 0;   /* HOME > Close while the menu was open */
     out("\x1b[2J\x1b[1;1H");
     if (touched && seconds > 0) {
         const int ok = store();
@@ -231,4 +234,5 @@ void hz_launcher_run(void)
     for (int i = 0; i < N; ++i)
         if (s_items[i].key) { const char *v = getenv(s_items[i].key); fprintf(stderr, "[launcher] %s=%s\n", s_items[i].key, v ? v : "(default)"); }
     consoleUpdate(NULL);
+    return 1;
 }

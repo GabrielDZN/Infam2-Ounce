@@ -4642,6 +4642,14 @@ static VkResult vk_window_result(VkResult result)
     return result;
 }
 
+#ifdef __SWITCH2__
+#include <hz_quit.h>
+static void vk_quit_idle(void) { pvkDeviceWaitIdle(s_vk.device); }
+#define VK_QUIT_POINT() hz_quit_present_point(vk_quit_idle)   /* the game is closing: the GPU ends its work, no more pictures */
+#else
+#define VK_QUIT_POINT() ((void)0)
+#endif
+
 static VkResult vk_present_processed(const VkPresentInfoKHR* info)
 {
 #ifdef __SWITCH__
@@ -5166,6 +5174,7 @@ static void vk_present_finish(VkCommandBuffer cmd, VkFence fence, VkSemaphore ac
         .swapchainCount = 1, .pSwapchains = &s_vk.swapchain, .pImageIndices = &idx,
     };
     const u64 tp = ps3_ft_now();             /* (rsx5) */
+    VK_QUIT_POINT();
     const VkResult r = vk_present_processed(&pi);
     vk_pt_note(1, ps3_ft_now() - tp);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) vk_swapchain_lost("present(async)", r);
@@ -5423,6 +5432,7 @@ static void vk_present_window_body(void)
     vk_rdoc_poll();
 #endif
     const u64 tp = ps3_ft_now();             /* (rsx5) */
+    VK_QUIT_POINT();
     r = vk_present_processed(&pi);
     vk_pt_note(1, ps3_ft_now() - tp);
     if (r == VK_ERROR_OUT_OF_DATE_KHR || r == VK_SUBOPTIMAL_KHR) vk_swapchain_lost("present", r);

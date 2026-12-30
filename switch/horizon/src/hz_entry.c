@@ -39,6 +39,7 @@
 #include <unistd.h>
 
 #include <hz_launcher.h>
+#include <hz_quit.h>
 #include <hz_perf.h>
 #include <hz_menu.h>
 #define HZ_APP "sdmc:/switch/infamous2-port"
@@ -1094,6 +1095,13 @@ static void core_usage_sample(void)
     }
     svcSetThreadCoreMask(CUR_THREAD_HANDLE, -2, (u32)hz_core_mask);
 }
+#ifdef __SWITCH2__
+static void quit_finish(void)   /* hz_quit_title: what outlives the process */
+{
+    hz2_clocks_restore();
+    if (!s_quiet) finish_logs();
+}
+#endif
 int __wrap_main(int argc, char **argv)
 {
     static const char spinner[] = "|/-\\";
@@ -1154,7 +1162,11 @@ int __wrap_main(int argc, char **argv)
                 !!s_logs[LOG_PLAY], HZ_LOG_CAPACITY);
     }
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
-    if (s_screen_owned) hz_launcher_run();   /* the start menu: before anything below reads its settings */
+    if (s_screen_owned && !hz_launcher_run()) {   /* the start menu: before anything below reads its settings */
+        fprintf(stderr, "[quit] from the start menu\n");
+        text_console_stop();
+        return 0;   /* nothing of the game runs yet: back to hbmenu */
+    }
     hz_light_configure(env_number("HZ_LIGHT_WAKE", 0) == 1);
     hz_rsx_ref_configure(env_number("PS3RECOMP_RSX_REF_WAKE", 0) == 1,
                           !s_quiet && env_number("PS3RECOMP_RSX_REF_WAKE_STATS", 0) == 1,
@@ -1318,7 +1330,11 @@ int __wrap_main(int argc, char **argv)
 #endif
     start = armGetSystemTick();
     uint64_t loop_slept_tick = 0;
+#ifdef __SWITCH2__
+    appletLockExit();   /* HOME > Close: up to 15 s for hz_quit_title below, instead of ending the process at once */
+#endif
     while (appletMainLoop()) {
+        if (hz_quit_requested()) break;
         hz_wsi_focus_poll();
         const unsigned seconds = (unsigned)(armTicksToNs(armGetSystemTick() - start) / 1000000000ull);
         int gap_logged = 0;
@@ -1531,6 +1547,9 @@ int __wrap_main(int argc, char **argv)
     hz_pgo2_checkpoint((unsigned)(armTicksToNs(armGetSystemTick() - start) / 1000000000ull));
 #endif
     if (!s_quiet) flush_logs();
+#ifdef __SWITCH2__
+    hz_quit_title(quit_finish);
+#endif
     text_console_stop();
     return s_game_result;
 }
