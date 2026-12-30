@@ -92,7 +92,7 @@ static const hz_menu_item s_items[] = {
     {"DESFAZER TUDO", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "VOLTA AO QUE ERA QUANDO O JOGO ABRIU", ACT_UNDO},
     {"GRAVAR LOG DE 60 S", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "OU, JOGANDO, SEGURE ZL+ZR POR 1,5 SEGUNDO", ACT_REPORT},
     {"FECHAR", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "OU APERTE B", ACT_CLOSE},
-    {"SAIR DO JOGO", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "FECHA O JOGO. SALVE A PARTIDA ANTES", ACT_QUIT},
+    {"SAIR DO JOGO", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "VOLTA PARA O HBMENU. SALVE A PARTIDA ANTES", ACT_QUIT},
 };
 enum { N_ITEMS = sizeof s_items / sizeof s_items[0] };
 
@@ -515,7 +515,7 @@ static void *menu_thread(void *unused)
                 }
                 else if (it->action == ACT_QUIT) {
                     if (now < s_quit_until) { note("FECHANDO..."); layout(); hz_quit_request(); }
-                    else { note("APERTE A DE NOVO PARA FECHAR O JOGO"); s_quit_until = s_note_until; }
+                    else { note("APERTE A DE NOVO PARA VOLTAR AO HBMENU"); s_quit_until = s_note_until; }
                 }
                 else if (it->action == ACT_CLOSE) { close_menu(); releasing = 1; release_by = now + 1500; continue; }
             } else if (down & HidNpadButton_B) {

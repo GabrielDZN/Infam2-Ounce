@@ -72,7 +72,7 @@ HZLIB="$(bash "$S2/scripts/libounce_hz.sh")" || exit 1
 python3 -I "$S2/scripts/switch2_link.py" "$B" $objs $pgo_libs "$@" "$FF/libavcodec/libavcodec.a" "$FF/libavutil/libavutil.a" -lSDL2 -lEGL -lglapi "$VK" -ldrm_nouveau -lstdc++ -lexpat -lzstd -lz \
     -L"$HZLIB" -Wl,--wrap=_mallocInitialize -Wl,--wrap=main -Wl,--wrap=threadCreate -Wl,--wrap=pthread_attr_setstacksize -Wl,--wrap=getenv \
     -Wl,--wrap=pthread_mutex_lock -Wl,--wrap=pthread_create -Wl,--wrap=pthread_detach -Wl,--wrap=pthread_exit -Wl,--wrap=open -Wl,--wrap=stat -Wl,--wrap=rename -Wl,--wrap=nwindowQueueBuffer \
-    -Wl,--wrap=mutexLock -Wl,--wrap=rmutexLock -Wl,--wrap=hz_cpu_log_10s -Wl,--wrap=nwindowConfigureBuffer -Wl,--wrap=nwindowCancelBuffer -Wl,--wrap=nwindowReleaseBuffers \
+    -Wl,--wrap=mutexLock -Wl,--wrap=svcWaitProcessWideKeyAtomic -Wl,--wrap=svcWaitForAddress -Wl,--wrap=svcWaitSynchronization -Wl,--wrap=svcSleepThread -Wl,--wrap=svcArbitrateLock -Wl,--wrap=rmutexLock -Wl,--wrap=hz_cpu_log_10s -Wl,--wrap=nwindowConfigureBuffer -Wl,--wrap=nwindowCancelBuffer -Wl,--wrap=nwindowReleaseBuffers \
     -Wl,--wrap=nwindowSetDimensions -Wl,--wrap=nwindowSetSwapInterval -Wl,--wrap=bqRequestBuffer -Wl,--wrap=bqCancelBuffer -Wl,--wrap=bqDequeueBuffer -Wl,--wrap=fsFileRead \
     -Wl,--wrap=fsFileWrite -Wl,--wrap=fsFileFlush -Wl,--wrap=fsFileGetSize -Wl,--wrap=fsFileSetSize -Wl,--wrap=fsFileClose -Wl,--wrap=fsFsOpenFile \
     -Wl,--wrap=fsFsCreateFile -Wl,--wrap=fsFsDeleteFile -Wl,--wrap=fsFsRenameFile -Wl,--wrap=fsFsGetEntryType -Wl,--wrap=fsFsOpenDirectory -Wl,--wrap=fsDirRead \

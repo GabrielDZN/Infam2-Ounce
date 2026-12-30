@@ -66,6 +66,9 @@ void hz2_clocks_restore(void)
     if (!s_open || !s_want_mhz || !s_original_hz) return;
     clkrstSetClockRate(&s_cpu, s_original_hz);
     s_want_mhz = 0;
+    clkrstCloseSession(&s_cpu);   /* hbmenu can come after us in this process */
+    clkrstExit();
+    s_open = 0;
 }
 
 void hz2_clocks_start(void)

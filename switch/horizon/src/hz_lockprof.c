@@ -37,6 +37,7 @@
  * for pthread mutexes it lies inside pthread_mutex_lock (newlib), and the first "up" is the code that called pthread_mutex_lock.
  * "waited" is wall time spent blocked, added over all threads, so it can exceed 1000 ms/s. Per window the line gives the change since the
  * previous report: "contended N/s" locks that found the mutex held, "waited X ms/s" time they then spent in the blocking lock. */
+#include <hz_endall.h>
 #include <switch.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -197,6 +198,9 @@ __attribute__((noinline)) static void hz_lockprof_rmutex_lock(RMutex *mutex)
 
 void __wrap_mutexLock(Mutex *mutex)
 {
+#ifdef __SWITCH2__
+    hz_end_point();
+#endif
     if (__builtin_expect(!__atomic_load_n(&s_enabled, __ATOMIC_RELAXED), 1)) { __real_mutexLock(mutex); return; }
     hz_lockprof_mutex_lock(mutex);
 }

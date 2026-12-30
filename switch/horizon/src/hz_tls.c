@@ -10,6 +10,7 @@
  * Every thread is caught at libnx's threadCreate (linked with --wrap=threadCreate): newlib's
  * pthread_create and SDL both come through it. The main thread is set in a constructor that
  * runs before the other static constructors. */
+#include <hz_endall.h>
 #include <switch.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -87,6 +88,13 @@ static char hz_thread_labels[HZ_THREAD_SLOTS][HZ_THREAD_LABEL];
  * frame-record walk only reads inside the sampled thread's own stack. 0 = not known. Written once, by __wrap_threadCreate. */
 static uintptr_t hz_thread_stack_low[HZ_THREAD_SLOTS], hz_thread_stack_high[HZ_THREAD_SLOTS];
 const char *hz_thread_label(uint32_t slot) { return slot < HZ_THREAD_SLOTS ? hz_thread_labels[slot] : ""; }   /* hz_capture.c */
+const char *hz_thread_label_of(Handle handle)   /* hz_endall.c */
+{
+    const uint32_t count = hz_thread_count < HZ_THREAD_SLOTS ? hz_thread_count : HZ_THREAD_SLOTS;
+    for (uint32_t i = 0; i < count; ++i)
+        if (hz_thread_handles[i] == handle) return hz_thread_labels[i][0] ? hz_thread_labels[i] : "sem nome";
+    return "desconhecida";
+}
 static void hz_thread_label_self(const char *label, int replace)
 {
     const Handle self = threadGetCurHandle();
@@ -1277,6 +1285,9 @@ uint64_t hz_lock_queued;        /* how often a lock still had to queue in the ke
 int __real_pthread_mutex_lock(pthread_mutex_t *mutex);
 int __wrap_pthread_mutex_lock(pthread_mutex_t *mutex)
 {
+#ifdef __SWITCH2__
+    hz_end_point();
+#endif
     int rc = pthread_mutex_trylock(mutex);
     if (rc != EBUSY) return rc;
     for (int i = 0; i < hz_lock_spins; ++i) {
