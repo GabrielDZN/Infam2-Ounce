@@ -693,7 +693,7 @@ static void default_environment(void)
         /* the renderer: NVK linked in, offscreen (no PS3RECOMP_VK_WINDOW: no surface yet), the
          * game's own shader programs through glslang, translated shaders kept on the card */
         {"PS3RECOMP_VK_GUEST_PROGRAMS", "1"},
-        {"PS3RECOMP_VK_SHADER_CACHE", HZ_APP "/shader_cache-286"},
+        {"PS3RECOMP_VK_SHADER_CACHE", HZ_APP "/shader_cache"},
         {"PS3RECOMP_FPS_CAP", "30"},
         /* upstream v0.5.2's new switches (ps3recomp u052 build), for a 3-4 core ARM console:
          * PS3_JOB_WORKERS=5: the game's own five SPU job workers. "auto" would pick 5 too (6 wants
@@ -1108,7 +1108,7 @@ int __wrap_main(int argc, char **argv)
 
     mkdir(HZ_APP, 0777);
     mkdir(HZ_APP "/logs", 0777);
-    mkdir(HZ_APP "/shader_cache-286", 0777);
+    mkdir(HZ_APP "/shader_cache", 0777);
     /* settings first: whether this is the no-logs variant decides how the streams are set up */
     if (s_env_from_file <= 0) hz_environment_early();   /* again, in case the card was not readable that early */
     from_file = s_env_from_file;
