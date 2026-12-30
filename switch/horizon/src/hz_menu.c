@@ -12,6 +12,7 @@
  * press so holding a direction does not restart frame generation on every step. "Save to env.txt" writes the
  * menu's values into env.txt, so they hold on the next start too. */
 #include <hz_menu.h>
+#include <hz_capture.h>
 #include <hz_fps_hud.h>
 #include <hz_perf.h>
 #include <hz_quit.h>
@@ -89,7 +90,7 @@ static const hz_menu_item s_items[] = {
     {"", 0, K_HEADER},
     {"SALVAR ESTES AJUSTES", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "VALEM TAMBEM NA PROXIMA VEZ", ACT_SAVE},
     {"DESFAZER TUDO", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "VOLTA AO QUE ERA QUANDO O JOGO ABRIU", ACT_UNDO},
-    {"GRAVAR RELATORIO", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "20 S DE MEDICAO NO LOG, PARA O CLAUDE LER", ACT_REPORT},
+    {"GRAVAR LOG DE 60 S", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "OU, JOGANDO, SEGURE ZL+ZR POR 1,5 SEGUNDO", ACT_REPORT},
     {"FECHAR", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "OU APERTE B", ACT_CLOSE},
     {"SAIR DO JOGO", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "FECHA O JOGO. SALVE A PARTIDA ANTES", ACT_QUIT},
 };
@@ -198,6 +199,7 @@ static void apply_item(int i)
     if (!strcmp(it->key, "HZ_FPS_HUD")) __atomic_store_n(&s_hud_on, (int)(s_value[i] + 0.5), __ATOMIC_RELAXED);
     const int live = ps3_setting_applier(it->key) ? ps3_setting_apply(it->key, v) : (setenv(it->key, v, 1), 0);
     hz_perf_reset();
+    hz_capture_event("%s=%s", it->key, v);
     fprintf(stderr, "[menu] %s=%s (%s)\n", it->key, v, live ? "applied now" : "set");
 }
 
@@ -442,11 +444,30 @@ static void *menu_thread(void *unused)
         combo_was = c;
         /* closed: the game gets the pad back once the buttons that closed the menu are up */
         if (releasing && (!held || now >= release_by)) { releasing = 0; if (!s_open) g_pad_overlay_open = 0; }
+        {   /* ZL and ZR alone, held 1.5 s: the 60 s log (hz_capture.c) */
+            static uint64_t since;
+            static int fired;
+            const int both = (held & (HidNpadButton_ZL | HidNpadButton_ZR)) == (HidNpadButton_ZL | HidNpadButton_ZR) &&
+                             !(held & (HidNpadButton_L | HidNpadButton_R));
+            if (!both || s_open) { since = 0; fired = 0; }
+            else if (!since) since = now;
+            else if (!fired && now - since >= 1500) { fired = 1; hz_capture_start("ZL+ZR", 0); }
+        }
         if (!s_open) {   /* a cutscene movie: "hold + to skip" at the bottom, filling up while it is held */
             float fill = 0, alpha = 0;
             int glyph = -1;
-            const int want = inf2_movie_skip_ring(&fill, &alpha, &glyph) && alpha > 0;
-            if (want) {
+            char log_note[HZ_MENU_COLS + 1];
+            const int movie = inf2_movie_skip_ring(&fill, &alpha, &glyph) && alpha > 0;
+            const int log = !movie && hz_capture_banner(log_note, sizeof log_note);
+            const int want = movie || log;
+            if (log) {
+                hz_menu_view v;
+                memset(&v, 0, sizeof v);
+                v.open = 1; v.rows = 1; v.place = HZ_MENU_BOTTOM; v.cols = 40;
+                snprintf(v.text[0], sizeof v.text[0], "%s", log_note);
+                v.style[0] = log == 2 ? HZ_MENU_SELECTED : HZ_MENU_EDITING;
+                publish(&v);
+            } else if (want) {
                 hz_menu_view v;
                 memset(&v, 0, sizeof v);
                 v.open = 1; v.rows = 1; v.place = HZ_MENU_BOTTOM; v.cols = 37;
@@ -488,7 +509,10 @@ static void *menu_thread(void *unused)
                 else if (it->kind == K_INT || it->kind == K_FLOAT || it->kind == K_CHOICE) s_editing = 1;
                 else if (it->action == ACT_SAVE) { flush_pending(); save_env(); }
                 else if (it->action == ACT_UNDO) undo_all();
-                else if (it->action == ACT_REPORT) { hz_report_request = 1; note("GRAVANDO: FECHE E JOGUE POR 20 SEGUNDOS"); }
+                else if (it->action == ACT_REPORT) {
+                    if (hz_capture_start("menu", 1500)) { close_menu(); releasing = 1; release_by = now + 1500; continue; }
+                    note("JA ESTOU GRAVANDO UM LOG");
+                }
                 else if (it->action == ACT_QUIT) {
                     if (now < s_quit_until) { note("FECHANDO..."); layout(); hz_quit_request(); }
                     else { note("APERTE A DE NOVO PARA FECHAR O JOGO"); s_quit_until = s_note_until; }
@@ -537,6 +561,7 @@ void hz_menu_start(void)
     if (pthread_create(&t, NULL, menu_thread, NULL) == 0) {
         pthread_detach(t);
         savelist_register();
+        hz_capture_init();
         fprintf(stderr, "[menu] graphics menu ready: press PLUS and MINUS together, or L+R+ZL+ZR\n");
     } else {
         fprintf(stderr, "[menu] could not start the menu thread\n");

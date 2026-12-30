@@ -6,6 +6,9 @@
 void hz_perf_start(void);
 void hz_perf_reset(void);                    /* a setting changed: the mean starts again */
 void hz_perf_frame(uint64_t ns, uint64_t guest_frames);   /* the presenter, each present */
-void hz_perf_gpu_us(double us);              /* the renderer: GPU time of one finished frame */
+void hz_perf_gpu_us(double us, unsigned draws);   /* the renderer: GPU time and draws of one finished frame */
 void hz_perf_clocks(unsigned cpu_mhz, unsigned gpu_mhz);
+void hz_perf_clocks_get(unsigned *cpu_mhz, unsigned *gpu_mhz);
+typedef struct { uint64_t idle[8], at[8]; } hz_core_times;   /* zeroed at first */
+void hz_perf_cores(hz_core_times *k, int busy[8]);   /* each core's load since the last call with the same k; -1 = unknown */
 int  hz_perf_view(hz_menu_view *view);       /* 1 = draw it */

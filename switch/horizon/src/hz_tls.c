@@ -86,6 +86,7 @@ static char hz_thread_labels[HZ_THREAD_SLOTS][HZ_THREAD_LABEL];
 /* The stack range of every remembered thread (libnx's mirror of its stack memory, the addresses its sp runs in), so the profile's
  * frame-record walk only reads inside the sampled thread's own stack. 0 = not known. Written once, by __wrap_threadCreate. */
 static uintptr_t hz_thread_stack_low[HZ_THREAD_SLOTS], hz_thread_stack_high[HZ_THREAD_SLOTS];
+const char *hz_thread_label(uint32_t slot) { return slot < HZ_THREAD_SLOTS ? hz_thread_labels[slot] : ""; }   /* hz_capture.c */
 static void hz_thread_label_self(const char *label, int replace)
 {
     const Handle self = threadGetCurHandle();

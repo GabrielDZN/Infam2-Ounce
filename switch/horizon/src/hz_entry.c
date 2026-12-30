@@ -39,6 +39,7 @@
 #include <unistd.h>
 
 #include <hz_launcher.h>
+#include <hz_capture.h>
 #include <hz_quit.h>
 #include <hz_perf.h>
 #include <hz_menu.h>
@@ -1005,6 +1006,7 @@ static void log_line(const char *format, ...)
 
 /* ---- the game thread --------------------------------------------------------------------------- */
 static volatile int s_game_done;
+volatile int hz_report_running;   /* hz_capture.c waits for the REPORT it asked for */
 static int s_game_result;
 static void *game_thread(void *unused)
 {
@@ -1098,6 +1100,7 @@ static void core_usage_sample(void)
 #ifdef __SWITCH2__
 static void quit_finish(void)   /* hz_quit_title: what outlives the process */
 {
+    hz_capture_stop();   /* a log being recorded: written now */
     hz2_clocks_restore();
     if (!s_quiet) finish_logs();
 }
@@ -1500,8 +1503,9 @@ int __wrap_main(int argc, char **argv)
             /* A terminal loss is already captured by the WSI report. Keep
              * servicing applet messages instead of sampling a known stall. */
             stalled = stalled && hz_wsi_auto_profile_allowed();
-            if (((combo && !combo_was) || timed || stalled) && stall_reports < 8 && !s_quiet) {
+            if (((combo && !combo_was) || timed || stalled) && stall_reports < 16 && !s_quiet) {
                 ++stall_reports;
+                __atomic_store_n(&hz_report_running, 1, __ATOMIC_RELEASE);
                 fprintf(stderr, "[hz] REPORT %d at t=%us (%s): where the threads are (code ref %016lx)\n",
                         stall_reports, seconds, stalled ? "FRAME STALL: no picture for HZ_STALL_MS" : timed ? "HZ_PROFILE_AT" : combo_name,
                         (unsigned long)(uintptr_t)&__libnx_exception_handler);
@@ -1516,6 +1520,7 @@ int __wrap_main(int argc, char **argv)
                     fprintf(stderr, "[hz] PROFILE %d: %llu samples in %s\n", stall_reports, (unsigned long long)taken, path);
                     fflush(stderr); hz_log_flush(s_logs[LOG_ERR]);
                 }
+                __atomic_store_n(&hz_report_running, 0, __ATOMIC_RELEASE);
             }
             combo_was = combo;
         }

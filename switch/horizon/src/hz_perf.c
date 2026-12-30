@@ -1,5 +1,6 @@
 /* The performance meter (hz_perf.h). */
 #include <hz_perf.h>
+#include <hz_capture.h>
 #include <hz_fps_hud.h>
 #include <hz_layer.h>
 #include <switch.h>
@@ -20,8 +21,10 @@ static hz_menu_view s_view;
 
 void hz_perf_reset(void) { __atomic_store_n(&s_reset, 1, __ATOMIC_RELEASE); }
 void hz_perf_clocks(unsigned cpu, unsigned gpu) { s_cpu_mhz = cpu; s_gpu_mhz = gpu; }
-void hz_perf_gpu_us(double us)
+void hz_perf_clocks_get(unsigned *cpu, unsigned *gpu) { *cpu = s_cpu_mhz; *gpu = s_gpu_mhz; }
+void hz_perf_gpu_us(double us, unsigned draws)
 {
+    hz_capture_gpu(us, draws);
     if (!(us > 0 && us < 1e6)) return;
     __atomic_add_fetch(&s_gpu_ns, (uint64_t)(us * 1000.0), __ATOMIC_RELAXED);
     __atomic_add_fetch(&s_gpu_frames, 1, __ATOMIC_RELAXED);
@@ -33,6 +36,7 @@ void hz_perf_frame(uint64_t ns, uint64_t guest)   /* one presenting thread */
     if (last_ns && ns > last_ns && guest > last_guest) {
         const uint64_t half_ms = (ns - last_ns) / (guest - last_guest) / 500000u;
         __atomic_add_fetch(&s_bin[half_ms < BINS ? half_ms : BINS - 1], (uint32_t)(guest - last_guest), __ATOMIC_RELAXED);
+        hz_capture_frame(ns - last_ns, guest - last_guest);
     }
     last_ns = ns; last_guest = guest;
 }
@@ -45,9 +49,9 @@ static void bar(char *out, int pct)   /* 10 cells */
 static int load_style(int pct, int warn) { return pct >= warn ? HZ_MENU_EDITING : HZ_MENU_NORMAL; }
 
 /* the share of the last window each core was not idle: the counter is readable only from the core itself */
-static void cores(int busy[8])
+void hz_perf_cores(hz_core_times *k, int busy[8])
 {
-    static uint64_t idle_was[8], at[8];
+    uint64_t *const idle_was = k->idle, *const at = k->at;
     for (int c = 0; c < 8; ++c) {
         u64 idle = 0;
         busy[c] = -1;
@@ -66,6 +70,7 @@ static void cores(int busy[8])
 static void *perf_thread(void *unused)
 {
     (void)unused;
+    static hz_core_times core_times;
     svcSetThreadPriority(threadGetCurHandle(), 44);
     uint64_t t_was = armTicksToNs(armGetSystemTick()), f_was = hz_guest_frame_count(), t0 = t_was, f0 = f_was, gpu_was = 0, gf_was = 0;
     for (;;) {
@@ -88,7 +93,7 @@ static void *perf_thread(void *unused)
         for (int i = BINS - 1; i > 0 && total >= 100; --i)
             if ((slow += __atomic_load_n(&s_bin[i], __ATOMIC_RELAXED)) * 100 >= total) { low = 2000.0 / (i + 0.5); break; }
         int busy[8], sum = 0, n = 0, top = 0;
-        cores(busy);
+        hz_perf_cores(&core_times, busy);
         for (int c = 0; c < 8; ++c) if (busy[c] >= 0) { sum += busy[c]; ++n; if (busy[c] > top) top = busy[c]; }
 
         hz_menu_view v;

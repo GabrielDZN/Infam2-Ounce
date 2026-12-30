@@ -83,7 +83,7 @@ static void vk_span_retire(unsigned slot,uint64_t begin,uint64_t end)
     double render=valid ? span_delta(t[0],t[1],span_bits)*span_period/1000.0 : -1;
     double blit=valid ? span_delta(t[1],t[2],span_bits)*span_period/1000.0 : -1;
     s->marks=0;
-    if (valid) hz_perf_gpu_us(render+blit);
+    if (valid) hz_perf_gpu_us(render+blit,s->draws);
     if (!span_log || end<begin || begin<s->submitted) return;
     fprintf(stderr,"[gpu-span] f=%u serial=%llu slot=%u image=%u draws=%u edge=%u age_ns=%llu wait_ns=%llu valid=%d game_us=%.2f blit_us=%.2f\n",
         (unsigned)(s->stamp>>32),(unsigned long long)s->serial,slot,s->image,s->draws,s->edge,
