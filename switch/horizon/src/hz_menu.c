@@ -1,4 +1,4 @@
-/* The in-game graphics menu (hz_menu.h), Portuguese. PLUS and MINUS together (or L+R+ZL+ZR) open and close it.
+/* The in-game graphics menu (hz_menu.h), written in Portuguese and shown in the player's language (hz_lang.h). PLUS and MINUS together (or L+R+ZL+ZR) open and close it.
  *
  *   Up / Down      move between settings
  *   A              on/off settings flip; number and choice settings start editing (value in yellow):
@@ -13,6 +13,7 @@
  * menu's values into env.txt, so they hold on the next start too. */
 #include <inf2_versao.h>
 #include <hz_menu.h>
+#include <hz_lang.h>
 #include <hz_capture.h>
 #include <hz_launcher.h>
 #include <hz_shot.h>
@@ -74,7 +75,7 @@ static const hz_menu_item s_items[] = {
     {"Manter perto do Cole", "HZ_CULL_NEAR", K_INT, 0, 40, 5, 10, "15", OFF_AT_MIN, "Desligado", "0", " m",
      "Maior = menos coisas surgindo do nada"},
     {"Pessoas distantes", "HZ_FAR_PEOPLE", K_CHOICE, 0, 2, 1, 1, "leve", 0, 0, 0, "sempre|leve|forte",
-     "Quem está longe e calmo pensa menos vezes (CPU)"},
+     "Quem está longe e calmo pensa menos (CPU)"},
     {"Redução automática até", "HZ_DETAIL_AUTO", K_INT, 0, 20, 1, 5, "0", OFF_AT_MIN, "Desligada", "0", "",
      "Só reduz enquanto o fps estiver baixo"},
     {"Reduzir abaixo de", "HZ_DETAIL_AUTO_LOW", K_INT, 15, 60, 1, 5, "27", 0, 0, 0, " fps", "Usado pela redução automática"},
@@ -124,7 +125,7 @@ static int s_n = N_ITEMS;   /* how many of them this player sees (hz_menu_start)
 static double s_value[N_ITEMS], s_boot[N_ITEMS];
 static int s_sel = 1, s_editing, s_open, s_hud_on = 2, s_pending = -1;
 static uint64_t s_pending_due, s_note_until, s_quit_until;   /* s_quit_until: a second A before it closes the game */
-static char s_note[2 * HZ_MENU_COLS];
+static char s_note[4 * HZ_MENU_COLS];
 static double s_fps = -1;
 static Mutex s_view_lock;
 static hz_menu_view s_view;
@@ -201,20 +202,24 @@ static void value_string(const hz_menu_item *it, double v, char *out, size_t siz
     else snprintf(out, size, "%.2f", v);
 }
 
-/* What the menu shows for a value. */
+/* What the menu shows for a value, in the player's language. */
 static void value_label(const hz_menu_item *it, double v, char *out, size_t size)
 {
     if (it->kind == K_CHOICE) {
+        static const struct { const char *value, *shown; } names[] = {{"off", "Desligado"}, {"desligado", "Desligado"}, {"simples", "Simples"}, {"medio", "Médio"},
+            {"completo", "Completo"}, {"sempre", "Sempre"}, {"leve", "Leve"}, {"forte", "Forte"}, {"direita", "Direita"}, {"esquerda", "Esquerda"}};
         choice_name(it->choices, (int)(v + 0.5), out, size);
-        if (!strcmp(out, "off") || !strcmp(out, "desligado")) snprintf(out, size, "Desligado");
-        else if (!strcmp(out, "medio")) { snprintf(out, size, "MÉDIO"); return; }
-        for (char *c = out; *c && strcmp(out, "Desligado"); ++c) if (*c >= 'a' && *c <= 'z') *c -= 32;
+        for (size_t i = 0; i < sizeof names / sizeof names[0]; ++i)
+            if (!strcmp(out, names[i].value)) { snprintf(out, size, "%s", hz_t(names[i].shown)); return; }
+        for (char *c = out; *c; ++c) if (*c >= 'a' && *c <= 'z') *c -= 32;
         return;
     }
-    if (it->kind == K_TOGGLE) { snprintf(out, size, "%s", v >= 0.5 ? "Ligado" : "Desligado"); return; }
-    if (it->off_at && is_off(it, v)) { snprintf(out, size, "%s", it->off_text); return; }
-    if (it->kind == K_INT) snprintf(out, size, "%d%s", (int)(v + (v >= 0 ? 0.5 : -0.5)), it->choices ? it->choices : "");
-    else snprintf(out, size, "%.2f%s", v, it->choices ? it->choices : "");
+    const char *unit = it->choices ? it->choices : "";
+    if (*unit == ' ') unit = hz_t(unit);
+    if (it->kind == K_TOGGLE) { snprintf(out, size, "%s", hz_t(v >= 0.5 ? "Ligado" : "Desligado")); return; }
+    if (it->off_at && is_off(it, v)) { snprintf(out, size, "%s", hz_t(it->off_text)); return; }
+    if (it->kind == K_INT) snprintf(out, size, "%d%s", (int)(v + (v >= 0 ? 0.5 : -0.5)), unit);
+    else snprintf(out, size, "%.2f%s", v, unit);
 }
 
 static void apply_item(int i)
@@ -238,7 +243,7 @@ static void flush_pending(void)
 
 static void note(const char *text)
 {
-    snprintf(s_note, sizeof s_note, "%s", text);
+    snprintf(s_note, sizeof s_note, "%s", hz_t(text));
     s_note_until = now_ms() + 3000;
 }
 
@@ -300,30 +305,19 @@ static void save_env(void)
     note(ok ? "Salvo" : "Não consegui salvar");
 }
 
-void hz_menu_latin(char *out, size_t size, const char *utf8)
-{
-    size_t n = 0;
-    for (const unsigned char *p = (const unsigned char *)utf8; *p && n + 1 < size;) {
-        if (*p < 0x80) out[n++] = *p >= 32 && *p < 127 ? (char)*p : ' ', ++p;
-        else if ((*p == 0xC2 || *p == 0xC3) && (p[1] & 0xC0) == 0x80) { out[n++] = (char)((*p & 3) << 6 | (p[1] & 63)); p += 2; }
-        else if (p[0] == 0xE2 && p[1] == 0x80 && (p[2] == 0x98 || p[2] == 0x99)) { out[n++] = '\''; p += 3; }
-        else { ++p; while ((*p & 0xC0) == 0x80) ++p; out[n++] = ' '; }
-    }
-    if (size) out[n] = 0;
-}
-/* One line: `left` from column `at`, `right` (or NULL) against the right edge. */
+/* One line: `left` from column `at`, `right` (or NULL) against the right edge; both UTF-8, as they are to be read. */
 static void row(hz_menu_view *v, int r, int style, int at, const char *left, const char *right)
 {
     const int cols = v->cols > 0 && v->cols < HZ_MENU_COLS ? v->cols : HZ_MENU_COLS;
     char value[HZ_MENU_COLS + 1], *t = v->text[r];
     memset(t, ' ', (size_t)cols);
     t[cols] = 0;
-    hz_menu_latin(value, sizeof value, left);
+    hz_cells(value, (size_t)(cols - at) + 1, left);
     const int n = (int)strlen(value);
-    memcpy(t + at, value, (size_t)(n < cols - at ? n : cols - at));
+    memcpy(t + at, value, (size_t)n);
     v->style[r] = (uint8_t)style;
     if (!right || !*right) return;
-    hz_menu_latin(value, sizeof value, right);
+    hz_cells(value, sizeof value, right);
     const int m = (int)strlen(value), x = cols - 1 - m;
     if (x <= at) return;
     memcpy(t + x, value, (size_t)m);
@@ -341,11 +335,12 @@ static void publish(hz_menu_view *v)
 static void layout(void)
 {
     hz_menu_view v;
-    char value[32], shown[40];
+    char value[80], shown[96];
     memset(&v, 0, sizeof v);
     v.open = s_open;
     if (s_fps >= 0) snprintf(value, sizeof value, "%.1f fps", s_fps); else value[0] = 0;
-    row(&v, 0, HZ_MENU_TITLE, 1, "AJUSTES   versão " INF2_VERSAO, value);
+    snprintf(shown, sizeof shown, "%s   %s " INF2_VERSAO, hz_t("AJUSTES"), hz_t("versão"));
+    row(&v, 0, HZ_MENU_TITLE, 1, shown, value);
     int r = 1;
     const int SHOWN = s_n < 22 ? s_n : 22;   /* the list scrolls: the selected line stays inside */
     int first = s_sel - SHOWN / 2;
@@ -353,17 +348,17 @@ static void layout(void)
     if (first < 0) first = 0;
     for (int i = first; i < first + SHOWN; ++i, ++r) {
         const hz_menu_item *it = &s_items[i];
-        if (it->kind == K_HEADER) { row(&v, r, HZ_MENU_HEADER, 1, it->label, NULL); continue; }
+        if (it->kind == K_HEADER) { row(&v, r, HZ_MENU_HEADER, 1, hz_t(it->label), NULL); continue; }
         if (it->kind == K_ACTION) value[0] = 0;
         else value_label(it, s_value[i], value, sizeof value);
         if (i == s_sel && value[0]) snprintf(shown, sizeof shown, "< %s >", value);
         else snprintf(shown, sizeof shown, "%s%s", value, value[0] ? "  " : "");   /* the value does not move when it is chosen */
-        row(&v, r, i == s_sel ? (s_editing ? HZ_MENU_EDITING : HZ_MENU_SELECTED) : HZ_MENU_NORMAL, 2, it->label, shown);
+        row(&v, r, i == s_sel ? (s_editing ? HZ_MENU_EDITING : HZ_MENU_SELECTED) : HZ_MENU_NORMAL, 2, hz_t(it->label), shown);
     }
     if (s_n > SHOWN) { v.scroll_at = (uint8_t)(first * 100 / s_n); v.scroll_size = (uint8_t)(SHOWN * 100 / s_n); }
-    row(&v, r++, HZ_MENU_CALM, 1, now_ms() < s_note_until ? s_note : s_items[s_sel].hint ? s_items[s_sel].hint : "", NULL);
-    row(&v, r++, HZ_MENU_HINT, 1, s_editing ? "Cima/Baixo: pouco  Esq/Dir: muito  A: pronto"
-                                            : "Cima/Baixo: mover  Esq/Dir: mudar  B: fechar", NULL);
+    row(&v, r++, HZ_MENU_CALM, 1, now_ms() < s_note_until ? s_note : hz_t(s_items[s_sel].hint), NULL);
+    row(&v, r++, HZ_MENU_HINT, 1, hz_t(s_editing ? "Cima/Baixo: pouco  Esq/Dir: muito  A: pronto"
+                                                 : "Cima/Baixo: mover  Esq/Dir: mudar  B: fechar"), NULL);
     v.rows = r;
     publish(&v);
 }
@@ -511,7 +506,7 @@ static void *menu_thread(void *unused)
         if (!s_open) {   /* a cutscene movie: "hold + to skip" at the bottom, filling up while it is held */
             float fill = 0, alpha = 0;
             int glyph = -1;
-            char log_note[HZ_MENU_COLS + 1];
+            char log_note[160];
             const int movie = inf2_movie_skip_ring(&fill, &alpha, &glyph) && alpha > 0;
             int log = !movie && hz_capture_banner(log_note, sizeof log_note);
             if (!movie && !log) log = hz_shot_banner(log_note, sizeof log_note);
@@ -523,14 +518,13 @@ static void *menu_thread(void *unused)
                 hz_menu_view v;
                 memset(&v, 0, sizeof v);
                 v.open = 1; v.rows = 1; v.place = HZ_MENU_BOTTOM; v.cols = 40;
-                snprintf(v.text[0], sizeof v.text[0], "%s", log_note);
-                v.style[0] = log == 2 ? HZ_MENU_SELECTED : HZ_MENU_EDITING;
+                row(&v, 0, log == 2 ? HZ_MENU_SELECTED : HZ_MENU_EDITING, 1, log_note, NULL);
                 publish(&v);
             } else if (want) {
                 hz_menu_view v;
                 memset(&v, 0, sizeof v);
                 v.open = 1; v.rows = 1; v.place = HZ_MENU_BOTTOM; v.cols = 38;
-                row(&v, 0, fill > 0 ? HZ_MENU_EDITING : HZ_MENU_HINT, 1, "Segure + para pular", NULL);
+                row(&v, 0, fill > 0 ? HZ_MENU_EDITING : HZ_MENU_HINT, 1, hz_t("Segure + para pular"), NULL);
                 v.bar_at = 23;
                 v.bar[0] = (uint8_t)(1 + (fill > 1 ? 1 : fill < 0 ? 0 : fill) * 100);
                 publish(&v);

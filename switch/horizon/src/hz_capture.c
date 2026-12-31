@@ -2,6 +2,7 @@
  * last second, so the card does not disturb what is measured. Then it asks the main loop for the REPORT (every thread's
  * place and a 20 s sampling profile, hz_entry.c), which does slow the game a little. Text in Portuguese, ASCII. */
 #include <hz_capture.h>
+#include <hz_lang.h>
 #include <hz_diary.h>
 #include <hz_build.h>
 #include <inf2_versao.h>
@@ -105,16 +106,16 @@ int hz_capture_banner(char *text, unsigned size)
     const uint64_t now = now_ns();
     if (st == PROFILING) {
         const uint64_t s = (now - s_profile_ns) / 1000000000ull;
-        snprintf(text, size, " LOG 2/2: ANALISANDO, FALTAM %2d S", s < PROFILE_SECONDS ? (int)(PROFILE_SECONDS - s) : 0);
+        snprintf(text, size, hz_t("LOG 2/2: ANALISANDO, FALTAM %2d S"), s < PROFILE_SECONDS ? (int)(PROFILE_SECONDS - s) : 0);
         return 1;
     }
     if (st == IDLE) {
         if (now >= s_banner_until) return 0;
-        snprintf(text, size, s_file[0] ? " LOG PRONTO! JA PODE PARAR" : " LOG: NAO CONSEGUI GRAVAR");
+        snprintf(text, size, "%s", hz_t(s_file[0] ? "LOG PRONTO! JÁ PODE PARAR" : "LOG: NÃO CONSEGUI GRAVAR"));
         return 2;
     }
-    if (st == RECORDING) snprintf(text, size, " LOG 1/2: GRAVANDO, FALTAM %2d S", hz_capture_left());
-    else snprintf(text, size, st == WAITING ? " LOG: VAI COMECAR" : " LOG: SALVANDO...");
+    if (st == RECORDING) snprintf(text, size, hz_t("LOG 1/2: GRAVANDO, FALTAM %2d S"), hz_capture_left());
+    else snprintf(text, size, "%s", hz_t(st == WAITING ? "LOG: VAI COMEÇAR" : "LOG: SALVANDO..."));
     return 1;
 }
 

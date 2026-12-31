@@ -17,7 +17,7 @@ typedef struct {
     int open;                                   /* 0 = nothing to draw */
     int rows;                                   /* lines in use */
     int cols, place;                            /* width when not HZ_MENU_COLS (0); HZ_MENU_CENTER... */
-    char text[HZ_MENU_ROWS][HZ_MENU_COLS + 1];  /* Latin-1; what the font lacks is drawn without its accent */
+    char text[HZ_MENU_ROWS][HZ_MENU_COLS + 1];  /* cells, made by hz_cells (hz_lang.h) */
     uint8_t style[HZ_MENU_ROWS];
     uint8_t value_at[HZ_MENU_ROWS];             /* the column where the line's value starts (another colour); 0 = none */
     uint8_t bar[HZ_MENU_ROWS];                  /* 1..101: a bar 0..100 % full from column bar_at to the right edge; 0 = none */
@@ -28,8 +28,6 @@ typedef struct {
 void hz_menu_start(void);
 /* Copies the current text (a consistent snapshot). Returns view->open. */
 int hz_menu_copy(hz_menu_view *view);
-/* UTF-8 to the panel's Latin-1. */
-void hz_menu_latin(char *out, size_t size, const char *utf8);
 /* Nonzero while the menu is on screen: frame generation holds off. */
 int hz_menu_visible(void);
 /* The meter in an upper corner (hz_perf.c; HZ_HUD_SIDE: which one). HZ_FPS_HUD = desligado|simples|medio|completo, in this order. */

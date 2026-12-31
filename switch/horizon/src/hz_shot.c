@@ -2,6 +2,7 @@
  * which takes a second or so and does not stop the game. */
 #include <hz_shot.h>
 #include <hz_diary.h>
+#include <hz_lang.h>
 #include <hz_rumble.h>
 #include <switch.h>
 #include <pthread.h>
@@ -53,6 +54,6 @@ void hz_shot_take(void)
 int hz_shot_banner(char *text, unsigned size)      /* nothing while the picture is taken: it would be in it */
 {
     if (__atomic_load_n(&s_busy, __ATOMIC_ACQUIRE) || now_ns() >= s_banner_until) return 0;
-    snprintf(text, size, s_ok ? " PRINT SALVO" : " NAO CONSEGUI SALVAR O PRINT");
+    snprintf(text, size, "%s", hz_t(s_ok ? "PRINT SALVO" : "NÃO CONSEGUI SALVAR O PRINT"));
     return 2;
 }
