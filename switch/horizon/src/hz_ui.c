@@ -299,6 +299,7 @@ static int key_sign(int x, const char *sign, const char *what)   /* a round key 
         fill(x + 8, y + 13, 14, 4, 1, NIGHT, 1);
         fill(x + 13, y + 8, 4, 14, 1, NIGHT, 1);
     } else text_center(&font_bold, x + D / 2, y + 25, sign, NIGHT, 1);
+    if (!what) return x + D + 5;   /* the next key belongs to the same words */
     return text(&font_small, x + D + 9, FOOT_Y, what, SOFT, 1) + 30;
 }
 
@@ -397,6 +398,8 @@ void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v)
     x = key_sign(RAIL_X, "|", "Escolher");
     x = key_sign(x, "-", "Mudar");
     x = key_sign(x, "A", "Confirmar");
+    x = key_sign(x, "L", NULL);
+    x = key_sign(x, "R", "Abas");
     key_sign(x, "+", "Iniciar");
     if (v->left > 0) {
         static const char *const stay = "Toque ou aperte um botão para ficar aqui";

@@ -217,7 +217,7 @@ static void draw_text(int sel, int left, const char *note)
     out("%s   %s Sair para o hbmenu\x1b[0m\x1b[K\n\x1b[K\n", sel == ROW_QUIT ? "\x1b[7m" : "", sel == ROW_QUIT ? ">" : " ");
     hz_ui_plain(hint, sizeof hint, note ? note : sel < N && s_items[sel].hint ? s_items[sel].hint : "");
     out("   %s\x1b[K\n\x1b[K\n", hint);
-    out("   Cima/Baixo: escolher   Esquerda/Direita: mudar   A: confirmar   +: iniciar\x1b[K\n");
+    out("   Cima/Baixo: escolher   Esquerda/Direita: mudar   L/R: abas   A: confirmar   +: iniciar\x1b[K\n");
     if (left > 0) out("   O jogo comeca sozinho em %d s. Aperte qualquer botao para ficar aqui.\x1b[K\n", left);
     else out("\x1b[K\n");
 }
@@ -243,6 +243,7 @@ static int finger_at(int *x, int *y)   /* 1 = one is down, there; else x and y s
     if (s_touch_big) { *x = *x * 2 / 3; *y = *y * 2 / 3; }
     return 1;
 }
+static int s_shown_tab;            /* the section on the screen: the one the cursor is in or was in last */
 static int s_head, s_shown_rows;   /* the rows on the screen: the first one's place in s_items, and how many */
 static int first_of(int tab)       /* the first row of a section */
 {
@@ -250,23 +251,30 @@ static int first_of(int tab)       /* the first row of a section */
     return ROW_START;
 }
 
+static int next_tab(int sel, int by)   /* L and R: the first row of the section before or after, around the ends */
+{
+    int tabs = 0, here = -1;
+    for (int i = 0; i < N; ++i) if (!s_items[i].key) { ++tabs; if (i <= sel && sel < N) here = tabs - 1; }
+    if (here < 0) here = s_shown_tab;   /* on a button: from the section shown */
+    return first_of(s_shown_tab = (here + tabs + by) % tabs);
+}
+
 /* The same, drawn: one section at a time, the one the cursor is in or was in last. 0 = the screen cannot be drawn on. */
 static int draw_picture(int sel, int left, float left_part, const char *note, unsigned ms)
 {
     static const char *const about[] = {"Abre o jogo com as opções escolhidas",
         "Volta todas as opções ao padrão do port", "Volta ao hbmenu sem abrir o jogo"};
-    static int shown;
     uint32_t stride, *pixels = hz_console_pixels(&stride);
     if (!pixels) return 0;
     hz_ui_view v = {.version = INF2_VERSAO, .row = -1, .action = sel >= N ? sel - N : HZ_UI_NONE, .left = left, .left_part = left_part,
                     .ms = ms, .notice = note != NULL, .hint = note ? note : sel < N ? s_items[sel].hint : about[sel - N]};
     int tab = -1, head = 0;
     for (int i = 0; i <= sel && i < N; ++i) if (!s_items[i].key) ++tab;
-    if (sel < N) shown = tab;
-    v.tab = shown;
+    if (sel < N) s_shown_tab = tab;
+    v.tab = s_shown_tab;
     tab = -1;
     for (int i = 0; i < N; ++i)
-        if (!s_items[i].key && ++tab < HZ_UI_TABS) { v.tabs[tab] = s_items[i].label; if (tab == shown) head = i + 1; }
+        if (!s_items[i].key && ++tab < HZ_UI_TABS) { v.tabs[tab] = s_items[i].label; if (tab == s_shown_tab) head = i + 1; }
     if (sel < N && sel - head >= HZ_UI_ROWS) head = sel - HZ_UI_ROWS + 1;
     for (int i = head; i < N && s_items[i].key && v.nrows < HZ_UI_ROWS; ++i) {
         if (i == sel) v.row = v.nrows;
@@ -327,7 +335,8 @@ int hz_launcher_run(int wait)
         }
         if (tap) pressed |= HidNpadButton_A;
         if (pressed & (l | r | HidNpadButton_A)) step_by = pressed & l ? -1 : 1;
-        if (sel < N && step_by) {
+        if (pressed & (HidNpadButton_L | HidNpadButton_R)) sel = next_tab(sel, pressed & HidNpadButton_L ? -1 : 1);
+        else if (sel < N && step_by) {
             const int n = s_items[sel].count;
             s_pick[sel] = s_pick[sel] < 0 ? s_items[sel].def : (s_pick[sel] + n + step_by) % n;
         } else if (sel == ROW_RESET && (pressed & HidNpadButton_A)) {
