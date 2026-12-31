@@ -1,0 +1,76 @@
+name: "The game crashed or froze / O jogo fechou ou travou"
+description: "It closed by itself, froze, or the screen stayed black."
+title: "[Crash] "
+labels: ["crash"]
+body:
+  - type: markdown
+    attributes:
+      value: English or Portuguese, both are fine. / Pode escrever em português ou em inglês.
+  - type: input
+    id: version
+    attributes:
+      label: Port version / Versão do port
+      description: The start menu shows it at the top right. / Aparece no alto do menu inicial.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: copy
+    attributes:
+      label: Your copy / Sua cópia
+      options:
+        - BCUS98125 (USA disc)
+        - BCES01143 (Europe disc)
+        - BCES01144 (Europe disc)
+        - BCES01229 (Turkey disc)
+        - BCAS20181 (Asia disc)
+        - NPUA80638 (USA digital)
+        - NPEA00318 (Europe digital)
+        - I don't know / Não sei
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Picture mode / Modo gráfico
+      options: [Performance / Desempenho, Balanced / Equilibrado, Quality / Qualidade, My own settings / Seus ajustes, I don't know / Não sei]
+    validations:
+      required: true
+  - type: dropdown
+    id: played
+    attributes:
+      label: Handheld or dock? / Portátil ou dock?
+      options: [Handheld / Portátil, Dock with a TV / Dock com TV]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened? / O que aconteceu?
+      description: What you were doing, where in the game, and what you saw. / O que você fazia, em que parte do jogo, e o que apareceu.
+    validations:
+      required: true
+  - type: dropdown
+    id: again
+    attributes:
+      label: Does it happen again? / Acontece de novo?
+      options: [Every time / Sempre, Sometimes / Às vezes, Only once / Só uma vez, I didn't try / Não tentei]
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (.zip)
+      description: |
+        In the app, choose the card and press the logs button, then drop the `.zip` here. Names and folders of your PC are taken out.
+        No app at hand? Attach the newest `queda-`, `resumo-` and `partida-` files from `switch/infamous2-port/logs` on the card.
+        No aplicativo, escolha o cartão, clique no botão dos logs e arraste o `.zip` para cá.
+    validations:
+      required: true
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Before you send / Antes de enviar
+      options:
+        - label: Nothing I attach is a part of the game (no .nro, EBOOT or game files). / Nada do que anexei é parte do jogo.
+          required: true

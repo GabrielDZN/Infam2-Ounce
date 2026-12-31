@@ -1,0 +1,69 @@
+name: "My copy works (or does not) / Minha cópia funciona (ou não)"
+description: "Tell us how a copy of the game that we could not test behaves."
+title: "[Copy] "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: English or Portuguese, both are fine. / Pode escrever em português ou em inglês.
+  - type: input
+    id: version
+    attributes:
+      label: Port version / Versão do port
+      description: The start menu shows it at the top right. / Aparece no alto do menu inicial.
+      placeholder: "0.2.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: copy
+    attributes:
+      label: Your copy / Sua cópia
+      options:
+        - BCUS98125 (USA disc)
+        - BCES01143 (Europe disc)
+        - BCES01144 (Europe disc)
+        - BCES01229 (Turkey disc)
+        - BCAS20181 (Asia disc)
+        - NPUA80638 (USA digital)
+        - NPEA00318 (Europe digital)
+        - I don't know / Não sei
+    validations:
+      required: true
+  - type: dropdown
+    id: form
+    attributes:
+      label: What did you give the app? / O que você usou no aplicativo?
+      options: [A folder / Uma pasta, A decrypted .iso / Um .iso decriptado, An encrypted .iso with its key / Um .iso com a chave, A .pkg / Um .pkg]
+    validations:
+      required: true
+  - type: dropdown
+    id: far
+    attributes:
+      label: How far did it get? / Até onde chegou?
+      options: [I played for a while / Joguei um tempo, It starts but has problems / Abre mas tem problemas, It is built but does not start / Montou mas não abre, The app stopped / O aplicativo parou]
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes / Observações
+      description: Languages, updates, DLC, anything unusual. If the app stopped, what it said. / Idiomas, DLC, ou o que o aplicativo disse.
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs (.zip)
+      description: |
+        In the app, choose the card and press the logs button, then drop the `.zip` here. Names and folders of your PC are taken out.
+        No app at hand? Attach the newest `queda-`, `resumo-` and `partida-` files from `switch/infamous2-port/logs` on the card.
+        No aplicativo, escolha o cartão, clique no botão dos logs e arraste o `.zip` para cá.
+    validations:
+      required: false
+  - type: checkboxes
+    id: rules
+    attributes:
+      label: Before you send / Antes de enviar
+      options:
+        - label: Nothing I attach is a part of the game (no .nro, EBOOT or game files). / Nada do que anexei é parte do jogo.
+          required: true
