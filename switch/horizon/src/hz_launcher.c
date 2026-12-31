@@ -15,6 +15,7 @@
 #include <hz_console.h>
 #include <hz_launcher.h>
 #include <hz_menu.h>
+#include <hz_storm.h>
 #include <hz_ui.h>
 #include <inf2_versao.h>
 #include <switch.h>
@@ -67,6 +68,7 @@ static const item s_items[] = {
     {"Limite de fps", "PS3RECOMP_FPS_CAP", C(c_cap), 0, "30 é o ritmo original; sem limite serve para medir"},
     {"Pular cutscenes com +", "PS3_MOVIE_SKIP", C(c_onoff), 1, "Segure + por um segundo durante um vídeo"},
     {"Vibração", "PS3_RUMBLE_STRENGTH", C(c_rumble), 2, "Força da vibração dos controles"},
+    {"Som do menu", "HZ_MENU_SOUND", C(c_onoff), 1, "Chuva e trovões baixinhos aqui no menu inicial"},
     {"DESEMPENHO", NULL, NULL, 0, 0, NULL},
     {"Otimizações da 286", "HZ_OPT", C(c_opt), 1, "Comece por Seguras. Se mudar, feche e abra o jogo de novo"},
     {"Funções refeitas (v0.7)", "HZ_MAIN", C(c_main), 2, "Alivia a tarefa principal"},
@@ -250,6 +252,12 @@ static int first_of(int tab)       /* the first row of a section */
     return ROW_START;
 }
 
+static int sound_wanted(void)
+{
+    for (int i = 0; i < N; ++i) if (s_items[i].key && !strcmp(s_items[i].key, "HZ_MENU_SOUND")) return s_pick[i] != 0;
+    return 0;
+}
+
 /* The same, drawn: one section at a time, the one the cursor is in or was in last. 0 = the screen cannot be drawn on. */
 static int draw_picture(int sel, int left, float left_part, const char *note, unsigned ms)
 {
@@ -290,7 +298,7 @@ int hz_launcher_run(int wait)
     if (picture) touch_open();
     int tx = 0, ty = 0, finger_was = 0, first_touch = 1;
     hz_ui_hit on = {0};   /* what the finger came down on */
-    int sel = ROW_START, touched = seconds <= 0, start = 0, armed = 0, quit = 0, left_was = -1;
+    int sel = ROW_START, touched = seconds <= 0, start = 0, armed = 0, quit = 0, left_was = -1, sound = 0;
     const char *note = NULL;
     const u64 begin = armGetSystemTick(), freq = armGetSystemTickFreq();
     u64 repeat_at = 0, drawn_at = 0;
@@ -338,6 +346,10 @@ int hz_launcher_run(int wait)
         if (pressed & HidNpadButton_Plus) start = 1;
         const int left = touched ? 0 : seconds - (int)((now - begin) / freq);
         if (!touched && left <= 0) start = 1;
+        if (sound != (picture && sound_wanted())) {   /* the storm's sound, with its picture */
+            sound = !sound;
+            if (sound) hz_storm_sound_on((unsigned)((now - begin) / (freq / 1000))); else hz_storm_sound_off();
+        }
         if (picture) {   /* at once when something changed, else 30 times a second */
             if (!pressed && left == left_was && now - drawn_at < freq / 30) { svcSleepThread(5000000ll); continue; }
             left_was = left; drawn_at = now;
@@ -347,8 +359,9 @@ int hz_launcher_run(int wait)
         if (!picture) draw_text(sel, left, note);
         consoleUpdate(NULL);
     }
+    hz_storm_sound_off();   /* it fades out while the rest is put away */
     if (picture) hz_ui_close();
-    if (!start || quit) return 0;   /* "Sair", or HOME > Close while the menu was open */
+    if (!start || quit) { hz_storm_sound_close(); return 0; }   /* "Sair", or HOME > Close while the menu was open */
     out("\x1b[2J\x1b[1;1H");
     if (touched && seconds > 0) {
         const int ok = store();
@@ -358,5 +371,6 @@ int hz_launcher_run(int wait)
     for (int i = 0; i < N; ++i)
         if (s_items[i].key) { const char *v = getenv(s_items[i].key); fprintf(stderr, "[launcher] %s=%s\n", s_items[i].key, v ? v : "(default)"); }
     consoleUpdate(NULL);
+    hz_storm_sound_close();   /* the game opens the same device later */
     return 1;
 }
