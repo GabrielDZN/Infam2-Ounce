@@ -1060,7 +1060,11 @@ static void hz_fsw_start(void)
     static Thread watch;
     const char *e = getenv("HZ_FS_SERIAL"), *w = getenv("PS3_HZ_FS_WATCH"), *q = getenv("HZ_QUIET");
     if (e && *e && atoi(e) != 0) __atomic_store_n(&fsw_serial, 1, __ATOMIC_RELEASE);
-    if ((q && *q && atoi(q) != 0) || (w && *w && !strcmp(w, "0"))) {
+    int off = (q && *q && atoi(q) != 0) || (w && *w && !strcmp(w, "0"));
+#ifdef __SWITCH2__
+    if (!w || !*w) off = 1;   /* only on request (PS3_HZ_FS_WATCH=1): the build before the merge had no watchdog and left hbmenu working */
+#endif
+    if (off) {
         fprintf(stderr, "[fs-watch] off; serial %d (HZ_FS_SERIAL)\n", fsw_serial);
         return;
     }
