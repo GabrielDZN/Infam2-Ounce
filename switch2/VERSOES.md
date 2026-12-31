@@ -6,6 +6,12 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
+## 0.1.1 (31/12/2026)
+- Modo D: segurar só L+R por 3 s deixa a placa de vídeo na velocidade do dock, no portátil e com o carregador.
+- "Saída na tela" em 1080p, ampliada pelo FSR 1 (teste).
+- Menu inicial com tempestade que vira vermelha, sons baixos, abas com L e R e tela de carregamento.
+- O log da partida anterior não se perde mais ao voltar ao menu inicial.
+
 ## 0.1.0 (31/12/2026)
 - Primeiro grande avanço: acima de 30 fps nos trilhos com sombras completas, a 540p (medido na 0.0.19).
 - "Voltar ao menu inicial" no menu do jogo: reabre o port no menu, sem passar pelo hbmenu.
