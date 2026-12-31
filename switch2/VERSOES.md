@@ -6,6 +6,13 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
+## 0.0.18 (31/12/2026)
+- Menu inicial desenhado, com abas, e menu do jogo redesenhado, com acentos.
+- Medidor com uma barra por núcleo, GPU e RAM, e o que está segurando o fps no momento.
+- Botões do Switch 2 nos avisos do jogo e ícone novo no hbmenu.
+- O nível de teste da "Tarefa dos desenhos" saiu: deixava o jogo a 11,7 fps.
+- Versão de treino (SWITCH2_PGO), para a montagem otimizada.
+
 ## 0.0.17 (31/12/2026)
 - "Tarefa dos desenhos" no menu inicial: parte do preparo da imagem passa para outro núcleo. Dois níveis, desligada de fábrica.
 - Iluminação por blocos, reaproveitamento das sombras e tempo da GPU no medidor funcionam junto com ela.
