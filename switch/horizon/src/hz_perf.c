@@ -3,9 +3,12 @@
 #include <hz_capture.h>
 #include <hz_fps_hud.h>
 #include <hz_layer.h>
+#include <hz_limit.h>
+#include "hz_place_table.h"
 #include <switch.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #ifdef __SWITCH2__
 #include <switch2/memory/heap.h>
@@ -41,12 +44,30 @@ void hz_perf_frame(uint64_t ns, uint64_t guest)   /* one presenting thread */
     last_ns = ns; last_guest = guest;
 }
 
-static void bar(char *out, int pct)   /* 10 cells */
+static uint8_t bar(int pct) { return (uint8_t)(1 + (pct < 0 ? 0 : pct > 100 ? 100 : pct)); }
+
+/* The busiest thread of each kind that can hold a frame back, in % of one core since the last call. */
+uint32_t hz_thread_cpu_snapshot(uint64_t *ticks, uint8_t *cls, uint32_t max);   /* hz_tls.c */
+static void thread_loads(int *main_, int *draw, int *record)
 {
-    const int n = pct < 0 ? 0 : pct >= 100 ? 10 : (pct + 5) / 10;
-    memset(out, '#', (size_t)n); memset(out + n, '-', (size_t)(10 - n)); out[10] = 0;
+    enum { SLOTS = 160 };
+    static uint64_t was[SLOTS], at;
+    static uint32_t known;
+    uint64_t ticks[SLOTS];
+    uint8_t cls[SLOTS];
+    const uint32_t n = hz_thread_cpu_snapshot(ticks, cls, SLOTS);
+    const uint64_t now = armGetSystemTick(), span = at ? now - at : 0;
+    *main_ = *draw = *record = 0;
+    for (uint32_t i = 0; i < n; ++i) {   /* UINT64_MAX = the thread has ended */
+        int *const top = cls[i] == HZ_CLS_MAIN ? main_ : cls[i] == HZ_CLS_RSX ? draw : cls[i] == HZ_CLS_VKREC ? record : NULL;
+        if (top && span && i < known && ticks[i] != UINT64_MAX && was[i] != UINT64_MAX && ticks[i] >= was[i]) {
+            const uint64_t pct = ((ticks[i] - was[i]) * 100 + span / 2) / span;
+            if ((int)pct > *top) *top = pct > 100 ? 100 : (int)pct;
+        }
+        was[i] = ticks[i];
+    }
+    known = n; at = now;
 }
-static int load_style(int pct, int warn) { return pct >= warn ? HZ_MENU_EDITING : HZ_MENU_NORMAL; }
 
 /* the share of the last window each core was not idle: the counter is readable only from the core itself */
 void hz_perf_cores(hz_core_times *k, int busy[8])
@@ -96,30 +117,27 @@ static void *perf_thread(void *unused)
         hz_perf_cores(&core_times, busy);
         for (int c = 0; c < 8; ++c) if (busy[c] >= 0) { sum += busy[c]; ++n; if (busy[c] > top) top = busy[c]; }
 
+        int load[3];   /* the main task, the draw task, the Vulkan recorder */
+        thread_loads(&load[0], &load[1], &load[2]);
+        static hz_limit_hold hold;
+        const char *cap = getenv("PS3RECOMP_FPS_CAP");
+        const int limit = dt > 3.0 ? hold.shown : hz_limit_steady(&hold, hz_limit_of(fps, cap ? atof(cap) : 0, gpu, load[0], load[1], load[2]));
+
         hz_menu_view v;
-        char b[11];
         int r = 0;
         memset(&v, 0, sizeof v);
-        v.open = 1; v.cols = 34; v.place = HZ_MENU_TOP_LEFT;
-        snprintf(v.text[r], sizeof v.text[r], " FPS %5.1f", fps); v.style[r++] = HZ_MENU_TITLE;
-        if (t > t0) snprintf(v.text[r], sizeof v.text[r], " MEDIA %5.1f  (%llu S)", (double)(f - f0) * 1e9 / (double)(t - t0), (unsigned long long)((t - t0) / 1000000000ull));
-        else snprintf(v.text[r], sizeof v.text[r], " MEDIA   --");
-        ++r;
-        if (low > 0) snprintf(v.text[r], sizeof v.text[r], " PIOR 1%% %4.1f", low); else snprintf(v.text[r], sizeof v.text[r], " PIOR 1%%  --");
-        ++r;
-        if (n) {
-            bar(b, sum / n);
-            snprintf(v.text[r], sizeof v.text[r], " CPU %3d%% %s %4u MHZ", sum / n, b, s_cpu_mhz);
-            v.style[r++] = (uint8_t)load_style(sum / n, 85);
-            int o = snprintf(v.text[r], sizeof v.text[r], "  ");
-            for (int c = 0; c < 8; ++c) if (busy[c] >= 0 && o < 40) o += snprintf(v.text[r] + o, sizeof v.text[r] - (size_t)o, "%4d", busy[c]);
-            v.style[r++] = (uint8_t)load_style(top, 95);
+        v.open = 1; v.cols = 27; v.place = HZ_MENU_TOP_LEFT; v.bar_at = 14;
+        int o = snprintf(v.text[r], sizeof v.text[r], "%4.1f FPS ", fps);
+        v.value_at[r] = (uint8_t)o;
+        if (t > t0) o += snprintf(v.text[r] + o, sizeof v.text[r] - (size_t)o, " m\xE9""d %.1f", (double)(f - f0) * 1e9 / (double)(t - t0));
+        if (low > 0) snprintf(v.text[r] + o, sizeof v.text[r] - (size_t)o, " 1%% %.0f", low);
+        v.style[r++] = HZ_MENU_TITLE;
+        for (int c = 0; c < 8; ++c) if (busy[c] >= 0) {
+            v.bar[r] = bar(busy[c]);
+            snprintf(v.text[r++], sizeof v.text[0], "N\xFA""cleo %d %3d%%", c, busy[c]);
         }
-        if (gpu >= 0) {
-            bar(b, gpu);
-            snprintf(v.text[r], sizeof v.text[r], " GPU %3d%% %s %4.1f MS", gpu > 100 ? 100 : gpu, b, gpu_ms);
-            v.style[r++] = (uint8_t)load_style(gpu, 90);
-        } else snprintf(v.text[r++], sizeof v.text[0], " GPU  --");
+        if (gpu >= 0) { v.bar[r] = bar(gpu); snprintf(v.text[r++], sizeof v.text[0], "GPU      %3d%%", gpu > 100 ? 100 : gpu); }
+        else snprintf(v.text[r++], sizeof v.text[0], "GPU       --");
         u64 all = 0;
         svcGetInfo(&all, InfoType_TotalMemorySize, CUR_PROCESS_HANDLE, 0);
 #ifdef __SWITCH2__
@@ -129,18 +147,29 @@ static void *perf_thread(void *unused)
         svcGetInfo(&used, InfoType_UsedMemorySize, CUR_PROCESS_HANDLE, 0);
         const u64 spare = all > used ? all - used : 0;
 #endif
-        if (all) {
-            const int pct = (int)((all - (spare < all ? spare : all)) * 100 / all);
-            bar(b, pct);
-            snprintf(v.text[r], sizeof v.text[r], " RAM %3d%% %s %.1f/%.1f GB", pct, b, (double)(all - (spare < all ? spare : all)) / 1073741824.0, (double)all / 1073741824.0);
-            v.style[r++] = (uint8_t)load_style(pct, 92);
-        }
+        const u64 taken = all > spare ? all - spare : 0;
+        if (all) { v.bar[r] = bar((int)(taken * 100 / all)); snprintf(v.text[r++], sizeof v.text[0], "RAM      %3d%%", (int)(taken * 100 / all)); }
+        snprintf(v.text[r], sizeof v.text[r], "%.1f ms  %u MHz  %.1f GB", gpu_ms, s_cpu_mhz, (double)taken / 1073741824.0);
+        v.style[r++] = HZ_MENU_HINT;
+
+        static const struct { const char *verdict, *who; uint8_t style; } says[] = {
+            [HZ_LIMIT_NONE] = {"SEM GARGALO", NULL, HZ_MENU_TITLE},
+            [HZ_LIMIT_CPU_MAIN] = {"CPU GARGALANDO", "TAREFA PRINCIPAL", HZ_MENU_ALARM},
+            [HZ_LIMIT_CPU_DRAW] = {"CPU GARGALANDO", "TAREFA DOS DESENHOS", HZ_MENU_ALARM},
+            [HZ_LIMIT_CPU_RECORD] = {"CPU GARGALANDO", "TAREFA DO VULKAN", HZ_MENU_ALARM},
+            [HZ_LIMIT_GPU] = {"GPU GARGALANDO", "GPU", HZ_MENU_ALARM},
+            [HZ_LIMIT_CAP] = {"LIMITE DE FPS", NULL, HZ_MENU_CALM}};
+        const int culprit = limit == HZ_LIMIT_GPU ? gpu > 100 ? 100 : gpu : limit >= HZ_LIMIT_CPU_MAIN && limit <= HZ_LIMIT_CPU_RECORD ? load[limit - HZ_LIMIT_CPU_MAIN] : 0;
+        snprintf(v.text[r], sizeof v.text[r], "%s", says[limit].verdict);
+        v.style[r++] = says[limit].style;
+        if (says[limit].who) { snprintf(v.text[r], sizeof v.text[r], "%s %d%%", says[limit].who, culprit < 0 ? 0 : culprit); v.style[r++] = HZ_MENU_HINT; }
         v.rows = r;
         mutexLock(&s_lock); s_view = v; mutexUnlock(&s_lock);
         static unsigned logged;
         if (++logged % 10 == 0)
-            fprintf(stderr, "[perf] fps %.1f mean %.1f low1%% %.1f cpu %d%% top core %d%% gpu %d%% (%.1f ms) heap free %llu MiB\n", fps,
-                    t > t0 ? (double)(f - f0) * 1e9 / (double)(t - t0) : 0.0, low, n ? sum / n : -1, top, gpu, gpu_ms, (unsigned long long)(spare >> 20));
+            fprintf(stderr, "[perf] fps %.1f mean %.1f low1%% %.1f cpu %d%% top core %d%% gpu %d%% (%.1f ms) heap free %llu MiB limit: %s, main %d%% rsx %d%% vkrec %d%%\n", fps,
+                    t > t0 ? (double)(f - f0) * 1e9 / (double)(t - t0) : 0.0, low, n ? sum / n : -1, top, gpu, gpu_ms, (unsigned long long)(spare >> 20), says[limit].verdict,
+                    load[0], load[1], load[2]);
     }
     return NULL;
 }
