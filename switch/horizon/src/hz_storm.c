@@ -74,6 +74,21 @@ void hz_storm_touch(unsigned ms, float *roll, float *tick)
     }
 }
 
+/* Uneven, as real ones are. */
+const unsigned short hz_storm_volley_at[HZ_STORM_VOLLEY] = {0, 80, 150, 245, 330};
+void hz_storm_volley_touch(unsigned since, float *roll, float *tick)
+{
+    *roll = *tick = 0;
+    if (since >= HZ_STORM_VOLLEY_MS - 40) return;
+    const float left = 1 - (float)since / (HZ_STORM_VOLLEY_MS - 40);
+    for (int i = 0; i < HZ_STORM_VOLLEY; ++i) {
+        if (since < hz_storm_volley_at[i]) break;
+        const float t = (float)(since - hz_storm_volley_at[i]), hit = expf(-t / 60);
+        *tick = fmaxf(*tick, .20f * hit * (.5f + .5f * left));
+        *roll = fmaxf(*roll, .36f * left * (.45f + .55f * hit));
+    }
+}
+
 /* ---- the sound --------------------------------------------------------------------------------------------------- */
 /* Rain far away that is mostly single drops over a dull, uneven murmur (an even hiss sounds like a radio between stations),
  * some wind, and thunder that stands well over them, rolling in without a crack. */
@@ -106,7 +121,7 @@ static void fall(hz_storm_synth *s)   /* one drop: a tiny tone that is gone in a
         return;
     }
 }
-static void thunder(hz_storm_synth *s, const hz_storm_strike *k)
+static hz_storm_voice *thunder(hz_storm_synth *s, const hz_storm_strike *k)
 {
     hz_storm_voice *v = &s->voice[0];
     for (int i = 1; i < 6; ++i) if (s->voice[i].level < v->level) v = &s->voice[i];   /* the quietest gives way */
@@ -116,7 +131,8 @@ static void thunder(hz_storm_synth *s, const hz_storm_strike *k)
     v->fall = 1 - 1 / ((.80f + .1f * mood) * HZ_STORM_RATE);
     v->deep = 1 - .35f * mood;                     /* lower */
     v->left = 1 - side; v->right = 1 + side;
-    v->roll = v->roll_to = 1;
+    v->roll = v->roll_to = 1; v->soft = 5760;       /* 120 ms: no crack */
+    return v;
 }
 void hz_storm_render(hz_storm_synth *s, int16_t *out, int frames)
 {
@@ -125,7 +141,16 @@ void hz_storm_render(hz_storm_synth *s, int16_t *out, int frames)
             const unsigned ms = (unsigned)(s->frame / 48);
             s->mood = hz_storm_mood(ms);
             const hz_storm_strike k = hz_storm_nth(s->next);
-            if (ms >= k.thunder) { thunder(s, &k); ++s->next; }
+            if (!s->volley && ms >= k.thunder) { thunder(s, &k); ++s->next; }
+            if (s->volley) {   /* a hit with every other bolt, then the way out */
+                const int since = s->volley++ - 1;
+                for (int i = 0; i < HZ_STORM_VOLLEY; i += 2)
+                    if (since == hz_storm_volley_at[i]) {
+                        const hz_storm_strike hit = {ms, ms, 7 - i, -1, i ? .6f : .8f};   /* bolts of its side of the screen */
+                        thunder(s, &hit)->soft = 1100;
+                    }
+                if (since == 290) s->fade_to = 0;
+            }
             if (ms % 700 == 0) s->gust_to = .6f + .4f * noise(s);
             s->gust += (s->gust_to - s->gust) * .0016f;
             for (int c = 0; c < 2; ++c) {
@@ -161,7 +186,7 @@ void hz_storm_render(hz_storm_synth *s, int16_t *out, int frames)
         for (int j = 0; j < 6; ++j) {   /* thunder: two bands of low noise that swell, roll and die away */
             hz_storm_voice *v = &s->voice[j];
             if (v->level <= .0005f) continue;
-            const float rise = v->rise < 5760 ? (float)v->rise / 5760 : 1;   /* 120 ms: no crack */
+            const float rise = v->rise < (unsigned)v->soft ? (float)v->rise / (float)v->soft : 1;
             v->rise++;
             v->level *= v->fall;
             v->roll += (v->roll_to - v->roll) * .0006f;
@@ -169,10 +194,10 @@ void hz_storm_render(hz_storm_synth *s, int16_t *out, int frames)
             v->low[1] += .022f * v->deep * (v->low[0] - v->low[1]);
             v->mid[0] += .042f * v->deep * (both - v->mid[0]);
             v->mid[1] += .042f * v->deep * (v->mid[0] - v->mid[1]);
-            const float b = 1.7f * v->level * rise * rise * v->roll * (v->low[1] + (v->mid[1] - v->low[1]) * (.45f + .55f * v->level));   /* (a small speaker plays the higher band only) */
+            const float b = 1.7f * v->level * rise * rise * v->roll * (v->low[1] + (v->mid[1] - v->low[1]) * (.45f + .55f * fminf(v->level, 1)));   /* (a small speaker plays the higher band only) */
             lr[0] += b * v->left; lr[1] += b * v->right;
         }
-        const float step = 1.0f / 1920;   /* 40 ms from silence to full and back */
+        const float step = s->volley ? 1.0f / 13440 : 1.0f / 1920;   /* 40 ms from silence to full and back; 280 after the volley */
         if (s->fade < s->fade_to) { s->fade += step; if (s->fade > 1) s->fade = 1; }
         else if (s->fade > s->fade_to) { s->fade -= step; if (s->fade < 0) s->fade = 0; }
         for (int c = 0; c < 2; ++c) {   /* no offset, and never past a level nobody would mind */
@@ -197,7 +222,7 @@ enum { FRAMES = 1024, BYTES = FRAMES * 4, BUFFERS = 3 };   /* a buffer is one 4 
 Result __real_threadCreate(Thread *t, ThreadFunc entry, void *arg, void *stack_mem, size_t stack_sz, int prio, int cpuid);   /* hz_tls.c wraps it for the game's */
 static Thread s_thread;
 static int s_running;                       /* the thread exists: only the menu's thread looks at it */
-static int s_leave;
+static int s_leave, s_volley;
 static unsigned char *s_memory;
 static AudioOutBuffer s_buffers[BUFFERS];
 static hz_storm_synth s_synth;
@@ -234,7 +259,9 @@ static void play(void *unused)
         for (int i = 0; i < BUFFERS; ++i) queued += !mine[i];
         for (int i = 0; i < BUFFERS && ending < 2; ++i) {
             if (!mine[i]) continue;
-            if (__atomic_load_n(&s_leave, __ATOMIC_ACQUIRE)) { s_synth.fade_to = 0; ++ending; }
+            if (!s_synth.volley && __atomic_load_n(&s_volley, __ATOMIC_ACQUIRE)) s_synth.volley = 1;
+            if (__atomic_load_n(&s_leave, __ATOMIC_ACQUIRE)) { s_synth.fade_to = 0; s_synth.volley = 0; ++ending; }
+            else if (s_synth.volley) { if (s_synth.fade <= 0) ending = 2; }   /* silent by now: it need not be asked */
             else {   /* after HOME, or a long wait for the processor: back to where the picture is */
                 const int heard = (int)(s_synth.frame / 48), due = (int)now_ms() + queued * FRAMES / 48;
                 if (abs(heard - due) > 120) hz_storm_seek(&s_synth, (unsigned)due);
@@ -258,6 +285,7 @@ static void play(void *unused)
     audoutExit();
     s_result = rc;
 }
+void hz_storm_sound_volley(void) { __atomic_store_n(&s_volley, 1, __ATOMIC_RELEASE); }
 void hz_storm_sound_off(void) { __atomic_store_n(&s_leave, 1, __ATOMIC_RELEASE); }
 void hz_storm_sound_close(void)
 {
@@ -272,7 +300,7 @@ void hz_storm_sound_close(void)
 void hz_storm_sound_on(unsigned ms)
 {
     hz_storm_sound_close();   /* one that is still fading out */
-    s_leave = 0; s_result = 0;
+    s_leave = s_volley = 0; s_result = 0;
     s_from_ms = ms; s_from_tick = armGetSystemTick();
     Result rc = MAKERESULT(Module_Libnx, LibnxError_OutOfMemory);
     s_memory = memalign(0x1000, BUFFERS * BYTES);

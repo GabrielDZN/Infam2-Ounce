@@ -29,7 +29,9 @@ typedef struct {
 static scene s_panels, s_open;
 static uint32_t *s_memory;      /* all of it in one piece */
 typedef struct { short x, y, w, h; short (*span)[2]; unsigned char *light; } bolt;   /* a box of the screen; span: the lit part of a row */
-static bolt s_bolts[HZ_STORM_BOLTS];
+enum { BOLTS = HZ_STORM_BOLTS + HZ_STORM_VOLLEY };
+static bolt s_bolts[BOLTS];     /* the storm's, and the ones on the start button */
+static uint32_t *s_left;        /* the menu while it dissolves */
 static float s_mood;            /* 0 = blue, 1 = red */
 static uint32_t s_accent;       /* CYAN, or what it is in the red storm */
 static uint32_t *s_px;
@@ -330,6 +332,9 @@ static void panels(void (*one)(int x, int y, int w, int h))
 }
 static void shade(int x, int y, int w, int h) { fill(x, y, w, h, 14, RGB(74, 74, 74), 1); }   /* for scene.veil */
 
+static const hz_storm_path s_volley[HZ_STORM_VOLLEY] = {   /* all on the start button, each from another part of the sky */
+    {560, -10, 196, START_Y + 8}, {24, -10, 132, START_Y + 12}, {880, -10, 262, START_Y + 10}, {290, -10, 170, START_Y + 6}, {1180, -10, 226, START_Y + 14},
+};
 int hz_ui_open(void)
 {
     enum { ALL = W * H };
@@ -341,7 +346,8 @@ int hz_ui_open(void)
     s_panels = (scene){{s_memory + 2 * ALL, s_memory + 3 * ALL}, s_open.veil + 2 * ALL, s_open.veil + 3 * ALL};
     s_seed = 20;
     int fine = 1;
-    for (int i = 0; i < HZ_STORM_BOLTS && fine; ++i) fine = paint_bolt(&s_bolts[i], &hz_storm_bolts[i], q);
+    for (int i = 0; i < BOLTS && fine; ++i) fine = paint_bolt(&s_bolts[i], i < HZ_STORM_BOLTS ? &hz_storm_bolts[i] : &s_volley[i - HZ_STORM_BOLTS], q);
+    s_seed = 20;
     if (!fine) { free(q); hz_ui_close(); return 0; }
 
     uint32_t *back = s_open.sky[0];
@@ -393,10 +399,10 @@ int hz_ui_open(void)
 }
 void hz_ui_close(void)
 {
-    for (int i = 0; i < HZ_STORM_BOLTS; ++i) { free(s_bolts[i].span); free(s_bolts[i].light); }
+    for (int i = 0; i < BOLTS; ++i) { free(s_bolts[i].span); free(s_bolts[i].light); }
     memset(s_bolts, 0, sizeof s_bolts);
-    free(s_memory);
-    s_memory = NULL; s_px = NULL;
+    free(s_memory); free(s_left);
+    s_memory = NULL; s_left = NULL; s_px = NULL;
 }
 
 /* ---- the screen ---------------------------------------------------------------------------------------------------- */
@@ -637,24 +643,6 @@ void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v)
 #include "hz_ui_crash.inc"
 
 /* ---- the loading picture ------------------------------------------------------------------------------------------- */
-/* The one flash that takes the menu away: two bolts through the middle, and light everywhere. */
-void hz_ui_strike(uint32_t *pixels, uint32_t stride, unsigned since)
-{
-    if (!s_memory || since >= HZ_UI_STRIKE + 300) return;
-    s_px = pixels; s_stride = stride;
-    const float t = (float)since, fall = clamp01(1 - (t - HZ_UI_VANISH) / 320);
-    const float flash = since < HZ_UI_VANISH ? t / HZ_UI_VANISH : fall * fall;
-    float light, unused;
-    hz_storm_glow(since, 1, &light, &unused);
-    uint32_t gain[W], color[256];
-    for (int x = 0; x < W; ++x) { const float d = ((float)x - 700) / 560; gain[x] = (uint32_t)(256 * flash * (.35f + .65f / (1 + d * d)) * (1 - .3f * s_mood)); }
-    const uint32_t c = mix(RGB(150, 178, 240), RGB(206, 62, 50), (unsigned)(s_mood * 256));
-    if (flash > 0) for (int y = 0; y < H; ++y) light_row(s_px + (size_t)y * s_stride, s_open.veil + y * W, gain, c);
-    bolt_colors(color);
-    strike(&s_bolts[3], s_open.veil, light, color);
-    strike(&s_bolts[9], s_open.veil, light, color);
-}
-
 static float lump(float a, float b, float soft_)   /* two distances as one body, without a crease between them */
 {
     const float h = clamp01(.5f + .5f * (b - a) / soft_);
@@ -672,6 +660,74 @@ static void spark(float ax, float ay, float bx, float by, float wild, unsigned s
         line(x, y, nx, ny, 9, c, a * .25f);
         line(x, y, nx, ny, 3, mix(c, WHITE, 190), a);
         x = nx; y = ny;
+    }
+}
+/* The menu goes: what is far from the start button first, the button last. In ms after the first bolt. */
+enum { LEFT_FROM = 40, LEFT_TIME = 200, LEFT_NEAR = 250, LEFT_END = LEFT_FROM + LEFT_NEAR + LEFT_TIME };
+void hz_ui_hold(const uint32_t *pixels, uint32_t stride)
+{
+    if (!s_left) s_left = malloc((size_t)W * H * sizeof *s_left);   /* none: the menu is gone at once */
+    if (s_left) for (int y = 0; y < H; ++y) memcpy(s_left + y * W, pixels + (size_t)y * stride, W * sizeof *s_left);
+}
+__attribute__((optimize("O3"))) static void left_row(uint32_t *restrict to, const uint32_t *restrict left, const int *restrict across, int row)
+{
+    for (int x = 0; x < W; ++x) {
+        int t = row - across[x];
+        t = t < 0 ? 0 : t > 256 ? 256 : t;
+        to[x] = mix(to[x], left[x], (unsigned)t);
+    }
+}
+static void menu_left(unsigned since)
+{
+    if (!s_left) return;
+    if (since >= LEFT_END) { free(s_left); s_left = NULL; return; }
+    int across[W];
+    const float scale = 256.0f / LEFT_TIME;
+    for (int x = 0; x < W; ++x) { const float d = ((float)x - (RAIL_X + RAIL_W / 2)) / 1050; across[x] = (int)(LEFT_NEAR * scale * d * d); }
+    for (int y = 0; y < H; ++y) {
+        const float d = ((float)y - (START_Y + START_H / 2)) / 620;
+        left_row(s_px + (size_t)y * s_stride, s_left + y * W, across, (int)(((float)LEFT_END - (float)since) * scale - LEFT_NEAR * scale * d * d));
+    }
+}
+/* The bolts of the start. Each is thin and short; the sky swells once, a little, for all of them. */
+static void volley(unsigned since)
+{
+    if (since >= HZ_STORM_VOLLEY_MS) return;
+    const float t = (float)since, swell = clamp01(t / 90) * clamp01((HZ_STORM_VOLLEY_MS - t) / 380);
+    uint32_t gain[W], color[256];
+    for (int x = 0; x < W; ++x) { const float d = ((float)x - 420) / 420; gain[x] = (uint32_t)(256 * .03f * swell * (.25f + .75f / (1 + d * d)) * (1 - .3f * s_mood)); }
+    const uint32_t sky = mix(RGB(118, 142, 214), RGB(214, 50, 38), (unsigned)(s_mood * 256));
+    for (int y = 0; y < H; ++y) light_row(s_px + (size_t)y * s_stride, s_open.cloud + y * W, gain, sky);
+
+    const float charge = clamp01(t / 110) * clamp01((LEFT_END + 40 - t) / 240);   /* the button takes it all in */
+    const uint32_t hot = mix(RGB(255, 246, 206), RGB(255, 214, 170), (unsigned)(s_mood * 256)), around = mix(CYAN, RGB(255, 96, 60), (unsigned)(s_mood * 256));
+    for (int i = 1; i <= 16; ++i) frame(RAIL_X - i, START_Y - i, RAIL_W + 2 * i, START_H + 2 * i, (float)(14 + i), around, .5f * charge * (float)((17 - i) * (17 - i)) / 256);
+    fill(RAIL_X, START_Y, RAIL_W, START_H, 14, RGB(255, 172, 44), .6f * charge);
+    fill(RAIL_X, START_Y, RAIL_W, START_H, 14, hot, .16f * charge);
+    frame(RAIL_X, START_Y, RAIL_W, START_H, 14, WHITE, charge);
+
+    bolt_colors(color);
+    for (unsigned i = 0; i < 128; ++i) color[i] = mix(0, color[i], i * 2);   /* less of a haze around them than the storm's have */
+    for (int i = 0; i < HZ_STORM_VOLLEY; ++i) {
+        const float age = t - (float)hz_storm_volley_at[i];
+        if (age < 0 || age >= 180) continue;
+        const float light = age < 45 ? 1 : (180 - age) * (180 - age) / (135 * 135);
+        const bolt *b = &s_bolts[HZ_STORM_BOLTS + i];
+        const unsigned power = (unsigned)(light * 256);
+        const int down = (int)((float)b->h * clamp01((age + 18) / 45));   /* it comes down, in two or three pictures */
+        for (int j = 0; j < down && j < b->h; ++j) {
+            uint32_t *px = s_px + (size_t)(b->y + j) * s_stride + b->x;
+            const unsigned char *g = b->light + j * b->w;
+            for (int k = b->span[j][0]; k < b->span[j][1]; ++k) px[k] = add(px[k], color[g[k] * power >> 8], 256);
+        }
+        if (age < 27) continue;
+        const float hx = s_volley[i].x1, hy = s_volley[i].y1, far = 34 + age * .42f;
+        const unsigned seed = (unsigned)(i * 31) + since / 45 * 7;
+        for (int k = 0; k < 4; ++k) {   /* sparks off the button: up and to the sides, some along it */
+            const float turn = -2.95f + .93f * (float)k + .5f * sinf((float)seed + (float)k * 2.1f), reach = far * (.75f + .35f * sinf((float)(k * 5 + i)));
+            spark(hx, hy, hx + cosf(turn) * reach * 1.25f, hy + sinf(turn) * reach, 9, seed + (unsigned)k, k & 1 ? YELLOW : around, light * .95f);
+        }
+        for (int r = 5; r > 0; --r) fill((int)hx - r * 5, (int)hy - r * 5, r * 10, r * 10, (float)(r * 5), WHITE, .22f * light);
     }
 }
 /* The little cloud that charges the bar: puffs, two stubby arms and a spark for a tail. */
@@ -727,9 +783,8 @@ int hz_ui_loading(uint32_t *pixels, uint32_t stride, const hz_ui_boot *v)
     enum { BAR_X = 344, BAR_Y = 620, BAR_W = 780, BAR_H = 30 };
     if (!s_memory) return 0;
     s_px = pixels; s_stride = stride;
-    const float gone = clamp01(((float)v->since - HZ_UI_VANISH) / 200), here = clamp01(((float)v->since - 200) / 200);
-    /* No other strike beside the one that took the menu away: one flash. */
-    storm(&s_open, v->ms, v->ms - v->since + HZ_UI_STRIKE + 200, (unsigned)(256 * (1 - gone) * (1 - gone)));
+    const float here = clamp01(((float)v->since - 300) / 220);
+    storm(&s_open, v->ms, v->ms - v->since + HZ_STORM_VOLLEY_MS + 340, 0);   /* no other strike beside the volley */
     for (int y = 520; y < H; ++y) {   /* quieter behind the bar */
         const unsigned dark = (unsigned)(150 * clamp01((float)(y - 520) / 80) * here);
         uint32_t *px = s_px + (size_t)y * s_stride;
@@ -758,6 +813,7 @@ int hz_ui_loading(uint32_t *pixels, uint32_t stride, const hz_ui_boot *v)
         text(&font_bold, BAR_X + 14, BAR_Y - 16, hz_t("CARREGANDO"), WHITE, here);
         if (v->note) text(&font_small, BAR_X + 14, BAR_Y + BAR_H + 30, v->note, YELLOW, here);
     }
-    hz_ui_strike(pixels, stride, v->since);
+    menu_left(v->since);
+    volley(v->since);
     return 1;
 }
