@@ -9,9 +9,11 @@
 #include <hz_quit.h>
 #include <switch.h>
 #include <stdio.h>
+#include <string.h>
 
 enum { QUIT_NONE, QUIT_ASKED, QUIT_CLOSING };
-static volatile int s_state, s_parked;
+static volatile int s_state, s_parked, s_restart;
+static char s_self[512];   /* "sdmc:/switch/..." */
 
 void hz_quit_request(void)
 {
@@ -19,6 +21,23 @@ void hz_quit_request(void)
     __atomic_compare_exchange_n(&s_state, &none, QUIT_ASKED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
 }
 int hz_quit_requested(void) { return __atomic_load_n(&s_state, __ATOMIC_ACQUIRE) != QUIT_NONE; }
+
+void hz_quit_self(const char *path)
+{
+    if (path && *path && strlen(path) < sizeof s_self) strcpy(s_self, path);
+}
+int hz_quit_restart(void)
+{
+#ifdef __SWITCH2__
+    if (!s_self[0] || !envHasNextLoad()) return 0;
+    if (hz_quit_requested()) return 1;   /* closing already */
+    __atomic_store_n(&s_restart, 1, __ATOMIC_RELEASE);
+    hz_quit_request();
+    return 1;
+#else
+    return 0;
+#endif
+}
 
 void hz_quit_present_point(void (*idle)(void))
 {
@@ -45,7 +64,6 @@ static int wait_for(int (*ready)(void), int ms)
 #ifdef __SWITCH2__
 /* ---- back to hbmenu ---------------------------------------------------------------------------------------------- */
 #include <hz_endall.h>
-#include <string.h>
 extern u32 __nx_applet_exit_mode;
 void NX_NORETURN __libnx_exit(int rc);
 Result __real_threadCreate(Thread *, ThreadFunc, void *, void *, size_t, int, int);
@@ -183,6 +201,14 @@ static void hen_status(void)
              (unsigned)st.phase, (unsigned)st.result, (unsigned long long)st.process_id);
 }
 
+/* The program hbloader opens once main() is back with it: this one instead of hbmenu. It only fills hbloader's two buffers. */
+static void open_self_next(void)
+{
+    char args[sizeof s_self + 16];   /* the command line, with the path in quotes, as hbmenu writes it */
+    snprintf(args, sizeof args, "\"%s\" --menu", s_self);   /* hz_entry.c: the menu waits instead of counting down */
+    if (R_FAILED(envSetNextLoad(s_self, args))) s_restart = 0;
+}
+
 /* If the way back hangs, the title closes as before instead of staying on a black screen. hbloader pauses this thread for
  * good once main() is back with it. */
 static void guard(void *unused)
@@ -205,7 +231,7 @@ static void go_back(int to_home)
     if (!hz_end_all_threads(6000, s_log, sizeof s_log)) return;
     void hz_fsw_close(void);   /* hz_tls.c */
     hz_fsw_close();
-    step(to_home ? "destino: HOME\n" : "destino: hbmenu\n");
+    step(to_home ? "destino: HOME\n" : s_restart ? "destino: menu inicial\n" : "destino: hbmenu\n");
     appletUnlockExit();
     if (to_home) __nx_applet_exit_mode = 1;   /* the applet manager closes the title after the clean-up */
     __libnx_exit(0);   /* not exit(): destructors would talk to threads that are gone. Closes the GPU, window and services */
@@ -215,6 +241,9 @@ static void go_back(int to_home)
 void hz_quit_title(void (*finish)(void))
 {
     const int asked = hz_quit_requested();
+#ifdef __SWITCH2__
+    if (s_restart) open_self_next();
+#endif
     wait_for(no_save, 4000);
     __atomic_store_n(&s_state, QUIT_CLOSING, __ATOMIC_RELEASE);
     const int parked = wait_for(gpu_idle, 3000);
@@ -223,7 +252,7 @@ void hz_quit_title(void (*finish)(void))
             saved ? "finished" : "STILL BUSY", parked ? "idle" : "NOT idle after 3 s (no picture came)");
     finish();
 #ifdef __SWITCH2__
-    snprintf(s_log, sizeof s_log, "pedido: %s\nsave: %s\nplaca de video: %s\n", asked ? "SAIR DO JOGO" : "fechado pelo HOME",
+    snprintf(s_log, sizeof s_log, "pedido: %s\nsave: %s\nplaca de video: %s\n", s_restart ? "VOLTAR AO MENU INICIAL" : asked ? "SAIR DO JOGO" : "fechado pelo HOME",
              saved ? "terminado" : "AINDA GRAVANDO", parked ? "parada" : "NAO parou em 3 s");
     report_open();
     hen_status();

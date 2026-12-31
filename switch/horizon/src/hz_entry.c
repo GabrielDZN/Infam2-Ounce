@@ -1122,10 +1122,12 @@ int __wrap_main(int argc, char **argv)
     mkdir(HZ_APP "/logs", 0777);
     mkdir(HZ_APP "/shader_cache", 0777);
     /* settings first: whether this is the no-logs variant decides how the streams are set up */
+    const int back_to_menu = argc > 1 && !strcmp(argv[1], "--menu");   /* opened again by "Voltar ao menu inicial" (hz_quit.c) */
     if (s_env_from_file <= 0) hz_environment_early();   /* again, in case the card was not readable that early */
     from_file = s_env_from_file;
     {
         const char *self = argc > 0 && argv && argv[0] ? argv[0] : "";
+        hz_quit_self(self);
         const char *name = strrchr(self, '/');
         name = name ? name + 1 : self;
         s_quiet = strstr(name, "quiet") != NULL || strstr(name, "nolog") != NULL;
@@ -1166,7 +1168,7 @@ int __wrap_main(int argc, char **argv)
                 !!s_logs[LOG_PLAY], HZ_LOG_CAPACITY);
     }
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
-    if (s_screen_owned && !hz_launcher_run()) {   /* the start menu: before anything below reads its settings */
+    if (s_screen_owned && !hz_launcher_run(back_to_menu)) {   /* the start menu: before anything below reads its settings */
         fprintf(stderr, "[quit] from the start menu\n");
         text_console_stop();
         return 0;   /* nothing of the game runs yet: back to hbmenu */

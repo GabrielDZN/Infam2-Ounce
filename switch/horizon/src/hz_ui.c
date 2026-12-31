@@ -196,7 +196,21 @@ static void panel(int x, int y, int w, int h)
 }
 
 enum { RAIL_X = 44, RAIL_W = 286, MAIN_X = 354, MAIN_W = 882, TOP = 112, TAB_H = 58, ROW_Y = 176, ROW_H = 48,
-       HINT_Y = 580, HINT_H = 62, FOOT_Y = 686, START_Y = 402, START_H = 104 };
+       HINT_Y = 580, HINT_H = 62, FOOT_Y = 686, START_Y = 402, START_H = 104, RESET_Y = START_Y + START_H + 14, QUIT_Y = RESET_Y + 67,
+       SMALL_H = 55, VALUE_X = MAIN_X + 470, VALUE_W = 380 };
+
+hz_ui_hit hz_ui_find(int x, int y, int nrows)
+{
+    if (x >= RAIL_X && x < RAIL_X + RAIL_W) {
+        const int tab = (y - TOP + 5) / (TAB_H + 10);   /* the gaps belong to their neighbours: a finger is wide */
+        if (y >= TOP - 5 && tab < HZ_UI_TABS) return (hz_ui_hit){HZ_UI_HIT_TAB, tab, 0};
+        if (y >= START_Y && y < START_Y + START_H) return (hz_ui_hit){HZ_UI_HIT_ACTION, HZ_UI_START, 0};
+        if (y >= RESET_Y && y < RESET_Y + SMALL_H) return (hz_ui_hit){HZ_UI_HIT_ACTION, HZ_UI_RESET, 0};
+        if (y >= QUIT_Y && y < QUIT_Y + SMALL_H) return (hz_ui_hit){HZ_UI_HIT_ACTION, HZ_UI_QUIT, 0};
+    } else if (x >= MAIN_X && x < MAIN_X + MAIN_W && y >= ROW_Y && y < ROW_Y + nrows * ROW_H)
+        return (hz_ui_hit){HZ_UI_HIT_ROW, (y - ROW_Y) / ROW_H, x < VALUE_X - 20 ? 0 : x < VALUE_X + VALUE_W / 2 ? -1 : 1};
+    return (hz_ui_hit){HZ_UI_HIT_NOTHING, 0, 0};
+}
 
 int hz_ui_open(void)
 {
@@ -231,8 +245,8 @@ int hz_ui_open(void)
     panel(MAIN_X, TOP, MAIN_W, HINT_Y - 14 - TOP);
     panel(MAIN_X, HINT_Y, MAIN_W, HINT_H);
     for (int i = 0; i < HZ_UI_TABS; ++i) panel(RAIL_X, TOP + i * (TAB_H + 10), RAIL_W, TAB_H);
-    panel(RAIL_X, START_Y + START_H + 14, RAIL_W, 55);
-    panel(RAIL_X, START_Y + START_H + 14 + 67, RAIL_W, 55);
+    panel(RAIL_X, RESET_Y, RAIL_W, SMALL_H);
+    panel(RAIL_X, QUIT_Y, RAIL_W, SMALL_H);
     return 1;
 }
 void hz_ui_close(void)
@@ -290,7 +304,6 @@ static int key_sign(int x, const char *sign, const char *what)   /* a round key 
 
 static void setting(const hz_ui_row *r, int y, int on, float pulse)
 {
-    enum { VALUE_X = MAIN_X + 470, VALUE_W = 380 };
     const int base = y + 33, mid = VALUE_X + VALUE_W / 2;
     if (on) {
         box(MAIN_X + 12, y + 1, MAIN_W - 24, ROW_H - 2, 9, (paint){RGB(40, 130, 225), RGB(30, 80, 170), .62f, .34f, 0, 0});
@@ -310,8 +323,8 @@ static void setting(const hz_ui_row *r, int y, int on, float pulse)
 static void small_button(int y, const char *what, int on, float pulse)
 {
     if (on) {
-        fill(RAIL_X, y, RAIL_W, 55, 14, RGB(36, 112, 204), .75f);
-        frame(RAIL_X, y, RAIL_W, 55, 14, CYAN, .6f + .4f * pulse);
+        fill(RAIL_X, y, RAIL_W, SMALL_H, 14, RGB(36, 112, 204), .75f);
+        frame(RAIL_X, y, RAIL_W, SMALL_H, 14, CYAN, .6f + .4f * pulse);
     }
     text_center(on ? &font_bold : &font_body, RAIL_X + RAIL_W / 2, y + 36, what, on ? WHITE : SOFT, 1);
 }
@@ -368,8 +381,8 @@ void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v)
         if (here) arrow(RAIL_X + RAIL_W - 20, y + TAB_H / 2, 1, 0, 6, CYAN, on ? 1 : .6f);
     }
     start_button(v, pulse);
-    small_button(START_Y + START_H + 14, "Restaurar o padrão", v->action == HZ_UI_RESET, pulse);
-    small_button(START_Y + START_H + 81, "Sair para o hbmenu", v->action == HZ_UI_QUIT, pulse);
+    small_button(RESET_Y, "Restaurar o padrão", v->action == HZ_UI_RESET, pulse);
+    small_button(QUIT_Y, "Sair para o hbmenu", v->action == HZ_UI_QUIT, pulse);
 
     text(&font_bold, MAIN_X + 34, TOP + 42, v->tabs[v->tab] ? v->tabs[v->tab] : "", CYAN, 1);
     box(MAIN_X + 34, TOP + 54, MAIN_W - 68, 2, 0, (paint){CYAN, RGB(70, 90, 200), .9f, 0, 0, 0});
@@ -386,7 +399,7 @@ void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v)
     x = key_sign(x, "A", "Confirmar");
     key_sign(x, "+", "Iniciar");
     if (v->left > 0) {
-        static const char *const stay = "Aperte qualquer botão para ficar aqui";
+        static const char *const stay = "Toque ou aperte um botão para ficar aqui";
         text(&font_small, W - 44 - text_width(&font_small, stay), FOOT_Y, stay, YELLOW, 1);
     }
 }

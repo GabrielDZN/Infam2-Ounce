@@ -6,6 +6,13 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
+## 0.1.0 (31/12/2026)
+- Primeiro grande avanço: acima de 30 fps nos trilhos com sombras completas, a 540p (medido na 0.0.19).
+- "Voltar ao menu inicial" no menu do jogo: reabre o port no menu, sem passar pelo hbmenu.
+- Toque na tela no menu inicial.
+- "2 núcleos" e as funções refeitas (todas) agora vêm ligados de fábrica.
+- A montagem normal já usa o treino: não é preciso treinar de novo a cada versão.
+
 ## 0.0.19 (31/12/2026)
 - O medidor e o menu do jogo voltam a aparecer: as letras novas passavam do espaço reservado (25 mil de 16 mil).
 - Letras simples de reserva, se o desenho novo for recusado.

@@ -22,6 +22,12 @@ typedef struct {
     unsigned ms;                    /* for the slow animations */
 } hz_ui_view;
 
+/* What a finger at x, y (of 1280x720) is on: a section, one of the `nrows` rows shown (side -1 / 1: the half of its value with
+ * that arrow, 0: its name) or one of HZ_UI_START... */
+enum { HZ_UI_HIT_NOTHING, HZ_UI_HIT_TAB, HZ_UI_HIT_ROW, HZ_UI_HIT_ACTION };
+typedef struct { int kind, index, side; } hz_ui_hit;
+hz_ui_hit hz_ui_find(int x, int y, int nrows);
+
 int  hz_ui_open(void);              /* paints the background; 0 = no memory */
 void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v);
 void hz_ui_close(void);

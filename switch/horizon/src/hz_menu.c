@@ -34,7 +34,7 @@ int inf2_movie_skip_ring(float *fill, float *alpha, int *glyph);   /* engine/lib
 
 enum { K_HEADER, K_INT, K_FLOAT, K_TOGGLE, K_CHOICE, K_ACTION };
 enum { OFF_NONE, OFF_AT_MIN, OFF_AT_MAX };
-enum { ACT_SAVE = 1, ACT_CLOSE, ACT_UNDO, ACT_REPORT, ACT_QUIT };
+enum { ACT_SAVE = 1, ACT_CLOSE, ACT_UNDO, ACT_REPORT, ACT_RESTART, ACT_QUIT };
 volatile int hz_report_request;   /* hz_entry.c's main loop: write a REPORT and a profile */
 
 typedef struct {
@@ -94,6 +94,7 @@ static const hz_menu_item s_items[] = {
     {"Desfazer tudo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta ao que era quando o jogo abriu", ACT_UNDO},
     {"Gravar log de 60 s", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou, jogando, segure ZL+ZR por 1,5 segundo", ACT_REPORT},
     {"Fechar", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou aperte B", ACT_CLOSE},
+    {"Voltar ao menu inicial", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Reabre o jogo no menu. Salve a partida antes", ACT_RESTART},
     {"Sair do jogo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta para o hbmenu. Salve a partida antes", ACT_QUIT},
 };
 enum { N_ITEMS = sizeof s_items / sizeof s_items[0] };
@@ -527,6 +528,11 @@ static void *menu_thread(void *unused)
                 else if (it->action == ACT_REPORT) {
                     if (hz_capture_start("menu", 1500)) { close_menu(); releasing = 1; release_by = now + 1500; continue; }
                     note("Já estou gravando um log");
+                }
+                else if (it->action == ACT_RESTART) {
+                    if (now >= s_quit_until) { note("Aperte A de novo para reabrir no menu inicial"); s_quit_until = s_note_until; }
+                    else if (hz_quit_restart()) { note("Voltando ao menu inicial..."); layout(); }
+                    else note("Aberto deste jeito, não dá para voltar");
                 }
                 else if (it->action == ACT_QUIT) {
                     if (now < s_quit_until) { note("Fechando..."); layout(); hz_quit_request(); }

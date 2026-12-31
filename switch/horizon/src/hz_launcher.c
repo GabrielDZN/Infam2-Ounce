@@ -45,8 +45,8 @@ static const choice c_cap[] = {{"30", "30"}, {"40", "40"}, {"60", "60"}, {"Sem l
 static const choice c_onoff[] = {{"Desligado", "0"}, {"Ligado", "1"}};
 static const choice c_rumble[] = {{"Desligada", "0"}, {"Fraca", "50"}, {"Normal", "100"}, {"Forte", "150"}};
 static const choice c_opt[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}};
-static const choice c_main[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}};
-static const choice c_draws[] = {{"1 núcleo (como antes)", "0"}, {"2 núcleos", "1"}};
+static const choice c_main[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (padrão)", "2"}};
+static const choice c_draws[] = {{"1 núcleo (como antes)", "0"}, {"2 núcleos (padrão)", "1"}};
 static const choice c_trim[] = {{"Desligado", "0"}, {"Ligado", "1"}};
 static const choice c_peds[] = {{"100%", NULL}, {"75%", "0.75"}, {"50%", "0.5"}, {"25%", "0.25"}};
 static const choice c_cars[] = {{"100%", NULL}, {"50%", "0.5"}, {"Sem carros", "0"}};
@@ -69,8 +69,8 @@ static const item s_items[] = {
     {"Vibração", "PS3_RUMBLE_STRENGTH", C(c_rumble), 2, "Força da vibração dos controles"},
     {"DESEMPENHO", NULL, NULL, 0, 0, NULL},
     {"Otimizações da 286", "HZ_OPT", C(c_opt), 1, "Comece por Seguras. Se mudar, feche e abra o jogo de novo"},
-    {"Funções refeitas (v0.7)", "HZ_MAIN", C(c_main), 0, "Alivia a tarefa principal"},
-    {"Tarefa dos desenhos", "HZ_DRAW_THREADS", C(c_draws), 0, "Passa parte do preparo da imagem para um núcleo parado"},
+    {"Funções refeitas (v0.7)", "HZ_MAIN", C(c_main), 2, "Alivia a tarefa principal"},
+    {"Tarefa dos desenhos", "HZ_DRAW_THREADS", C(c_draws), 1, "Passa parte do preparo da imagem para um núcleo mais livre"},
     {"Corte de triângulos", "PS3RECOMP_MESH_TRIM", C(c_trim), 0, "Ligado quebra o rosto do Cole ao longe"},
     {"Pedestres", "HZ_PED_DENSITY", C(c_peds), 0, "Menos gente na rua, mais fps"},
     {"Trânsito", "HZ_TRAFFIC", C(c_cars), 0, "Menos carros, mais fps"},
@@ -123,19 +123,23 @@ int hz_launcher_env_write(const char *path, const hz_pair *p, int n)
     return rename(tmp, path) == 0;
 }
 
+static int s_first_start = -1;   /* the file had no HZ_MAIN line: made by a build before that row */
 void hz_launcher_early(void)
 {
     const char *e = getenv("HZ_OPT");
     const int level = e && *e ? atoi(e) : 1;
     if (level >= 1) for (size_t i = 0; i < sizeof s_opt_safe / sizeof s_opt_safe[0]; ++i) setenv(s_opt_safe[i].key, s_opt_safe[i].value, 0);
     if (level >= 2) for (size_t i = 0; i < sizeof s_opt_all / sizeof s_opt_all[0]; ++i) setenv(s_opt_all[i].key, s_opt_all[i].value, 0);
-    /* HZ_DRAW_THREADS: 1 = the driver's recording on a second thread. The backend's draw work there too (PS3RECOMP_VK_BT=1) turns
-     * the GPU skinning off and the RSX thread skins every character itself: 11.7 fps, 54% of the thread in eg_vertex (0.0.17 on
-     * the console), so it is not offered; a file that still says 2 gets 1. The present stays on the RSX thread: the meter's GPU time, LSFG and the exit are made for that. */
     /* HZ_MAIN=1c and 2c run every rewritten function twice, to compare: far too slow to play, so the menu no longer has them
      * and a file that still does gets the plain level. HZ_MAIN_CHECK=1 keeps the check. */
     const char *m = getenv("HZ_MAIN");
+    if (s_first_start < 0) s_first_start = !m;
+    if (!m) { setenv("HZ_MAIN", "2", 1); m = "2"; }   /* all of them: 22 minutes with the check on, 0.0.18 on the console */
     if (m && m[0] && m[1] == 'c' && !getenv("HZ_MAIN_CHECK")) setenv("HZ_MAIN", (char[2]){m[0], 0}, 1);
+    /* HZ_DRAW_THREADS: 1 = the driver's recording on a second thread. The backend's draw work there too (PS3RECOMP_VK_BT=1) turns
+     * the GPU skinning off and the RSX thread skins every character itself: 11.7 fps, 54% of the thread in eg_vertex (0.0.17 on
+     * the console), so it is not offered; a file that still says 2 gets 1. The present stays on the RSX thread: the meter's GPU time, LSFG and the exit are made for that. */
+    setenv("HZ_DRAW_THREADS", "1", 0);   /* 39 fps against 37 in an average scene, 33 against 29 in a heavy one (0.0.19) */
     const char *d = getenv("HZ_DRAW_THREADS");
     if (d && *d) {
         const int draws = atoi(d);
@@ -170,7 +174,7 @@ static int same(const char *a, const char *b)
 }
 static void load(void)
 {
-    const int first = !getenv("HZ_MAIN");   /* the first start of a build with that row: the triangle cut goes to its new default */
+    const int first = s_first_start > 0;   /* the triangle cut goes to its new default */
     for (int i = 0; i < N; ++i) {
         const item *it = &s_items[i];
         const char *v = it->key ? getenv(it->key) : NULL;
@@ -217,6 +221,35 @@ static void draw_text(int sel, int left, const char *note)
     if (left > 0) out("   O jogo comeca sozinho em %d s. Aperte qualquer botao para ficar aqui.\x1b[K\n", left);
     else out("\x1b[K\n");
 }
+/* ---- the touch screen ---- */
+/* 1280x720, like the picture. The range belongs to the game hbmenu took the place of (a Switch 2 one may have asked for
+ * 1920x1080), so it is asked for here; when the system refuses, a finger past 1280x720 gives the larger one away. */
+static int s_touch_big;
+static void touch_open(void)
+{
+    const u64 user = appletGetAppletResourceUserId();
+    const struct { s32 w, h; u64 user; } range = {HZ_UI_W, HZ_UI_H, user};
+    const Result size = serviceDispatchIn(hidGetServiceSession(), 1004, range, .in_send_pid = true);   /* SetTouchScreenOutputRanges */
+    const Result on = serviceDispatchIn(hidGetServiceSession(), 11, user, .in_send_pid = true);   /* hidInitializeTouchScreen, which aborts when refused */
+    s_touch_big = 0;
+    fprintf(stderr, "[launcher] touch screen: range 0x%x, on 0x%x\n", (unsigned)size, (unsigned)on);
+}
+static int finger_at(int *x, int *y)   /* 1 = one is down, there; else x and y stay */
+{
+    HidTouchScreenState t = {0};
+    if (!hidGetTouchScreenStates(&t, 1) || t.count < 1) return 0;
+    *x = (int)t.touches[0].x; *y = (int)t.touches[0].y;
+    if (*x >= HZ_UI_W || *y >= HZ_UI_H) s_touch_big = 1;
+    if (s_touch_big) { *x = *x * 2 / 3; *y = *y * 2 / 3; }
+    return 1;
+}
+static int s_head, s_shown_rows;   /* the rows on the screen: the first one's place in s_items, and how many */
+static int first_of(int tab)       /* the first row of a section */
+{
+    for (int i = 0; i < N; ++i) if (!s_items[i].key && !tab--) return i + 1 < N ? i + 1 : i;
+    return ROW_START;
+}
+
 /* The same, drawn: one section at a time, the one the cursor is in or was in last. 0 = the screen cannot be drawn on. */
 static int draw_picture(int sel, int left, float left_part, const char *note, unsigned ms)
 {
@@ -239,20 +272,24 @@ static int draw_picture(int sel, int left, float left_part, const char *note, un
         if (i == sel) v.row = v.nrows;
         v.rows[v.nrows++] = (hz_ui_row){s_items[i].label, value_of(i), s_items[i].count, s_pick[i]};
     }
+    s_head = head; s_shown_rows = v.nrows;
     hz_ui_draw(pixels, stride, &v);
     return 1;
 }
 
-int hz_launcher_run(void)
+int hz_launcher_run(int wait)
 {
     const char *e = getenv("HZ_LAUNCHER");
-    if (e && !strcmp(e, "0")) return 1;
+    if (!wait && e && !strcmp(e, "0")) return 1;
     int picture = !(e && !strcmp(e, "text")) && hz_ui_open();
     e = getenv("HZ_LAUNCHER_SECONDS");
-    int seconds = e && *e ? atoi(e) : 10;
+    int seconds = wait ? 0 : e && *e ? atoi(e) : 10;
     PadState pad;
     padInitializeAny(&pad);
     load();
+    if (picture) touch_open();
+    int tx = 0, ty = 0, finger_was = 0, first_touch = 1;
+    hz_ui_hit on = {0};   /* what the finger came down on */
     int sel = ROW_START, touched = seconds <= 0, start = 0, armed = 0, quit = 0, left_was = -1;
     const char *note = NULL;
     const u64 begin = armGetSystemTick(), freq = armGetSystemTickFreq();
@@ -263,16 +300,36 @@ int hz_launcher_run(void)
         padUpdate(&pad);
         u64 pressed = padGetButtonsDown(&pad);
         const u64 held = padGetButtons(&pad), now = armGetSystemTick();
-        if (!armed) { armed = !held; pressed = 0; }   /* the button that launched the port is let go first */
+        const int finger = picture && finger_at(&tx, &ty);
+        int tap = 0, step_by = 0;   /* tap: A, by finger */
+        if (!armed) { armed = !held && !finger; pressed = 0; }   /* the button (or finger) that launched the port is let go first */
+        else if (finger != finger_was) {   /* down: chooses what is under it; up, still there: does it */
+            const hz_ui_hit at = hz_ui_find(tx, ty, s_shown_rows);
+            finger_was = finger;
+            touched = 1;
+            if (finger) {
+                if (first_touch) { first_touch = 0; fprintf(stderr, "[launcher] first touch at %d, %d%s\n", tx, ty, s_touch_big ? " (from 1920x1080)" : ""); }
+                on = at; note = NULL;
+                if (at.kind == HZ_UI_HIT_TAB) sel = first_of(at.index);
+                else if (at.kind == HZ_UI_HIT_ROW) sel = s_head + at.index;
+                else if (at.kind == HZ_UI_HIT_ACTION) sel = N + at.index;
+            } else if (at.kind == on.kind && at.index == on.index && at.side == on.side) {
+                if (at.kind == HZ_UI_HIT_ROW) step_by = at.side;
+                else if (at.kind == HZ_UI_HIT_ACTION) tap = 1;
+            }
+            left_was = -1;   /* drawn at once */
+        }
         if (pressed) { touched = 1; note = NULL; repeat_at = now + freq * 2 / 5; }
         else if (armed && (held & (up | down | l | r)) && now >= repeat_at) { pressed = held & (up | down | l | r); repeat_at = now + freq / 10; }
         if (pressed & (up | down)) {
             const int step = pressed & up ? ROWS - 1 : 1;
             do sel = (sel + step) % ROWS; while (sel < N && !s_items[sel].key);
         }
-        if (sel < N && (pressed & (l | r | HidNpadButton_A))) {
+        if (tap) pressed |= HidNpadButton_A;
+        if (pressed & (l | r | HidNpadButton_A)) step_by = pressed & l ? -1 : 1;
+        if (sel < N && step_by) {
             const int n = s_items[sel].count;
-            s_pick[sel] = s_pick[sel] < 0 ? s_items[sel].def : (s_pick[sel] + (pressed & l ? n - 1 : 1)) % n;
+            s_pick[sel] = s_pick[sel] < 0 ? s_items[sel].def : (s_pick[sel] + n + step_by) % n;
         } else if (sel == ROW_RESET && (pressed & HidNpadButton_A)) {
             for (int i = 0; i < N; ++i) s_pick[i] = s_items[i].def;
             note = "Tudo no padrão. Escolha INICIAR para gravar.";
