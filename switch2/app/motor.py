@@ -38,7 +38,10 @@ class Stopped(Exception):
 
 
 def python():
-    """the command that runs a script of the port: this very program when it is an .exe (infam2.py takes -I)"""
+    """the command that runs a script of the port: as an .exe, its twin with a console (infam2.spec), which takes -I"""
+    if FROZEN:
+        tools = os.path.join(ROOT, "infam2-tools" + (".exe" if os.name == "nt" else ""))
+        return [tools if os.path.isfile(tools) else sys.executable, "-I"]
     return [sys.executable, "-I"]
 
 

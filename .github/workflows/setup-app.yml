@@ -1,0 +1,40 @@
+# The setup app as a Windows program, and the zip people download: this repository's files plus the app. Nothing of the game
+# is in it, and the port itself is never built here: that happens on the player's PC, from the player's copy.
+name: Setup app
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install pyinstaller==6.22.3 pycryptodome
+      - run: pyinstaller --noconfirm switch2/app/infam2.spec
+      - name: The tools run inside the app
+        shell: bash
+        run: |
+          git archive --prefix=Infam2-Ounce/ --format=tar HEAD | tar -x
+          cp -r dist/Infam2-Ounce/* Infam2-Ounce/
+          ./Infam2-Ounce/infam2-tools.exe -I Infam2-Ounce/tools/ps3tool.py --help | head -5
+          ./Infam2-Ounce/infam2-tools.exe -I Infam2-Ounce/switch2/tools/prepare.py --source . --check | tee out.txt || true
+          grep -q "error: no game in this folder" out.txt
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path Infam2-Ounce -DestinationPath Infam2-Ounce-Setup.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Infam2-Ounce-Setup
+          path: Infam2-Ounce-Setup.zip
+      - name: Draft release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: gh release create "$GITHUB_REF_NAME" Infam2-Ounce-Setup.zip --draft --prerelease --title "$GITHUB_REF_NAME" --generate-notes
