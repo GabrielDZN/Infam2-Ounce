@@ -1,206 +1,266 @@
-<p align="center"><img src="docs/switch2/banner.jpg" alt="inFAMOUS 2 for Nintendo Switch 2" width="100%"></p>
-
 <div align="center">
 
-# inFAMOUS 2 for Nintendo Switch 2
+![Infam2-Ounce: inFAMOUS 2, rebuilt to run natively on Switch 2](docs/banner.jpg)
 
-**Your own PS3 copy of inFAMOUS 2, recompiled into a native Switch 2 homebrew program.** No emulator on the console.
+# Infam2-Ounce: inFAMOUS 2 on Nintendo Switch 2
 
-[![Switch 2: kaiHEN homebrew](https://img.shields.io/badge/Switch%202-kaiHEN%20homebrew%20(.nro)-E60012?logo=nintendoswitch&logoColor=white)](#play)
-[![Handheld: 23-30 fps](https://img.shields.io/badge/handheld-23--30%20fps-1baf7a)](#status)
-[![Renderer: Vulkan](https://img.shields.io/badge/renderer-Vulkan%20(OunceVK)-AC162C?logo=vulkan&logoColor=white)](#how-it-works)
+**Your own PS3 copy of inFAMOUS 2, rebuilt as a native Switch 2 homebrew program.**<br>
+No emulator on the console. Three picture modes, a settings menu inside the game, and an app that builds it all for you.
+
+[![Beta](https://img.shields.io/badge/status-beta-f2b200)](#where-it-stands)
+[![Switch 2 with kaiHEN](https://img.shields.io/badge/Switch%202-kaiHEN%20homebrew-E60012?logo=nintendoswitch&logoColor=white)](#what-you-need)
+[![Handheld: 41 to 48 fps](https://img.shields.io/badge/handheld%20720p-41%20to%2048%20fps-1baf7a)](#how-fast-it-runs)
+[![Renderer: Vulkan](https://img.shields.io/badge/renderer-Vulkan%20(OunceVK)-AC162C?logo=vulkan&logoColor=white)](docs/BUILDING.md#how-it-works)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2a78d6)](LICENSE)
+
+**[Leia em português](LEIA-ME.md)**
+
+<a href="../../releases/latest"><img alt="Download the app for Windows" src="https://img.shields.io/badge/Download-app%20for%20Windows-f2b200?style=for-the-badge&logo=windows&logoColor=black" height="48"></a>
 
 </div>
 
-The game's PowerPC code is translated to C ahead of time and compiled for the Switch 2's ARM cores, and its RSX
-graphics are drawn with Vulkan through the console's own GPU driver (OunceVK). It runs as a homebrew program under
-[kaiHEN](https://github.com/ouncebrew/kaihen), with an in-game settings menu, and an optional profile-guided
-optimisation step that makes it about 6% faster.
+![New Marais on the Switch 2](docs/shots/hero.jpg)
 
-This is a fork of [4evry1/infamous2-port-NX](https://github.com/4evry1/infamous2-port-NX) (the Switch 1 port), which
-is a fork of [SamiEnazi/infamous2-port](https://github.com/SamiEnazi/infamous2-port) (the PC port). For the PC or
-Switch 1 versions, go to those repositories.
+> **Nothing of the game is in here, and there is no ready-made `.nro`.** You build the program on your PC, from your own copy of the game.
+> What comes out holds the game, so it is yours alone: please don't share it. [Why?](#faq)
 
-> **Nothing of the game is in this repository, and there are no ready-made downloads.** You build the program
-> yourself from your own copy of the game. Do not share what you build: the lifted code, the NROs, EBOOTs, logs and
-> PGO profiles are all made from the game.
+## See it run
 
-## Status
+All pictures come from a real Switch 2, taken in handheld mode. The number in the corner is the port's own overlay.
 
-Playable in handheld mode, which is how it was tested (mostly in the New Marais city); docked mode is untested. Measured
-on a Switch 2 in handheld mode with the settings this repository ships:
+| Performance | Balanced (test) | Quality (test) |
+|:-:|:-:|:-:|
+| ![A busy street in Performance](docs/shots/city-performance.jpg) | ![The same street in Balanced](docs/shots/city-balanced.jpg) | ![The same street in Quality](docs/shots/city-quality.jpg) |
 
-| Where | Base fps |
-|---|---|
-| Quieter streets and rooftops | 30 (the game's own cap) |
-| A busy New Marais street, standing still | about 23 without PGO, about 25 with a PGO build |
+| A fight | On the rails |
+|:-:|:-:|
+| ![Lightning in a fight](docs/shots/combat.jpg) | ![Riding the rails](docs/shots/rails.jpg) |
 
-The game is CPU-bound on Switch 2 in busy scenes: all six cores are busy and the GPU is idle for half of each
-frame, so resolution has little effect on the frame rate. Frame pacing in busy scenes is uneven.
+## What this version adds
 
-## Disc copies
+The port began as [Bryce4643's Switch 2 fork](https://github.com/Bryce4643/infamous2-port-NX), which ran the city at 23 to 30 fps. This is
+what came on top:
 
-This branch also builds from a **disc copy**, without RPCS3: BCUS98125 (USA), BCES01143, BCES01144, BCES01229,
-BCAS20181. The copy must be decrypted (a folder that holds `PS3_GAME`). In the steps below use
+- **More frames.** Work that sat on one processor core is now spread over several, 167 of the game's busiest functions were rewritten, and
+  the program is compiled with what it learned from a real play session.
+- **D mode.** The graphics chip runs at the speed Nintendo gives it in the dock, while you hold the console.
+  [What that means for your battery](#d-mode-and-your-console).
+- **Small things step aside.** Objects too small to notice are no longer drawn. In the heaviest spot we found, that took the game from
+  **24 to about 45 fps**. What stands close to Cole always stays.
+- **Three picture modes**, ready to pick in a start menu with rain, thunder and touch support.
+- **An overlay in three sizes:** frame rate only, or with frame time and play time, or everything down to each processor core.
+- **Disc copies work.** The fork needed the digital version and RPCS3. Now a disc copy is enough, and RPCS3 is not needed.
+- **Little comforts:** skip cutscenes by holding **+**, rumble as strong as you like, Switch 2 buttons in the game's hints, and a clean way
+  back to the homebrew menu.
+- **It keeps a diary.** Every session is written down on your card, second by second, so a problem can be found instead of guessed.
 
-```bash
-python switch2/tools/prepare_disc.py --game "<the folder that holds PS3_GAME>"     # instead of prepare_psn.py
-switch2/scripts/sdcard.sh <card root> --game "<the folder that holds PS3_GAME>"    # no --rpcs3
-```
+| The heaviest spot, every small object kept | The same spot, small objects hidden |
+|:-:|:-:|
+| ![Before](docs/shots/cull-off.jpg) | ![After](docs/shots/cull-on.jpg) |
 
-`prepare_disc.py` gets the 1.04 update and the three firmware modules from Sony's servers (about 440 MB) and checks
-them. For the Brazilian dub and text set `PS3_LANG=pt-br` in `env.txt`.
-**Not run on a console yet.**
+## The three modes
+
+| | Performance | Balanced (test) | Quality (test) |
+|---|:-:|:-:|:-:|
+| Drawn at | 720p | 1080p | 1080p |
+| Aims for | **up to 60 fps** | 40 fps | 30 fps |
+| Screen | 60 Hz | 120 Hz with VRR | 60 Hz |
+| Sun shadows | full | full | full, with soft edges |
+| Edges | FXAA | FXAA | SMAA |
+| Far detail | slightly reduced | slightly reduced | full |
+| Small objects | hidden | hidden | almost all kept |
+| People / traffic | 75% / 50% | 75% / 50% | 100% / 100% |
+| Best for | playing now | a sharper picture on the console's own screen | looking around |
+
+Performance is the default, and the one we play with. Balanced and Quality are **not tested yet** in their final form: try them, and
+[tell us](../../issues) what you see. In the menu's **Advanced** section you can change every setting yourself.
+
+## How fast it runs
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/fps-dark.svg">
+  <img alt="Handheld Switch 2. On the rails at 540p: 25.1 fps in 0.0.16, 40.6 in 0.0.19. In the heaviest spot at 720p: 24.3 fps, and 44.5 with small objects hidden" src="docs/fps-light.svg" width="760">
+</picture>
+
+Measured on one Switch 2 in handheld mode, with logs of about a minute:
+
+| Where | Picture | Version | Frames per second |
+|---|---|:-:|:-:|
+| Walking through New Marais | 720p, D mode | 0.1.3 | **41 to 48** |
+| The heaviest spot we found | 720p, D mode | 0.1.2 | 24, or **44 to 46** with small objects hidden |
+| Walking through the city | 1080p, D mode | 0.1.1 | 36 |
+| The heaviest spot | 1080p, D mode | 0.1.1 | 24 |
+| On the rails | 720p | 0.1.0 | 36 to 38 |
+| On the rails | 540p | 0.0.19 | 40.6 |
+
+**It does not hold 60 fps yet.** What stands in the way most of the time is the processor: the game's main task still fills about 90% of one
+core. Cutscenes run at 30 fps, as on the PS3. These are averages, and a crowded moment can drop below them.
+
+## Where it stands
+
+This is a **beta**. The game plays, saves, rumbles and quits cleanly. Known problems:
+
+- The picture can stay black at the start now and then. The newest version tries again by itself; if it stays black, close the game with
+  HOME and open it again. *(The fix is not confirmed on the console yet.)*
+- Small objects can pop into view in the distance.
+- Handheld is what we play. **In the dock it is not tested yet.**
+- Only the US disc has been played by us. See [which copies work](#what-you-need).
 
 ## What you need
 
+**To play**
+
 | | |
 |---|---|
-| Your copy of inFAMOUS 2 | The **US PSN copy (NPUA80638)**: the game folder, your license file (`.rap`) and [RPCS3](https://rpcs3.net) with the PS3 firmware installed (the build takes three system modules from it). Sony's 01.01-01.03 updates are downloaded from Sony's update server by the setup script. |
-| A PC | Windows with [Git for Windows](https://git-scm.com) (Git Bash) or Linux, with [Docker](https://www.docker.com) and about 60 GB free. Each lifted code unit takes several GB of RAM to compile, so give Docker as much memory as you can. |
-| A Switch 2 running kaiHEN | A microSD card with about 20 GB free and the homebrew menu. |
-| The ounce-devkit image | Built once from [ouncebrew/ounce-devkit](https://github.com/ouncebrew/ounce-devkit): devkitA64, libounce, OunceVK and libkaihen. |
+| A Switch 2 with [kaiHEN](https://github.com/ouncebrew/kaihen) | It must already run homebrew. This project does not help with that part. |
+| A microSD card | About 16 GB free. |
 
-## Build
+**To build it, once, on your PC**
 
-Clone this repository (`git clone https://github.com/Bryce4643/infamous2-port-NX`), then run every command in Git
-Bash (Windows) or a Linux shell from the checkout's root. Every compile step runs inside
-the build image, so the PC needs nothing but Docker, bash and Python 3.
+| | |
+|---|---|
+| Your copy of inFAMOUS 2 | A folder with `PS3_GAME`, an `.iso`, or a `.pkg`. An encrypted `.iso` needs its disc key (`.dkey` or `.ird`). |
+| A PC with Windows | Windows 10 or 11, 64-bit. |
+| Free space | 65 GB, on an NTFS drive. |
+| Memory | 8 GB at least, 16 GB or more is much better. |
+| [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Free for personal use. The app tells you if it is missing. |
+| An internet connection | For the build tools, and Sony's own update files. |
 
-```bash
-# 1. The build images (once).
-git clone https://github.com/ouncebrew/ounce-devkit && (cd ounce-devkit && docker build -t ounce-devkit .)
-docker build -t inf2-switch2 switch2/docker
+**Which copy?**
 
-# 2. Your game: Sony's updates, the decrypted 01.03 EBOOT and three firmware modules (once).
-python switch2/tools/prepare_psn.py --game <your NPUA80638 folder> --rap <your .rap file> --rpcs3 <RPCS3's folder>
+| Copy | |
+|---|---|
+| BCUS98125 (USA disc) | ✅ Played on the console by us |
+| BCES01143, BCES01144 (Europe), BCES01229 (Turkey), BCAS20181 (Asia) | Should work: the same game code. **Not tested yet** |
+| NPUA80638 (USA, digital) | The fork this port started from was made with it. Not tested by us yet. Needs your `.rap` license |
+| NPEA00318 (Europe, digital) | Should work. **Not tested yet.** Needs your `.rap` license |
 
-# 3. Sources, glslang, the translated game (15-60 min), every object (hours) and the NROs (minutes).
-switch2/build.sh all
-```
+## Install in 3 steps
 
-`switch2/build.sh all` runs the steps `deps glslang lift compile link`; you can run them one at a time too
-(`switch2/build.sh compile`, and so on). `JOBS=<n>` sets how many compile jobs run at once (default 3; lower it if
-Docker runs out of memory). The NROs land in `work/out-switch2/`:
+![The app](docs/shots/app.jpg)
 
-- `Infamous2Recomp.nro`, shown as **inFAMOUS 2 port**: writes live logs to the card.
-- `Infamous2Recomp-quiet.nro`, shown as **inFAMOUS 2 port (no logs)**: the same program for ordinary play.
+1. Download the app from the [latest release](../../releases/latest), unpack the whole zip into a folder of its own, and start
+   **Infam2-Ounce Setup**. Windows may ask first, because the program is new and not signed: click *More info*, then *Run anyway*.
+2. **Choose your game**, then **choose your microSD card** (or any folder, to copy it over yourself). You can leave the update field empty:
+   the app gets the update from Sony's own server.
+3. Press **Start** and wait. The first time takes about 30 to 60 minutes on a PC with 4 cores, plus the downloads. Later versions take a few
+   minutes, because the translated game is kept.
 
-## Put it on the SD card
+If it stops, it says why, and it goes on from there the next time. Your copy of the game is only read, never changed.
 
-With the card in your PC's reader (or any folder you then copy to the card's root):
+Linux, or no app? [docs/BUILDING.md](docs/BUILDING.md) has every step by hand.
 
-```bash
-switch2/scripts/sdcard.sh <card root, e.g. F:> --game <your NPUA80638 folder> --rpcs3 <RPCS3's folder>
-```
+## Playing
 
-This puts the NROs straight into the card's `switch/` folder and creates `switch/infamous2-port/` with your EBOOT,
-`env.txt` (the settings), `logs/` and the game data (about 18 GB). The program always finds that folder by its
-fixed path, so the NROs work from `switch/` or from a folder inside it. It never deletes or overwrites game data already there. After a new build, update only the
-program with `switch2/scripts/sdcard.sh <card root> --program-only`, or copy the NRO over FTP.
+1. On the console, open any game while you **hold R**. The homebrew menu comes up with all of the memory, and the port needs it.
+2. Pick **inFAMOUS 2 port**. The start menu opens; press **+** to play.
 
-## Play
-
-1. Launch any game while **holding R** to open the homebrew menu in full-memory mode (the port needs the memory).
-2. Choose **inFAMOUS 2 port (no logs)**.
+![The start menu](docs/shots/start-menu.jpg)
 
 | Buttons | |
 |---|---|
-| **L + R + ZL + ZR** (hold) | The settings menu: FPS cap, FPS counter, detail, edge smoothing, frame generation and CPU tuning. Up/Down to move, A to toggle or to edit a value (then Up/Down by one step, Left/Right by bigger steps, A or B when done), Left/Right to change a value directly, B to close. **Save to env.txt** keeps the current settings for the next launch. The game ignores the pad while the menu is open. |
-| **FPS cap** | Press A on it, then Up/Down for ±1 fps (0 = no cap; the game's own cap is 30). |
+| **L + R + ZL + ZR**, or **+** and **−** together | The menu inside the game: picture, world detail, effects, overlay. Changes show at once. |
+| **+**, held for a second | Skips a cutscene. |
 
-Every setting is also a line in `switch/infamous2-port/env.txt`, read at start-up. The file explains each line;
-[`switch2/env-switch2.txt`](switch2/env-switch2.txt) holds the Switch 2 additions and the settings the build was tuned with.
+![The menu inside the game](docs/shots/game-menu.jpg)
 
-Useful ones:
+The menus follow the console's language: English, Portuguese, Russian, Simplified Chinese and French. *(New, not tested on the console yet.)*
+To leave, use **Quit game** in that menu, or HOME. Your saves are in `switch/infamous2-port/game` on the card, and an update leaves them alone.
 
-| Setting | |
+### D mode and your console
+
+In handheld, the console holds its graphics chip at 561 MHz. In the dock it runs at 1007 MHz. D mode uses the dock's speed in your hands.
+**Nothing goes above what Nintendo uses in the dock**, but in handheld that is still not how the console was meant to run:
+
+- It uses more battery. How much is **not measured properly yet**.
+- It switches itself off when the battery is falling and under 20%, or when the console reaches 80 °C. It comes back when things are fine.
+- The speed goes back to normal when you quit the game.
+
+It is on by default, because the game needs it. **You use it at your own risk**, and the same goes for running homebrew at all: a modified
+console can be banned from online play, and an exploit can go wrong.
+
+## Something went wrong?
+
+The port keeps a diary of every session, in `switch/infamous2-port/logs` on the card. No names, accounts or serial numbers go in.
+
+| File | |
 |---|---|
-| `HZ_DETAIL_STEP=3` | The game's own detail ladder as a floor: smaller LOD radius, two shadow cascades, full draw distance. 0 = full detail (slower). |
-| `HZ_DETAIL_LOD=<0.1..1>` | Scales the distance at which objects get detailed. Lower is faster but brings pop-in close. Unset = full. |
-| `HZ_DETAIL_SHADOWS=<0..4>` | Sun-shadow cascades as a ceiling. |
-| `PS3RECOMP_AA=off\|fxaa\|smaa` | Edge smoothing. |
-| `HZ2_CPU_MHZ=1702` | Asks for the CPU's boost clock. Do not raise the GPU or memory clock in handheld: the firmware then halves the CPU. |
+| `partida-….tsv` | Every second: frame rate, cores, graphics chip, memory, temperature, battery, and where Cole stood. |
+| `resumo-….txt` | The same in words, every five minutes. |
+| `queda-….txt` | What was left after a session that did not end the normal way. |
 
-## Faster build with profile-guided optimisation (optional, +6%)
+- **In the app:** choose the card and press the logs button. You get one `.zip` with a readable report, and names and folders of your PC are
+  taken out.
+- **On the console:** after a crash, the next start tells you, and shows a code to scan with your phone. It opens a report that is already
+  filled in. Nothing is sent by itself. *(New, not tested on the console yet.)*
 
-A PGO build lets the compiler lay out the code by how the game actually runs on the console. On the busy street it
-raised the base frame rate from 23.4 to 24.9 fps (frame time p50 42.6 to 40.1 ms). The profile is made from the
-game, so it is not in this repository: you train your own, which takes one extra build and about half an hour of
-play.
+Then open an [issue](../../issues/new/choose) and drop the `.zip` in. That is the best help you can give.
 
-```bash
-# 1. The training build: counts how often each piece of code runs. It is slower than a normal build; that is expected.
-SWITCH2_PGO=gen switch2/build.sh compile && SWITCH2_PGO=gen switch2/build.sh link
-#    -> work/out-switch2/Infamous2Recomp-pgo.nro, shown as "inFAMOUS 2 port (PGO training)"
-```
+## FAQ
 
-2. Copy `Infamous2Recomp-pgo.nro` into the card's `switch/` folder, next to the other NROs.
-3. Launch **inFAMOUS 2 port (PGO training)** and play for 20 to 30 minutes in the places that are slow: the busy
-   city, fights, climbing, powers. The counters are written to `switch/infamous2-port/logs/pgo.profraw` every 60
-   seconds, so the last minute before you quit may be missing. That is fine.
-4. Copy `logs/pgo.profraw` from the card to `work/pgo/` in the checkout (several training sessions can be merged:
-   give them different names), then merge them into one profile:
+**Why is there no ready-made `.nro`?**<br>
+An emulator has no game inside; this does. The `.nro` is the game's own program, translated for the Switch 2. Sharing it would be sharing the
+game. So everybody builds their own, and nobody should pass theirs on.
 
-```bash
-switch2/build.sh shell
-/opt/llvm/bin/llvm-profdata merge -o work/pgo/inf2.profdata work/pgo/*.profraw
-exit
-```
+**Is this an emulator?**<br>
+No. The game's PS3 code is translated to C on your PC and compiled for the console's processor. Its graphics are drawn with Vulkan.
 
-5. The optimised build (a full compile again; the training and optimised builds have build trees of their own, so
-   the normal one is kept):
+**Will I get 60 fps?**<br>
+Not steadily, not yet. Performance aims for it and averages 41 to 48 in the city. [Here are the real numbers](#how-fast-it-runs).
 
-```bash
-SWITCH2_PGO=use:/src/work/pgo/inf2.profdata switch2/build.sh compile
-SWITCH2_PGO=use:/src/work/pgo/inf2.profdata switch2/build.sh link
-```
+**Where do I get the game?**<br>
+From your own disc or your own purchase. RPCS3's guide shows [how to copy a disc](https://rpcs3.net/quickstart#dumping_drives). Please don't
+ask for copies here.
 
-It makes the usual `Infamous2Recomp.nro` and `-quiet.nro`; copy them to the card. A few lifted code units make
-clang crash when the profile is applied. `compile.sh` rebuilds those few without the profile and marks them
-`PGO-FALLBACK` in the build log. Retrain after you change the code, or the profile goes stale.
+**Is the game's update needed?**<br>
+Yes, but the app downloads it from Sony by itself. If you have it already, you can point the app at it.
 
-## Frame generation (optional)
+**Which languages does the game speak?**<br>
+The ones on your copy. You pick the voices and the subtitles separately, in the start menu.
 
-The port can add interpolated frames with [lsfg-vk](https://lsfg-vk.dev) and the shaders from your own copy of
-Lossless Scaling's `Lossless.dll`. It raises the frame count, not responsiveness, and in this game it shows artifacts
-around the HUD, the crosshair and explosions. It is off by default.
+**Does it work on the first Switch?**<br>
+Not this one. For that, see [4evry1's port](https://github.com/4evry1/infamous2-port-NX). For the PC, see
+[SamiEnazi's](https://github.com/SamiEnazi/infamous2-port).
 
-1. Build the backend: `git clone https://git.lsfg-vk.dev/lsfg-vk-archive work/lsfg-vk`, then
-   `git -C work/lsfg-vk checkout v2.0.0-dev && git -C work/lsfg-vk apply ../../switch2/lsfg/lsfg-vk-switch.patch`, then `switch2/build.sh lsfg`.
-2. Run `switch2/build.sh link` again. The NROs are now `Infamous2Recomp-fg.nro` and `-fg-quiet.nro`, shown as
-   **inFAMOUS 2 port (frame gen)**.
-3. Put your own `Lossless.dll` at `switch/infamous2-port/lsfg/Lossless.dll` on the card, and turn frame generation
-   on in the settings menu (or `PS3RECOMP_LSFG=1` in `env.txt`).
+**How do I update?**<br>
+Unpack the new version over the old folder, start the app and press Start. Saves and settings stay.
 
-lsfg-vk is GPL-3.0, so a build that links it is GPL-3.0 too. Keep it to yourself, and never share `Lossless.dll`.
+**How do I remove it?**<br>
+Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the card, and the app's folder from the PC. Copy your saves out first.
 
-## Testing over FTP
+## Roadmap
 
-With an FTP server running on the console, `switch2/tools/live.sh <console ip:port>` reads the live logs and sends
-settings while you play: `status`, `tail [N] [log]`, `cmd 'KEY=VALUE'` (applied in the game within a second),
-`mark 'TEXT'` and `ls`. `playlog.tsv` in `logs/` records fps, frame-time percentiles and draw counts every second.
+**Done**
+- [x] Disc copies, without RPCS3
+- [x] Drawing work spread over several cores, and 167 rewritten functions
+- [x] 1080p output with FSR 1
+- [x] D mode in handheld
+- [x] Hiding small far objects, and people far away thinking less often
+- [x] Start menu, in-game menu, cutscene skip, rumble, clean exit
 
-## How it works
+**Being tested now**
+- [ ] Menu in five languages, overlay sizes, session diary, crash report
+- [ ] Balanced (40 fps at 120 Hz with VRR) and Quality
+- [ ] Fix for the black screen at the start
+- [ ] Battery life with D mode, and time left in the overlay
 
-| Part | |
-|---|---|
-| `engine/`, `base/`, `natives/` | The ps3recomp engine and the PC port's game code and native SPU jobs, shared with the PC and Switch 1 builds. |
-| `switch/horizon/` | The Horizon layer from the Switch 1 build: threads, TLS, audio, input, window, logs, the sampling profiler. |
-| `switch2/horizon2/` | The kaiHEN layer: the guest's 4 GB window carved from the heap (kaiHEN refuses the process-memory calls the Switch 1 build used), a second malloc arena, live logs, the CPU clock (`hz2_clocks.c`). |
-| `switch/horizon/src/hz_menu.c` | The in-game settings menu (input thread, live apply, save to env.txt); drawn by `engine/libs/video/vk_switch_fps.inc`. |
-| `switch/horizon/src/hz_tls.c` | The sampling profiler also walks call chains (`HZPROF2`). |
-| `switch2/scripts/` | The container build: `deps`, `glslang`, `lift`, `compile` (with PGO modes), `link` (libounce, OunceVK), `lsfg`, `pgo_rt.sh` (compiler-rt's profile runtime for the console), `sdcard.sh`. |
-| `switch2/probe/` | A hardware probe NRO (`switch2/build.sh probe`) that reports what kaiHEN allows. |
+**Planned**
+- [ ] A steadier frame rate, closer to 60: less work for the game's main task
+- [ ] FSR 2, then FSR 3.1, for a sharp 1080p that costs less
+- [ ] Objects that come into view more softly
+- [ ] Lighter loading
+- [ ] A dock profile, starting at 1440p
+- [ ] A list of mods with an on/off switch
+- [ ] HD Rumble that feels like a Switch 2 game
 
-The game threads are spread over all six cores, the decals read their G-buffer targets in place (GPU 65 to 38 ms a
-frame in the city), and the Edge Geometry culling runs on the SPU threads as on the PS3.
+**Not possible:** DLSS. NVIDIA's official version needs a part that exists only in its PC driver, so it does not start in homebrew.
 
 ## Credits
 
 This port stands on other people's work:
 
+- **[Bryce4643/infamous2-port-NX](https://github.com/Bryce4643/infamous2-port-NX)**: the first Switch 2 port, which this one started from: the
+  kaiHEN layer, the memory window, the container build, the in-game menu (MIT).
 - **[SamiEnazi/infamous2-port](https://github.com/SamiEnazi/infamous2-port)**: the native PC port of inFAMOUS 2
   and its maintained ps3recomp engine (`engine/`), which this whole build is made from (MIT).
 - **[4evry1/infamous2-port-NX](https://github.com/4evry1/infamous2-port-NX)**: the Switch 1 port, whose Horizon
@@ -218,14 +278,20 @@ This port stands on other people's work:
 - **bungholio** and [ArtemisPS3](https://github.com/bucanero/ArtemisPS3), **L_**, **tiffsomniac** and **Yahfz**:
   the cheat codes, patches and mod format behind the engine's cheats, mods and culling options (see
   `cheats/NOTES.md`).
-- **[RPCS3](https://github.com/RPCS3/rpcs3)** and its team: it decrypts the game and firmware, and its research
+- **[RPCS3](https://github.com/RPCS3/rpcs3)** and its team: their research
   taught much of what the port knows about the PS3. No RPCS3 code is included (RPCS3 is GPL).
 - [devkitPro](https://devkitpro.org), [LLVM](https://llvm.org), [SIMDe](https://github.com/simd-everywhere/simde)
   (MIT), [glslang](https://github.com/KhronosGroup/glslang), [SDL2](https://libsdl.org) headers, SMAA, AMD
   FidelityFX FSR 1 / CAS, NVIDIA FXAA 3.11 and the other libraries in `engine/third_party/`, each under its own
   license.
+- Fonts: the menus' letters are cut from fonts under the [SIL Open Font License 1.1](https://openfontlicense.org), named in
+  `switch/horizon/src/hz_ui_font.inc`.
 
-The Switch 2 work is by Bryce4643, written with [Claude Code](https://claude.com/claude-code).
+The first Switch 2 work is by Bryce4643, written with [Claude Code](https://claude.com/claude-code).
+
+Infam2-Ounce is made by [GabrielDZN](https://github.com/GabrielDZN): the disc support, D mode, the picture modes, the menus, the overlay, the
+diary, the app and the console tests. Its code is
+written with [Claude](https://claude.com/claude-code), too.
 
 ## Legal
 

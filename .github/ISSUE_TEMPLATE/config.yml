@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Install guide and FAQ (English)
+    url: https://github.com/GabrielDZN/Infam2-Ounce#install-in-3-steps
+    about: What you need, the steps, and the answers to common questions.
+  - name: Guia de instalação e perguntas (Português)
+    url: https://github.com/GabrielDZN/Infam2-Ounce/blob/main/LEIA-ME.md#instale-em-3-passos
+    about: O que você precisa, os passos e as dúvidas mais comuns.
