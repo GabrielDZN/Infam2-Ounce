@@ -137,7 +137,7 @@ Isto é uma **beta**. O jogo roda, salva, vibra e fecha direito. Problemas conhe
 
 ## Instale em 3 passos
 
-![O aplicativo](docs/shots/app.jpg)
+![O aplicativo](docs/shots/app-pt.jpg)
 
 1. Baixe o aplicativo na [versão mais recente](../../releases/latest), extraia o zip inteiro em uma pasta só dele e abra o
    **Infam2-Ounce Setup**. O Windows pode perguntar antes, porque o programa é novo e não tem assinatura: clique em *Mais informações* e em
