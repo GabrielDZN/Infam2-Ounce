@@ -90,8 +90,11 @@ Measured on one Switch 2 in handheld mode, with logs of about a minute:
 | The heaviest spot we found | 720p, D mode | 0.1.2 | 24, or **44 to 46** with small objects hidden |
 | Walking through the city | 1080p, D mode | 0.1.1 | 36 |
 | The heaviest spot | 1080p, D mode | 0.1.1 | 24 |
+| Around the city, small objects hidden | 720p | 0.1.2 | 41 |
 | On the rails | 720p | 0.1.0 | 36 to 38 |
 | On the rails | 540p | 0.0.19 | 40.6 |
+
+**All the D mode numbers were taken with a power cable plugged in.** On the battery alone it is still to be measured.
 
 **It does not hold 60 fps yet.** What stands in the way most of the time is the processor: the game's main task still fills about 90% of one
 core. Cutscenes run at 30 fps, as on the PS3. These are averages, and a crowded moment can drop below them.

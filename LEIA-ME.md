@@ -90,8 +90,11 @@ Medido em um Switch 2 no portátil, com registros de cerca de um minuto:
 | O lugar mais pesado que achamos | 720p, modo D | 0.1.2 | 24, ou **44 a 46** escondendo objetos pequenos |
 | Andando pela cidade | 1080p, modo D | 0.1.1 | 36 |
 | O lugar mais pesado | 1080p, modo D | 0.1.1 | 24 |
+| Pela cidade, escondendo objetos pequenos | 720p | 0.1.2 | 41 |
 | Nos trilhos | 720p | 0.1.0 | 36 a 38 |
 | Nos trilhos | 540p | 0.0.19 | 40,6 |
+
+**Todos os números do modo D foram medidos com um cabo de energia ligado.** Só na bateria, ainda falta medir.
 
 **Ainda não segura 60 fps.** Quase sempre quem limita é o processador: a tarefa principal do jogo ocupa cerca de 90% de um núcleo. As
 cutscenes rodam a 30 fps, como no PS3. Os números são médias, e um momento cheio de gente pode ficar abaixo deles.
