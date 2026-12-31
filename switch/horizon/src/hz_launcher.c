@@ -62,6 +62,7 @@ static const choice c_cars[] = {{"100%", "1"}, {"50%", "0.5"}, {"Sem carros", "0
 static const choice c_detail[] = {{"Nenhuma (padrão)", "0"}, {"Leve", "2"}, {"Média", "3"}, {"Alta", "5"}, {"Muito alta", "8"}};
 static const choice c_shadow[] = {{"1 nível", "1"}, {"2 níveis", "2"}, {"Completas (padrão)", "-1"}};
 static const choice c_scale[] = {{"540p (teste)", "0.75"}, {"720p", "1.0"}, {"900p", "1.25"}, {"1080p", "1.5"}};
+static const choice c_nocable[] = {{"540p (padrão)", "1"}, {"A mesma", "0"}};
 static const choice c_output[] = {{"720p (padrão)", "720"}, {"1080p, com FSR (teste)", "1080"}};
 static const choice c_aa[] = {{"Desligada", "off"}, {"FXAA", "fxaa"}, {"SMAA", "smaa"}};
 static const choice c_sharp[] = {{"Desligada", "0"}, {"Leve", "0.30"}, {"Forte", "0.60"}};
@@ -82,6 +83,7 @@ static const struct { const char *key, *value[MODES]; } s_modes[] = {
     {"HZ_OPT",                 {"2",    "2",    "2"}},
     {"PS3RECOMP_FPS_CAP",      {"60",   "40",   "30"}},
     {"PS3RECOMP_RENDER_SCALE", {"1.0",  "1.5",  "1.5"}},
+    {"HZ_BATTERY_540",         {"1",    "0",    "0"}},
     {"HZ_OUTPUT",              {"720",  "1080", "1080"}},
     {"HZ_SCREEN_HZ",           {"60",   "120",  "60"}},
     {"HZ_PED_DENSITY",         {"0.75", "0.75", "1"}},
@@ -118,6 +120,7 @@ static const item s_items[] = {
     {"Outros modos", "HZ_MODE_OTHER", C(c_other), 0, "Mudar qualquer coisa nesta aba troca o modo gráfico para Avançado"},
     {"Limite de fps", "PS3RECOMP_FPS_CAP", C(c_cap), 2, "30 é o ritmo original; sem limite serve para medir"},
     {"Resolução interna", "PS3RECOMP_RENDER_SCALE", C(c_scale), 1, "Menor = mais fps e menos nitidez. Acima de 720p ainda é teste"},
+    {"Resolução sem cabo", "HZ_BATTERY_540", C(c_nocable), 0, "Sem cabo de energia, o console segura a placa de vídeo. Vale para 720p"},
     {"Saída na tela", "HZ_OUTPUT", C(c_output), 0, "Em 1080p, o FSR amplia a resolução interna. Pesa na placa de vídeo"},
     {"Tela", "HZ_SCREEN_HZ", C(c_hz), 0, "Com 120 Hz, 40 fps ficam lisos. No dock, depende da sua TV"},
     {"Suavização", "PS3RECOMP_AA", C(c_aa), 1, "SMAA é melhor e um pouco mais pesada"},
@@ -266,6 +269,7 @@ static void mode_rows(void)   /* the rows that have one of the mode's keys show 
 static void load(void)
 {
     const int first = s_first_start > 0;   /* the triangle cut goes to its new default */
+    if (!getenv("HZ_BATTERY_540")) setenv("HZ_BATTERY_540", "1", 1);   /* env.txt from before 0.1.7 */
     for (int i = 0; i < N; ++i) {
         const item *it = &s_items[i];
         const char *v = it->key ? getenv(it->key) : NULL;
@@ -359,7 +363,8 @@ static void about_mode(hz_ui_about *a)
     a->title = hz_t(mode == FREE ? "Seus ajustes" : mode ? c_other[mode].label : c_mode[0].label);
     a->best = hz_t(mode == FREE ? "O que você escolheu na aba Avançado ou no menu do jogo." : best[mode]);
 #define FACT(name_, ...) do { a->fact[a->count].name = hz_t(name_); snprintf(a->fact[a->count++].value, sizeof a->fact[0].value, __VA_ARGS__); } while (0)
-    if (lines == shown) FACT("Resolução", hz_t("%dp"), lines);
+    if (lines == 720 && shown == 720 && atoi(will_be("HZ_BATTERY_540"))) FACT("Resolução", "%s", hz_t("720p (540p sem cabo)"));
+    else if (lines == shown) FACT("Resolução", hz_t("%dp"), lines);
     else FACT("Resolução", hz_t("%dp, na tela %sp"), lines, shown == 1080 ? "1080" : "720");
     FACT("Sombras", "%s", hz_t(atoi(will_be("HZ_DETAIL_SHADOWS")) >= 0 && *will_be("HZ_DETAIL_SHADOWS") ? "reduzidas" : atoi(will_be("PS3RECOMP_SOFT_SHADOWS")) > 0 ? "completas e suaves" : "completas"));
     if (atoi(cap) > 0) FACT("Quadros", hz_t("até %s fps"), cap); else FACT("Quadros", "%s", hz_t("sem limite"));

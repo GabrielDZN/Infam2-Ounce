@@ -1251,6 +1251,16 @@ int __wrap_main(int argc, char **argv)
         text_console_stop();
         return 0;   /* nothing of the game runs yet: back to hbmenu */
     }
+#ifdef __SWITCH2__
+    {   /* Without a power cable the console holds the GPU at its handheld rate (hz2_dock.c): 720p becomes 540p for this run */
+        const char *scale = getenv("PS3RECOMP_RENDER_SCALE");
+        const double times = scale && *scale ? atof(scale) : 1;
+        const int cable = hz2_dock_cable(), docked = appletGetOperationMode() == AppletOperationMode_Console;
+        const int less = env_number("HZ_BATTERY_540", 0) == 1 && cable == 0 && !docked && times > .8 && times < 1.1;
+        if (less) setenv("HZ_RES_NOW", "3", 1); else unsetenv("HZ_RES_NOW");
+        fprintf(stderr, "[hz] power cable %s, %s: internal resolution %s\n", cable < 0 ? "unknown" : cable ? "in" : "out", docked ? "docked" : "handheld", less ? "540p" : "as set");
+    }
+#endif
     hz_light_configure(env_number("HZ_LIGHT_WAKE", 0) == 1);
     hz_rsx_ref_configure(env_number("PS3RECOMP_RSX_REF_WAKE", 0) == 1,
                           !s_quiet && env_number("PS3RECOMP_RSX_REF_WAKE_STATS", 0) == 1,

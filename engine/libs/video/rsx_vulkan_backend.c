@@ -5936,6 +5936,7 @@ static void vk_res_init(void)
     u32 q = (u32)(vk_postfx_render_scale_wanted() * 4.0f + 0.5f);   /* quarter steps, 1x..4x */
 #ifdef __SWITCH__   /* local change (Switch build): 0.5x and 0.75x too (vk_postfx.c PFX_SCALE_MIN_Q) */
     if (q < 2u) q = 2u;
+    if (getenv("HZ_RES_NOW")) q = (u32)atoi(getenv("HZ_RES_NOW"));   /* quarters, for this run only: without a power cable (hz_entry.c) */
 #else
     if (q < 4u) q = 4u;
 #endif

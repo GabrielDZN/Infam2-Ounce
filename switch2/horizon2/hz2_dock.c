@@ -1,13 +1,15 @@
-/* "Modo D" (hz2_dock.h): the GPU at the dock's rate, 1007 MHz instead of 561, while the console is in the hands.
+/* "Modo D" (hz2_dock.h): the GPU as fast as the console lets it run while it is in the hands; 561 MHz is the usual rate there.
  *
- * Nothing goes above what the console itself uses in the dock. The CPU keeps the rate of hz2_clocks.c, but its real speed is
- * measured and shown: the notes that file goes by say that the firmware may then run the CPU at half its set rate, and
- * clkrst does not report that. The memory is only raised if it is below the dock's rate (it already read 3200 MHz in hand).
+ * With a power cable in, the dock's 1007 MHz, nothing above it: even a PC's USB port is enough, though the battery goes on giving
+ * nearly all of the power (0.1.6: 100 mA in, 0.9% a minute out). Without a cable the firmware holds the GPU back whatever clkrst
+ * says (the same view, 0.1.6: 17.4 ms a frame with the cable, 28 without, "1007 MHz" both times), and pulling the cable with the
+ * GPU at 1007 left the CPU at exactly half its set rate, 844 MHz. So the rate comes down the moment the cable goes, the CPU is
+ * brought back, and then the GPU climbs step by step for as long as the CPU, whose real speed is measured, keeps its own.
+ * Each step's GPU time goes to the log: it shows where the firmware's own limit is.
  *
  * It goes off by itself at HOT degrees and at LOW percent of a falling battery, and waits while the console is in the real dock,
- * where the system sets the rates. Whether the console is on its charger is told by the charge itself: psmGetChargerType went on
- * saying "charging" with the charger pulled out and the charge falling (console, 0.1.3).
- * The rate outlives the process, so it is put back on every orderly way out (hz_quit.c, atexit). */
+ * where the system sets the rates. The cable is told by the input current psm allows, 0 without one; the charger's type is
+ * "none" for a PC's port too. The rate outlives the process, so it is put back on every orderly way out (hz_quit.c, atexit). */
 #include "hz2_dock.h"
 #include "hz2_clocks.h"
 #include <hz_lang.h>
@@ -18,7 +20,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { GPU, EMC, MODULES, HOT = 80, COOL = 70, LOW = 20, ENOUGH = 25, JUDGE_LOOKS = 15, FELL = 50, LOOK_MS = 250, FULL_LOOK = 8, SAY_LOOKS = 40, HAND_GPU_HZ = 561000000 };
+enum { GPU, EMC, MODULES, HOT = 80, COOL = 70, LOW = 20, ENOUGH = 25, JUDGE_LOOKS = 15, FELL = 50, LOOK_MS = 250, FULL_LOOK = 8, SAY_LOOKS = 40, HAND_GPU_HZ = 561000000, STEPS = 24, STEP_LOOKS = 10 };
 static const PcvModuleId s_module[MODULES] = {PcvModuleId_GPU, PcvModuleId_EMC};
 static const u32 s_dock_hz[MODULES] = {1007250000u, 3200000000u};
 static u32 s_hand_hz[MODULES];      /* what each had before; 0 = not raised */
@@ -31,6 +33,17 @@ static u64 s_text_until;
 static TsSession s_heat;
 static int s_heat_open;
 extern unsigned hz_battery_milli;   /* hz_tls.c */
+static u32 s_step_hz[STEPS];        /* the GPU's rates from the hand's to the dock's */
+static int s_steps;
+
+int hz2_dock_cable(void)
+{
+    static int open_;
+    if (!open_) open_ = R_SUCCEEDED(psmInitialize()) ? 1 : -1;
+    PsmBatteryChargeInfoFields f = {0};
+    if (open_ < 0 || R_FAILED(psmGetBatteryChargeInfoFields(&f))) return -1;
+    return f.charger_input_current_limit > 0 || f.charger_type != PsmChargerType_Unconnected;
+}
 
 static u64 now_ns(void) { return armTicksToNs(armGetSystemTick()); }
 static u32 rate_of(int m)
@@ -60,19 +73,20 @@ static void say_as_it_is(const char *text)
 }
 static void say(const char *text) { say_as_it_is(hz_t(text)); }
 
-/* 1 = both are at the dock's rate (or were above it) */
-static int raise(void)
+/* 1 = the GPU is at gpu_hz (or was above it); the memory goes with it only at the dock's rate */
+static int raise(u32 gpu_hz)
 {
+    const u32 to[MODULES] = {gpu_hz, gpu_hz == s_dock_hz[GPU] ? s_dock_hz[EMC] : 0};
     mutexLock(&s_lock);
     for (int m = 0; m < MODULES; ++m) {
         const u32 was = rate_of(m);
-        if (!was || was + 2000000u >= s_dock_hz[m]) continue;
-        const Result rc = rate_set(m, s_dock_hz[m]);
+        if (!was || was + 2000000u >= to[m]) continue;
+        const Result rc = rate_set(m, to[m]);
         if (R_SUCCEEDED(rc) && !s_hand_hz[m]) s_hand_hz[m] = was;
         fprintf(stderr, "[hz2-dock] %s %u -> %u MHz: rc 0x%X, now %u\n", m == GPU ? "GPU" : "memory", (unsigned)(was / 1000000u),
-                (unsigned)(s_dock_hz[m] / 1000000u), (unsigned)rc, (unsigned)(rate_of(m) / 1000000u));
+                (unsigned)(to[m] / 1000000u), (unsigned)rc, (unsigned)(rate_of(m) / 1000000u));
     }
-    const int ok = rate_of(GPU) + 2000000u >= s_dock_hz[GPU];
+    const int ok = rate_of(GPU) + 2000000u >= gpu_hz;
     /* Already there at the first look: left over from a run that ended badly, so it still has to come down at the end. */
     if (ok && !s_hand_hz[GPU]) s_hand_hz[GPU] = HAND_GPU_HZ;
     mutexUnlock(&s_lock);
@@ -88,6 +102,121 @@ static void lower(void)
         s_hand_hz[m] = 0;
     }
     mutexUnlock(&s_lock);
+}
+
+static void find_steps(void)
+{
+    u32 rates[64] = {0};
+    s32 count = 0;
+    PcvClockRatesListType type = PcvClockRatesListType_Invalid;
+    ClkrstSession s;
+    Result rc = clkrstOpenSession(&s, s_module[GPU], 3);
+    if (R_SUCCEEDED(rc)) { rc = clkrstGetPossibleClockRates(&s, rates, 64, &type, &count); clkrstCloseSession(&s); }
+    s_steps = 0;
+    s_step_hz[s_steps++] = HAND_GPU_HZ;
+    if (R_SUCCEEDED(rc) && type != PcvClockRatesListType_Range)
+        for (s32 i = 0; i < count && s_steps < STEPS - 1; ++i)
+            if (rates[i] > s_step_hz[s_steps - 1] + 2000000u && rates[i] + 2000000u < s_dock_hz[GPU]) s_step_hz[s_steps++] = rates[i];
+    if (s_steps == 1) for (u32 hz = 600000000u; hz < s_dock_hz[GPU] - 20000000u; hz += 40000000u) s_step_hz[s_steps++] = hz;   /* a range: it snaps to its own */
+    s_step_hz[s_steps++] = s_dock_hz[GPU];
+    char list[256];
+    int at = snprintf(list, sizeof list, "%s", R_FAILED(rc) ? "not told" : type == PcvClockRatesListType_Range ? "range" : "list");
+    for (s32 i = 0; i < count && at < (int)sizeof list - 8; ++i) at += snprintf(list + at, sizeof list - at, " %u", (unsigned)(rates[i] / 1000000u));
+    fprintf(stderr, "[hz2-dock] GPU rates: %s; %d steps\n", list, s_steps);
+}
+static int cpu_halved(void)
+{
+    unsigned set = 0;
+    const unsigned real = hz2_clocks_measure(&set);
+    return real && set && real * 4 < set * 3;
+}
+/* The CPU at its own rate again, after the GPU came down: 1 = it is */
+static int cpu_back(void)
+{
+    for (int i = 0; i < 4; ++i) {
+        svcSleepThread(200000000ll);
+        if (!cpu_halved()) { if (i) fprintf(stderr, "[hz2-dock] the CPU has its own speed again (%d)\n", i); return 1; }
+        if (i) hz2_clocks_again();
+    }
+    fprintf(stderr, "[hz2-dock] the CPU stays at half its speed\n");
+    return 0;
+}
+/* The GPU on step n and nothing above it. */
+static void go_to(int n)
+{
+    if (rate_of(GPU) > s_step_hz[n] + 2000000u || rate_of(EMC) + 2000000u >= s_dock_hz[EMC]) {
+        mutexLock(&s_lock);
+        if (!s_hand_hz[GPU]) s_hand_hz[GPU] = HAND_GPU_HZ;
+        rate_set(GPU, s_step_hz[n]);
+        if (s_hand_hz[EMC]) { rate_set(EMC, s_hand_hz[EMC]); s_hand_hz[EMC] = 0; }
+        mutexUnlock(&s_lock);
+    }
+    if (n) raise(s_step_hz[n]);
+    const u32 now = rate_of(GPU);   /* what it snapped to */
+    if (now && now < s_step_hz[n]) s_step_hz[n] = now;
+}
+/* Without a cable: the climb, a look at a time. top: the highest step the CPU allowed (or may still allow). What each step took a
+ * frame is kept: should a rate past the firmware's own limit make the GPU slower than a lower one, the lower one stays. */
+static struct { int step, top, looks, bad, settled; hz_gpu_sum was; float ms[STEPS], draws[STEPS]; } s_climb;
+static void climb_start(const char *why)
+{
+    memset(&s_climb, 0, sizeof s_climb);
+    s_climb.top = s_steps - 1;
+    go_to(0);
+    fprintf(stderr, "[hz2-dock] no cable (%s): GPU to %u MHz\n", why, (unsigned)(rate_of(GPU) / 1000000u));
+    cpu_back();
+    s_climb.was = hz_perf_gpu_sum();
+}
+static int best_step(void)   /* of the ones climbed, if the picture was about the same all the while; else the top */
+{
+    int best = s_climb.top;
+    for (int i = 0; i <= s_climb.top; ++i) {
+        if (s_climb.ms[i] <= 0 || s_climb.draws[i] < 500 || s_climb.draws[i] < s_climb.draws[s_climb.top] * .95f || s_climb.draws[i] > s_climb.draws[s_climb.top] * 1.05f) return s_climb.top;
+        if (s_climb.ms[i] < s_climb.ms[best]) best = i;
+    }
+    for (int i = 0; i < best; ++i) if (s_climb.ms[i] < s_climb.ms[best] * 1.03f) return i;   /* as good with less power */
+    return best;
+}
+static int climb_look(void)   /* 1 = it has just settled */
+{
+    static unsigned said;
+    if (s_climb.settled && ++s_climb.looks % 4) return 0;   /* the climb is over: once a second is enough */
+    if (cpu_halved()) {
+        if (++s_climb.bad < 2) return 0;
+        const int was = s_climb.step;
+        s_climb.top = was ? was - 1 : 0;
+        s_climb.step = s_climb.top;
+        go_to(s_climb.step);
+        fprintf(stderr, "[hz2-dock] at %u MHz the console halves the CPU: back to %u MHz\n", (unsigned)(s_step_hz[was] / 1000000u), (unsigned)(rate_of(GPU) / 1000000u));
+        const int back = cpu_back();
+        s_climb.bad = s_climb.looks = 0;
+        s_climb.was = hz_perf_gpu_sum();
+        s_climb.settled = back || !s_climb.step;
+        return s_climb.settled;
+    }
+    s_climb.bad = 0;
+    if (s_climb.settled) {
+        if (rate_of(GPU) + 2000000u < s_step_hz[s_climb.step]) go_to(s_climb.step);   /* sleep or the HOME menu lowered it */
+        if (s_climb.looks < 40) return 0;
+    } else if (++s_climb.looks < STEP_LOOKS) return 0;
+    const hz_gpu_sum now = hz_perf_gpu_sum();
+    const uint64_t frames = now.frames - s_climb.was.frames;
+    const float ms = frames ? (float)((double)(now.ns - s_climb.was.ns) / 1e6 / (double)frames) : 0, draws = frames ? (float)(now.draws - s_climb.was.draws) / (float)frames : 0;
+    if (!s_climb.settled || said++ % 6 == 0)
+        fprintf(stderr, "[hz2-dock] %s %u MHz (step %u): CPU whole, GPU %.1f ms a frame, %.0f draws, %.1f fps\n", s_climb.settled ? "holding" : "step", (unsigned)(rate_of(GPU) / 1000000u),
+                (unsigned)s_climb.step, (double)ms, (double)draws, (double)frames * 1000 / (s_climb.looks * LOOK_MS));
+    s_climb.looks = 0;
+    if (s_climb.settled) { s_climb.was = now; return 0; }
+    s_climb.ms[s_climb.step] = ms; s_climb.draws[s_climb.step] = draws;
+    if (s_climb.step < s_climb.top) go_to(++s_climb.step);
+    else {
+        s_climb.settled = 1;
+        const int best = best_step();
+        if (best != s_climb.step) { s_climb.step = best; go_to(best); }
+    }
+    svcSleepThread(100000000ll);
+    s_climb.was = hz_perf_gpu_sum();
+    return s_climb.settled;
 }
 
 /* Called with every look, 2 s apart: 1 = the charge holds or rises, 0 = it falls, -1 = not known yet. Judged over 30 s; the
@@ -148,7 +277,8 @@ static void keeper(void *unused)
     s_heat_open = R_SUCCEEDED(tsInitialize()) && R_SUCCEEDED(tsOpenSession(&s_heat, TsDeviceCode_LocationExternal));
     look(HZ2_DOCK_ASKING);
     log_info("before");
-    int on = 0, told = 0;
+    find_steps();
+    int on = 0, told = 0, cable = 1;
     for (unsigned turn = 0;; ++turn, svcSleepThread(LOOK_MS * 1000000ll)) {
         int want = __atomic_load_n(&s_wanted, __ATOMIC_ACQUIRE);
         if (want && (!on || turn % FULL_LOOK == 0)) {
@@ -168,8 +298,21 @@ static void keeper(void *unused)
         const int may = want && !docked;
         if (!want || !docked) told = 0;
         else if (!told) { told = 1; if (hz_dev()) say("MODO D: JÁ ESTÁ NO DOCK"); }
-        if (may && (!on || turn % FULL_LOOK == 0)) {   /* again now and then: sleep and the HOME menu may have lowered it */
-            const int ok = raise();
+        const int had = cable;
+        if (may) { cable = hz2_dock_cable(); if (cable < 0) cable = had; }
+        if (may && !cable) {
+            const int first = !on || had, settled = first ? 0 : climb_look();
+            if (first) { climb_start(on ? "it was pulled" : "the start"); on = 1; }
+            if (first || settled || turn % FULL_LOOK == 0) look(HZ2_DOCK_ON);
+            if (settled) {
+                log_info("settled");
+                char text[160];
+                snprintf(text, sizeof text, hz_t("MODO D LIGADO: GPU %u, CPU %u MHZ"), s_info.gpu_mhz, s_info.cpu_mhz);
+                if (hz_dev()) say_as_it_is(text);
+            }
+        } else if (may && (!on || !had || turn % FULL_LOOK == 0)) {   /* again now and then: sleep and the HOME menu may have lowered it */
+            if (on && !had) fprintf(stderr, "[hz2-dock] a cable: the dock's rate\n");
+            const int ok = raise(s_dock_hz[GPU]);
             if (!on && !ok) {
                 lower();
                 give_up("MODO D: O CONSOLE RECUSOU");

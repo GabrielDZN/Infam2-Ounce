@@ -6,7 +6,13 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
-## 0.1.6 (31/12/2026)
+## 0.1.7 (31/12/2026)
+- Modo D sem cabo: o port não força mais 1007 MHz. Ele sobe a placa de vídeo aos poucos e para antes de o console cortar o processador pela metade.
+- Tirar o cabo no meio do jogo não derruba mais o processador: a placa desce na hora e a busca recomeça. Com o cabo de volta, ela retorna aos 1007 MHz.
+- Desempenho abre em 540p sem cabo e em 720p com cabo ("Resolução sem cabo", na aba Avançado).
+- Espanhol nos menus, no overlay, nos avisos e no aplicativo.
+
+## 0.1.6 (31/12/2026, testada: 47 fps com cabo e 30 sem)
 - Diário da partida: uma linha por segundo, do começo ao fim, e um resumo a cada 5 minutos. Fechar pelo HOME não perde nada.
 - Aviso de queda: se a última partida não terminou bem, a próxima abertura diz o que houve e mostra um código para o celular, que leva ao GitHub. Nada é enviado sozinho.
 - Menus, overlay e avisos em cinco idiomas (português, inglês, russo, chinês e francês), seguindo o idioma do console.

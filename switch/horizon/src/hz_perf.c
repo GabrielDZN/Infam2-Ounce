@@ -21,7 +21,7 @@
 
 enum { BINS = 512 };   /* frame times in 0.5 ms steps, the last one = 255.5 ms and more */
 static volatile uint32_t s_bin[BINS];
-static volatile uint64_t s_gpu_ns, s_gpu_frames;
+static volatile uint64_t s_gpu_ns, s_gpu_frames, s_gpu_draws;
 static volatile unsigned s_draws;   /* the last finished frame's */
 static volatile unsigned s_cpu_mhz, s_gpu_mhz;
 static volatile int s_reset;
@@ -32,6 +32,7 @@ static hz_menu_view s_view;
 void hz_perf_reset(void) { __atomic_store_n(&s_reset, 1, __ATOMIC_RELEASE); }
 void hz_perf_clocks(unsigned cpu, unsigned gpu) { s_cpu_mhz = cpu; s_gpu_mhz = gpu; }
 void hz_perf_clocks_get(unsigned *cpu, unsigned *gpu) { *cpu = s_cpu_mhz; *gpu = s_gpu_mhz; }
+hz_gpu_sum hz_perf_gpu_sum(void) { return (hz_gpu_sum){__atomic_load_n(&s_gpu_ns, __ATOMIC_RELAXED), __atomic_load_n(&s_gpu_frames, __ATOMIC_RELAXED), __atomic_load_n(&s_gpu_draws, __ATOMIC_RELAXED)}; }
 void hz_perf_gpu_us(double us, unsigned draws)
 {
     hz_capture_gpu(us, draws);
@@ -40,6 +41,7 @@ void hz_perf_gpu_us(double us, unsigned draws)
     if (!(us > 0 && us < 1e6)) return;
     __atomic_add_fetch(&s_gpu_ns, (uint64_t)(us * 1000.0), __ATOMIC_RELAXED);
     __atomic_add_fetch(&s_gpu_frames, 1, __ATOMIC_RELAXED);
+    __atomic_add_fetch(&s_gpu_draws, draws, __ATOMIC_RELAXED);
 }
 void hz_perf_frame(uint64_t ns, uint64_t guest)   /* one presenting thread */
 {

@@ -69,6 +69,14 @@ static void apply(u32 mhz)
             (unsigned)(hz / 1000000u), (unsigned)rc, (unsigned)(now / 1000000u), measure_mhz());
 }
 
+void hz2_clocks_again(void)
+{
+    if (!s_open || !s_want_mhz || !s_original_hz) return;
+    clkrstSetClockRate(&s_cpu, s_original_hz);
+    svcSleepThread(50000000ll);
+    clkrstSetClockRate(&s_cpu, s_want_mhz * 1000000u);
+}
+
 void hz2_clocks_restore(void)
 {
     if (!s_open || !s_want_mhz || !s_original_hz) return;

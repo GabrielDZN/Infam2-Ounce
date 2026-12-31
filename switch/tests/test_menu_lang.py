@@ -108,7 +108,7 @@ for b in re.findall(STRING, re.search(r"best\[MODES\] = \{(.*?)\};", launcher, r
 for b in ("Restaurar o padrão", "Sair para o hbmenu", "INICIAR O JOGO"):
     fits("bold", b, 270, "a button")
 fits("small", "começa sozinho em %d s", 270, "a button", lambda t: t.replace("%d", "999"))
-facts = [["%dp", "%dp, na tela %sp"], ["completas", "completas e suaves", "reduzidas"], ["até %s fps", "sem limite"], ["detalhe total", "quase tudo visível", "objetos pequenos somem", "objetos mais simples"],
+facts = [["%dp", "%dp, na tela %sp", "720p (540p sem cabo)"], ["completas", "completas e suaves", "reduzidas"], ["até %s fps", "sem limite"], ["detalhe total", "quase tudo visível", "objetos pequenos somem", "objetos mais simples"],
          ["60 Hz", "120 Hz com VRR"], ["%d%% e %d%%", "todos"], ["sem suavização", "suavizados (%s)"], ["gasta mais rápido", "gasto normal"]]
 names = ["Resolução", "Sombras", "Quadros", "Ao longe", "Tela", "Pessoas e carros", "Contornos", "Bateria"]
 sample = lambda t: t.replace("%%", "%").replace("%dp", "1440p").replace("%sp", "1080p").replace("%s", "FXAA").replace("%d", "100")

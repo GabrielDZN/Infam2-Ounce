@@ -12,6 +12,7 @@ void hz2_dock_toggle(void);                  /* any thread, returns at once: a t
 void hz2_dock_auto(void);                    /* HZ_DOCK_AUTO=1: on by itself, once a run */
 void hz2_dock_get(hz2_dock_info *out);
 int  hz2_dock_banner(char *text, unsigned size);   /* 1 = say this at the bottom of the screen for now */
+int  hz2_dock_cable(void);                    /* 1 = a power cable is in, 0 = none, -1 = the console does not say */
 void hz2_dock_restore(void);                 /* back to the hand-held rate; before hz2_clocks_restore */
 
 #ifdef __cplusplus

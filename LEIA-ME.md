@@ -94,7 +94,8 @@ Medido em um Switch 2 no portátil, com registros de cerca de um minuto:
 | Nos trilhos | 720p | 0.1.0 | 36 a 38 |
 | Nos trilhos | 540p | 0.0.19 | 40,6 |
 
-**Todos os números do modo D foram medidos com um cabo de energia ligado.** Só na bateria, ainda falta medir.
+**Todos os números do modo D foram medidos com um cabo de energia ligado.** Sem cabo, a 0.1.6 caiu de 47 para 30 fps no mesmo lugar. A 0.1.7
+muda o comportamento sem cabo, e ainda falta medir.
 
 **Ainda não segura 60 fps.** Quase sempre quem limita é o processador: a tarefa principal do jogo ocupa cerca de 90% de um núcleo. As
 cutscenes rodam a 30 fps, como no PS3. Os números são médias, e um momento cheio de gente pode ficar abaixo deles.
@@ -175,10 +176,13 @@ mexe neles.
 
 ### Modo D e o seu console
 
-No portátil, o console segura a placa de vídeo em 561 MHz. No dock, ela roda a 1007 MHz. O modo D usa a velocidade do dock nas suas mãos.
+No portátil, o console segura a placa de vídeo em 561 MHz. No dock, ela roda a 1007 MHz. O modo D usa a velocidade do dock nas suas mãos,
+**com um cabo de energia ligado**: serve até a porta USB de um PC ou uma bateria externa. Sem cabo, o console não deixa chegar a tanto, então o
+port procura sozinho a maior velocidade que não atrapalha o processador, e o modo Desempenho abre em 540p em vez de 720p.
+
 **Nada passa do que a Nintendo usa no dock**, mas mesmo assim não foi para isso que o portátil foi feito:
 
-- Gasta mais bateria. Quanto, **ainda não medimos direito**.
+- Gasta mais bateria: perto de 1% por minuto em uma medição curta, mesmo ligado ao USB de um PC.
 - Desliga sozinho quando a bateria está caindo e abaixo de 20%, ou quando o console chega a 80 °C. Volta quando está tudo bem.
 - A velocidade volta ao normal quando você fecha o jogo.
 

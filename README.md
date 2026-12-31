@@ -94,7 +94,8 @@ Measured on one Switch 2 in handheld mode, with logs of about a minute:
 | On the rails | 720p | 0.1.0 | 36 to 38 |
 | On the rails | 540p | 0.0.19 | 40.6 |
 
-**All the D mode numbers were taken with a power cable plugged in.** On the battery alone it is still to be measured.
+**All the D mode numbers were taken with a power cable plugged in.** Without one, 0.1.6 went from 47 to 30 fps in the same spot. 0.1.7
+changes what happens without a cable, and that is still to be measured.
 
 **It does not hold 60 fps yet.** What stands in the way most of the time is the processor: the game's main task still fills about 90% of one
 core. Cutscenes run at 30 fps, as on the PS3. These are averages, and a crowded moment can drop below them.
@@ -173,10 +174,13 @@ To leave, use **Quit game** in that menu, or HOME. Your saves are in `switch/inf
 
 ### D mode and your console
 
-In handheld, the console holds its graphics chip at 561 MHz. In the dock it runs at 1007 MHz. D mode uses the dock's speed in your hands.
+In handheld, the console holds its graphics chip at 561 MHz. In the dock it runs at 1007 MHz. D mode uses the dock's speed in your hands,
+**with a power cable plugged in**: a PC's USB port or a power bank is enough. Without a cable the console does not allow that much, so the port
+looks for the highest speed that leaves the processor alone, and the Performance mode opens at 540p instead of 720p.
+
 **Nothing goes above what Nintendo uses in the dock**, but in handheld that is still not how the console was meant to run:
 
-- It uses more battery. How much is **not measured properly yet**.
+- It uses more battery: close to 1% a minute in a short measurement, even on a PC's USB port.
 - It switches itself off when the battery is falling and under 20%, or when the console reaches 80 °C. It comes back when things are fine.
 - The speed goes back to normal when you quit the game.
 

@@ -8,6 +8,8 @@ void hz_perf_start(void);
 void hz_perf_reset(void);                    /* a setting changed: the mean starts again */
 void hz_perf_frame(uint64_t ns, uint64_t guest_frames);   /* the presenter, each present */
 void hz_perf_gpu_us(double us, unsigned draws);   /* the renderer: GPU time and draws of one finished frame */
+typedef struct { uint64_t ns, frames, draws; } hz_gpu_sum;
+hz_gpu_sum hz_perf_gpu_sum(void);              /* of all finished frames so far */
 void hz_perf_clocks(unsigned cpu_mhz, unsigned gpu_mhz);
 void hz_perf_clocks_get(unsigned *cpu_mhz, unsigned *gpu_mhz);
 typedef struct { uint64_t idle[8], at[8]; } hz_core_times;   /* zeroed at first */
