@@ -11,7 +11,8 @@ static int lines(const face *f, int x, int y, int width, int step, const char *s
         while (*p) {
             const char *q = p;
             const unsigned l = next_letter(&q);
-            const glyph *g = find(f, l);
+            const face *k = f;
+            const glyph *g = find(&k, l);
             if (l == ' ') cut = p;
             if (g && w + g->advance > width) break;
             if (g) w += g->advance;

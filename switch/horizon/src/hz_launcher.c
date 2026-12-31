@@ -172,7 +172,12 @@ int hz_launcher_env_write(const char *path, const hz_pair *p, int n)
     return rename(tmp, path) == 0;
 }
 
-int hz_dev(void) { const char *e = getenv("HZ_DEV"); return e && !strcmp(e, "1"); }
+int hz_dev(void)
+{
+    static int on = -1;   /* looked up once */
+    if (on < 0) { const char *e = getenv("HZ_DEV"); on = e && *e ? !strcmp(e, "1") : !access("sdmc:/switch/infamous2-port/dev.txt", F_OK); }
+    return on;
+}
 static int hidden(int i) { return s_items[i].dev && !hz_dev(); }
 static int s_first_start = -1;   /* the file had no HZ_MAIN line: made by a build before that row */
 void hz_launcher_early(void)
