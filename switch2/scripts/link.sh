@@ -76,8 +76,10 @@ for src in "$N"/*.cpp "$N"/switch/*.cpp; do
     obj="$NO/$(basename "$src" .cpp).o"
     [ -s "$obj" ] && [ "$obj" -nt "$src" ] || printf '%s\n' "$src"
 done > "$NO/todo"
-export ncmd nflags NO B
-xargs -r -P "${JOBS:-3}" -I{} bash -c 'o="$NO/$(basename "{}" .cpp).o"; cd "$B" && eval "$ncmd $nflags -c {} -o $o.new" > "$o.log" 2>&1 && mv -f "$o.new" "$o" || { rm -f "$o"; echo "{}" >> "$NO/failed"; }' < "$NO/todo"
+# PGO: as in compile.sh, a file the compiler crashes on with the profile flags is compiled once more without them
+nplain="$(printf '%s\n' "$ncmd" | sed -E 's# -fprofile-(generate|use=[^ ]+)##g; s# -mllvm -disable-vp=true##g')"
+export ncmd nplain nflags NO B
+xargs -r -P "${JOBS:-3}" -I{} bash -c 'o="$NO/$(basename "{}" .cpp).o"; cd "$B" && { eval "$ncmd $nflags -c {} -o $o.new" > "$o.log" 2>&1 || { [ "$ncmd" != "$nplain" ] && eval "$nplain $nflags -c {} -o $o.new" >> "$o.log" 2>&1; }; } && mv -f "$o.new" "$o" || { rm -f "$o"; echo "{}" >> "$NO/failed"; }' < "$NO/todo"
 if [ -s "$NO/failed" ]; then
     f="$(head -1 "$NO/failed")"; rm -f "$NO/failed"; cp "$NO/$(basename "$f" .cpp).o.log" "$R/work/logs/natives-main.log" 2>/dev/null
     head -20 "$NO/$(basename "$f" .cpp).o.log"; echo "== FAILED: $f (see work/logs/natives-main.log)"; exit 1
@@ -123,7 +125,7 @@ fi
 VERSION="$(sed -n 's/^#define INF2_VERSAO "\(.*\)"/\1/p' "$S/horizon/include/inf2_versao.h")"
 [ -n "$VERSION" ] || { echo "== FAILED: no INF2_VERSAO in inf2_versao.h"; exit 1; }
 V="-286${LSFG:+-fg}"; TITLE="inFAMOUS 2 $VERSION${LSFG:+ (frame gen)}"
-[ "$PGO" = gen ] && { V="-286-pgo"; TITLE="inFAMOUS 2 port (PGO training)"; }
+[ "$PGO" = gen ] && { V="-286-pgo"; TITLE="inFAMOUS 2 $VERSION TREINO"; }
 cp -f "$B/Infamous2Recomp.elf" "$B/Infamous2Recomp$V.elf.keep"
 # hbmenu lists an NRO by the title in its NACP, so each variant has its own: with frame generation linked the
 # NROs are Infamous2Recomp-fg[-quiet].nro, "inFAMOUS 2 port (frame gen)", next to the plain build's.
