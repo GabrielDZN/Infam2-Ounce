@@ -689,7 +689,7 @@ struct Ui {
     bool  rumble; int rumble_strength;
     int   mouse_on; float mouse_sens; bool inv_x, inv_y;
     int   input_mode;
-    int   button_icons;     /* 0 auto, 1 PlayStation, 2 Xbox, 3 keyboard */
+    int   button_icons;     /* 0 auto, 1 PlayStation, 2 Xbox, 3 keyboard, 4 Switch */
     int   aniso_start;
     int   res, res_start;   /* PS3_RES_SCALE: index in kResScale; -1 n/a */
     int   asp, asp_start;   /* PS3_ASPECT: index in kAspect; -1 n/a */
@@ -1218,15 +1218,15 @@ static void tab_controls(void)
            "Vale na hora. Com só teclado e mouse, L3+R3 no controle ainda abre este menu."));
 
     { const char* icons[] = { L("Automatic (the controller in use)", "Automático (o controle em uso)"),
-                              "PlayStation", "Xbox", L("Keyboard and mouse", "Teclado e mouse") };
-      if (ImGui::Combo(L("Button icons", "Ícones dos botões"), &s_ui.button_icons, icons, 4)) {
+                              "PlayStation", "Xbox", L("Keyboard and mouse", "Teclado e mouse"), "Nintendo Switch" };
+      if (ImGui::Combo(L("Button icons", "Ícones dos botões"), &s_ui.button_icons, icons, 5)) {
           ps3_button_icons_set_mode(s_ui.button_icons);
-          static const char* const names[] = { "auto", "playstation", "xbox", "keyboard" };
+          static const char* const names[] = { "auto", "playstation", "xbox", "keyboard", "switch" };
           set_value(V_BUTTON_ICONS, "%s", names[s_ui.button_icons]);
       } }
     env_mark(V_BUTTON_ICONS);
     { const int eff = ps3_button_icons_effective();
-      const char* now = eff == 2 ? "Xbox" : eff == 3 ? L("keyboard and mouse", "teclado e mouse") : "PlayStation";
+      const char* now = eff == 2 ? "Xbox" : eff == 3 ? L("keyboard and mouse", "teclado e mouse") : eff == 4 ? "Nintendo Switch" : "PlayStation";
       char line[200];
       snprintf(line, sizeof line, L("The glyphs in the game's prompts (\"Press X to ...\"). Automatic follows the last device you "
                                     "used: an Xbox-style pad, a PlayStation one, or the keys you bound. Showing now: %s.",

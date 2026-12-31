@@ -1816,7 +1816,7 @@ static void tab_controls(double now)
     }
     for (int i = 0; i < s_n_pads; i++) ImGui::BulletText("%s%s", s_pads[i], i == 0 ? "  (port 1)" : "");
     { const int eff = ps3_button_icons_effective();
-      ImGui::Text("Button prompts show: %s", eff == 2 ? "Xbox" : eff == 3 ? "keyboard and mouse" : "PlayStation"); }
+      ImGui::Text("Button prompts show: %s", eff == 2 ? "Xbox" : eff == 3 ? "keyboard and mouse" : eff == 4 ? "Nintendo Switch" : "PlayStation"); }
 
     section("Play with");
     { static const char* const modes[] = { "Controller, keyboard and mouse", "Controller only", "Keyboard and mouse only" };
@@ -1827,10 +1827,10 @@ static void tab_controls(double now)
           set_value(V_INPUT_MODE, "%s", names[s_ui.input_mode]);
       } }
     env_mark(V_INPUT_MODE);
-    { static const char* const icons[] = { "Automatic (the device in use)", "PlayStation", "Xbox", "Keyboard and mouse" };
-      static const char* const names[] = { "auto", "playstation", "xbox", "keyboard" };
+    { static const char* const icons[] = { "Automatic (the device in use)", "PlayStation", "Xbox", "Keyboard and mouse", "Nintendo Switch" };
+      static const char* const names[] = { "auto", "playstation", "xbox", "keyboard", "switch" };
       ImGui::SetNextItemWidth(combo_w());
-      if (ImGui::Combo("Button icons", &s_ui.button_icons, icons, 4)) {
+      if (ImGui::Combo("Button icons", &s_ui.button_icons, icons, 5)) {
           ps3_button_icons_set_mode(s_ui.button_icons);
           set_value(V_BUTTON_ICONS, "%s", names[s_ui.button_icons]);
       } }

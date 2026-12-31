@@ -212,7 +212,7 @@ static void poly(Scene* sc, const float* xy, int n, float grow, const float* col
 typedef struct { unsigned char ch; float w; const char* path; } StrokeGlyph;
 
 enum { CH_UP = 1, CH_DOWN, CH_LEFT, CH_RIGHT, CH_RETURN, CH_SHIFT, CH_SPACE, CH_BKSP,
-       CH_TAB, CH_MENU = 11 };
+       CH_TAB, CH_MENU = 11, CH_WIDE_A };
 
 static const StrokeGlyph kFont[] = {
     {'A', 4, "M0,6 L2,0 L4,6 M0.8,3.9 L3.2,3.9"},
@@ -275,6 +275,7 @@ static const StrokeGlyph kFont[] = {
     {CH_BKSP, 6, "M1.8,0.6 L6,0.6 L6,5.4 L1.8,5.4 L0,3 Z M3,1.9 L4.8,4.1 M4.8,1.9 L3,4.1"},
     {CH_TAB, 6, "M0,3 L5,3 M3,1 L5,3 L3,5 M5.9,0.6 L5.9,5.4"},
     {CH_MENU, 5, "M0,1 L5,1 M0,3 L5,3 M0,5 L5,5"},
+    {CH_WIDE_A, 5, "M0,6 L2.5,0 L5,6 M1,4.3 L4,4.3"},   /* an A whose counter stays open when small */
 };
 
 static const StrokeGlyph* font_glyph(unsigned char c)
@@ -601,25 +602,12 @@ static void draw_pad_input(uint8_t* px, uint32_t row, const IconBox* b, int in)
 {
     Scene sc; sc.n = sc.ns = 0;
     switch (in) {
-#ifdef __SWITCH__
-    /* Local change (Switch build): the console's own pad. Buttons are bound by position, so the
-     * prompt carries the letter printed on that position of a Switch pad: bottom B, right A,
-     * left Y, top X; L / R / ZL / ZR. With the Xbox letters the prompt said "A" for the button
-     * a Switch calls B (console run 5, 2026-11-12). */
-    case 0: g_face(&sc, b, "B", kColA); break;
-    case 1: g_face(&sc, b, "A", kColB); break;
-    case 2: g_face(&sc, b, "Y", kColX); break;
-    case 3: g_face(&sc, b, "X", kColY); break;
-    case 9: case 10: case PIM_PAD_TRIGGER_LEFT: case PIM_PAD_TRIGGER_RIGHT: {
-        const char* l = in == 9 ? "L" : in == 10 ? "R" : in == PIM_PAD_TRIGGER_LEFT ? "ZL" : "ZR";
-#else
     case 0: g_face(&sc, b, "A", kColA); break;
     case 1: g_face(&sc, b, "B", kColB); break;
     case 2: g_face(&sc, b, "X", kColX); break;
     case 3: g_face(&sc, b, "Y", kColY); break;
     case 9: case 10: case PIM_PAD_TRIGGER_LEFT: case PIM_PAD_TRIGGER_RIGHT: {
         const char* l = in == 9 ? "LB" : in == 10 ? "RB" : in == PIM_PAD_TRIGGER_LEFT ? "LT" : "RT";
-#endif
         const int trig = in >= PIM_PAD_TRIGGER_LEFT;
         if (b->kind == K_SHOULDER) g_shoulder(&sc, b, l, trig);
         else {
@@ -683,6 +671,114 @@ static void draw_xbox(uint8_t* px, uint32_t row, const PadInputMap* m)
     }
 }
 
+/* ---- the Nintendo Switch family --------------------------------------------
+ * One look for every control: solid white shapes, the label cut out, no
+ * colours (the pad's own buttons have none). The console's SDL reads a pad by
+ * position (its mapping line: a:b1,b:b0,x:b3,y:b2 with b0..b3 = A B X Y), so
+ * input 0, "a", is the bottom button, which a Switch pad calls B. */
+
+/* SDL controller input `in`'s name on a Switch pad. */
+static const char* switch_label(int in)
+{
+    static const char* const names[] = { "B", "\x0c", "Y", "X", "-", "HOME", "+", "LS", "RS", "L", "R",
+                                         "\x01", "\x02", "\x03", "\x04", "CAPT", "P1", "P2", "P3", "P4", "PAD",
+                                         "ZL", "ZR", "LS", "LS", "LS", "LS", "RS", "RS", "RS", "RS" };
+    return in >= 0 && in < (int)(sizeof names / sizeof names[0]) ? names[in] : "?";
+}
+
+/* A triangle of half height `s` centred on (cx, cy), pointing 1 up, 2 down, 3 left, 4 right. */
+static void sw_tri(Scene* sc, int op, float cx, float cy, int dir, float s, const float* col)
+{
+    const float k = dir == 1 || dir == 3 ? -s : s, w = s * 1.35f;   /* the tip's side */
+    const float v[6] = { cx, cy + k, cx - w, cy - k, cx + w, cy - k };
+    const float h[6] = { cx + k, cy, cx - k, cy - w, cx - k, cy + w };
+    const int n = sc->n;
+    poly(sc, dir <= 2 ? v : h, 3, 0, col);
+    if (sc->n > n) sc->p[n].op = (unsigned char)op;
+}
+
+/* The left side's four direction buttons in a circle of radius `half`: the ones
+ * in `mask` (bit 1 up .. 4 right) solid with their arrow, the others outlines. */
+static void sw_dirs(Scene* sc, float cx, float cy, float half, int mask)
+{
+    static const signed char dx[] = { 0, 0, 0, -1, 1 }, dy[] = { 0, -1, 1, 0, 0 };
+    const float r = half * 0.385f, d = half - r - 0.2f;
+    for (int i = 1; i <= 4; i++) {
+        const float x = cx + dx[i] * d, y = cy + dy[i] * d;
+        if (mask >> i & 1) { disc(sc, OP_FILL, x, y, r, kWhite); sw_tri(sc, OP_CUT, x, y, i, r * 0.40f, kWhite); }
+        else ring(sc, OP_FILL, x, y, r - 1.2f, 2.0f);
+    }
+}
+
+/* A shoulder button: rounder on the pad's outer corner; ZL / ZR taller. */
+static void sw_shoulder(Scene* sc, float x0, float y0, float x1, float y1, const char* label, int right, int z)
+{
+    if (!z) { y0 += 2; y1 -= 2; }
+    const float h = y1 - y0, big = h * 0.48f, sm = h * 0.16f, m = floorf((x0 + x1) * 0.5f);
+    rrect(sc, OP_FILL, x0, y0, x1, y1, big, sm, kWhite);
+    if (right) rrect(sc, OP_FILL, x0, y0, m, y1, sm, sm, kWhite);
+    else       rrect(sc, OP_FILL, m, y0, x1, y1, sm, sm, kWhite);
+    text(sc, OP_CUT, NULL, label, x0 + 6, y0 + 3, x1 - 6, y1 - 3, z ? h * 0.70f : h * 0.76f, 1.7f);
+}
+
+/* The glyph of input `in` in box b. A stick's cap carries L or R: with arrows
+ * around it to push it, one arrow down onto it to press it. */
+enum { SW_STICK_L = 64, SW_STICK_R, SW_DPAD };      /* besides the SDL inputs: a whole stick, all four directions */
+static void draw_switch_input(uint8_t* px, uint32_t row, const IconBox* b, int in)
+{
+    Scene sc; sc.n = sc.ns = 0;
+    const float x0 = b->x0, y0 = b->y0, x1 = b->x1 + 1, y1 = b->y1 + 1;
+    const float w = x1 - x0, h = y1 - y0, cx = (x0 + x1) * 0.5f, cy = (y0 + y1) * 0.5f;
+    const float half = (w < h ? w : h) * 0.5f - 0.3f;
+    const int axis = in >= PIM_PAD_AXIS_FIRST && in < PIM_PAD_N_INPUTS ? in - PIM_PAD_AXIS_FIRST : -1;
+    if (in >= 0 && in <= 3) {
+        disc(&sc, OP_FILL, cx, cy, half, kWhite);
+        text(&sc, OP_CUT, NULL, switch_label(in), cx - half * 0.70f, cy - half * 0.62f, cx + half * 0.70f, cy + half * 0.62f,
+             half * 1.24f, 1.6f);
+    } else if (in == 4 || in == 6) {
+        const float r = half < 20.0f ? half : 20.0f, a = r * 0.50f, t = r * 0.13f;
+        disc(&sc, OP_FILL, cx, cy, r, kWhite);
+        seg(&sc, OP_CUT, cx - a, cy, cx + a, cy, t);
+        if (in == 6) seg(&sc, OP_CUT, cx, cy - a, cx, cy + a, t);
+    } else if (in == 9 || in == 10 || in == PIM_PAD_TRIGGER_LEFT || in == PIM_PAD_TRIGGER_RIGHT) {
+        const float in_y = h > w * 0.68f ? floorf((h - w * 0.68f) * 0.5f) : 0;   /* whole pixels: its two halves share edges */
+        sw_shoulder(&sc, x0, y0 + in_y, x1, y1 - in_y, switch_label(in),
+                    in == 10 || in == PIM_PAD_TRIGGER_RIGHT, in >= PIM_PAD_TRIGGER_LEFT);
+    } else if (in == 7 || in == 8) {
+        const float r = half * 0.72f, y = cy + half - r;
+        disc(&sc, OP_FILL, cx, y, r, kWhite);
+        text(&sc, OP_CUT, NULL, in == 7 ? "L" : "R", cx - r * 0.7f, y - r * 0.6f, cx + r * 0.7f, y + r * 0.6f, r * 1.2f, 1.6f);
+        sw_tri(&sc, OP_FILL, cx, cy - half * 0.75f, 2, half * 0.21f, kWhite);
+    } else if (in == SW_STICK_L || in == SW_STICK_R || axis >= 0) {
+        static const unsigned char dir[] = { 3, 4, 1, 2 };   /* the half-axes: x-, x+, y-, y+ */
+        const float r = half * 0.60f, d = half * 0.84f;
+        const int only = axis >= 0 ? dir[axis & 3] : 0;
+        disc(&sc, OP_FILL, cx, cy, r, kWhite);
+        text(&sc, OP_CUT, NULL, in == SW_STICK_L || (axis >= 0 && axis < 4) ? "L" : "R",
+             cx - r * 0.7f, cy - r * 0.62f, cx + r * 0.7f, cy + r * 0.62f, r * 1.24f, 1.6f);
+        for (int i = 1; i <= 4; i++)
+            if (!only || only == i)
+                sw_tri(&sc, OP_FILL, cx + (i == 3 ? -d : i == 4 ? d : 0), cy + (i == 1 ? -d : i == 2 ? d : 0), i, half * 0.15f, kWhite);
+    } else if (in == SW_DPAD) sw_dirs(&sc, cx, cy, half, 0x1E);
+    else if (in >= 11 && in <= 14) sw_dirs(&sc, cx, cy, half, 1 << (in - 10));
+    else g_key(&sc, x0, y0 + h * 0.15f, x1, y1 - h * 0.15f, switch_label(in), h * 0.5f);
+    render_scene(px, row, b, &sc);
+}
+
+static void draw_switch(uint8_t* px, uint32_t row, const PadInputMap* m)
+{
+    for (int i = 0; i < N_BOXES; i++) {
+        const IconBox* b = &kBoxes[i];
+        int in;
+        if (b->kind == K_DPAD_ALL) in = SW_DPAD;
+        else if (b->kind == K_STICK) {                  /* [controller_settings] left_stick / right_stick may swap them */
+            const int right = b->ctl == PIM_RS_UP, src = m->stick_source[right];
+            in = (src == 0 || src == 1 ? src : right) ? SW_STICK_R : SW_STICK_L;
+        } else in = first_bit(m->pad[b->ctl]);
+        if (in >= 0) draw_switch_input(px, row, b, in); /* unbound: the original stays */
+    }
+}
+
 static void draw_keyboard(uint8_t* px, uint32_t row, const PadInputMap* m, int mouse_camera)
 {
     for (int i = 0; i < N_BOXES; i++) {
@@ -739,6 +835,7 @@ void rsx_button_icons_draw(uint8_t* rgba, uint32_t row_bytes, int mode,
     const PadInputMap* m = (const PadInputMap*)map;
     if (!m) { pim_defaults(&def); m = &def; }
     if (mode == PS3_ICONS_XBOX) draw_xbox(rgba, row_bytes, m);
+    else if (mode == PS3_ICONS_SWITCH) draw_switch(rgba, row_bytes, m);
     else if (mode == PS3_ICONS_KEYBOARD) draw_keyboard(rgba, row_bytes, m, mouse_camera);
 }
 
@@ -758,13 +855,14 @@ static int parse_mode(const char* e)
     if (!strcasecmp(e, "playstation") || !strcasecmp(e, "ps") || !strcasecmp(e, "ps3") || !strcmp(e, "1")) return PS3_ICONS_PLAYSTATION;
     if (!strcasecmp(e, "xbox") || !strcmp(e, "2")) return PS3_ICONS_XBOX;
     if (!strcasecmp(e, "keyboard") || !strcasecmp(e, "kb") || !strcmp(e, "3")) return PS3_ICONS_KEYBOARD;
+    if (!strcasecmp(e, "switch") || !strcasecmp(e, "nintendo") || !strcmp(e, "4")) return PS3_ICONS_SWITCH;
     return PS3_ICONS_AUTO;
 }
 static void knob_changed(int id, int v) { (void)id; (void)v; __atomic_store_n(&s_knob_dirty, 1, __ATOMIC_RELAXED); }
 
 void ps3_button_icons_set_mode(int mode)
 {
-    __atomic_store_n(&s_menu_mode, mode < 0 || mode > 3 ? -1 : mode, __ATOMIC_RELAXED);
+    __atomic_store_n(&s_menu_mode, mode < 0 || mode > PS3_ICONS_SWITCH ? -1 : mode, __ATOMIC_RELAXED);
 }
 int ps3_button_icons_mode_setting(void)
 {
@@ -775,15 +873,26 @@ int ps3_button_icons_mode_setting(void)
 }
 int ps3_button_icons_effective(void) { return __atomic_load_n(&s_effective, __ATOMIC_RELAXED); }
 
+static const char* mode_name(int mode)
+{
+    return mode == PS3_ICONS_XBOX ? "xbox" : mode == PS3_ICONS_KEYBOARD ? "keyboard" :
+           mode == PS3_ICONS_SWITCH ? "switch" : "playstation";
+}
+
 /* SDL_GameControllerType + 1 -> the glyph family. */
 static int family_of(int src)
 {
+#ifdef __SWITCH__   /* the console's SDL calls every pad "unknown"; they all carry its labels */
+    (void)src;
+    return PS3_ICONS_SWITCH;
+#else
     switch (src - 1) {
     case 3: case 4: case 7:          /* PS3, PS4, PS5 */
     case 5: case 11: case 12: case 13:   /* Switch Pro / Joy-Cons: the original glyphs for now */
         return PS3_ICONS_PLAYSTATION;
     default: return PS3_ICONS_XBOX;  /* Xbox 360/One/Series and the rest (ABXY labels) */
     }
+#endif
 }
 
 static int resolve(int setting)
@@ -794,9 +903,13 @@ static int resolve(int setting)
     if (src == 0) return PS3_ICONS_KEYBOARD;
     const int con = g_ps3_pad_icons.connected;
     if (con > 0) return family_of(con);
+#ifdef __SWITCH__
+    return PS3_ICONS_SWITCH;             /* no pad seen yet: never the keyboard's */
+#else
     static int headless = -1;
     if (headless < 0) { const char* hl = getenv("PS3RECOMP_METAL_HEADLESS"); headless = hl && *hl && *hl != '0'; }
     return headless ? PS3_ICONS_PLAYSTATION : PS3_ICONS_KEYBOARD;
+#endif
 }
 
 uint32_t rsx_button_icons_frame(void)
@@ -823,7 +936,7 @@ uint32_t rsx_button_icons_frame(void)
     }
     if (key != s_key || !s_gen) {
         if (s_gen && eff != s_effective)
-            fprintf(stderr, "[button icons] %s\n", eff == PS3_ICONS_XBOX ? "xbox" : eff == PS3_ICONS_KEYBOARD ? "keyboard" : "playstation");
+            fprintf(stderr, "[button icons] %s\n", mode_name(eff));
         s_key = key; s_gen++;
         __atomic_store_n(&s_effective, eff, __ATOMIC_RELAXED);
     }
@@ -836,10 +949,10 @@ int rsx_button_icons_upload(uint32_t fmt, uint32_t w, uint32_t h, uint32_t level
     if ((fmt & 0x9Fu) != 0x85u || w != ATLAS_W || h != ATLAS_H || !rgba || row_bytes < ATLAS_W * 4u) return 0;
     if (!is_atlas(rgba, row_bytes)) return 0;
     static int logged;
-    if (!logged) { logged = 1; fprintf(stderr, "[button icons] prompt atlas found (mode %s)\n",
-                                       s_effective == PS3_ICONS_XBOX ? "xbox" : s_effective == PS3_ICONS_KEYBOARD ? "keyboard" : "playstation"); }
+    if (!logged) { logged = 1; fprintf(stderr, "[button icons] prompt atlas found (mode %s)\n", mode_name(s_effective)); }
     if (levels > 1) return 1;   /* (one level in this title; a mip chain would need every level redrawn) */
     if (s_effective == PS3_ICONS_XBOX) draw_xbox(rgba, row_bytes, &s_map);
+    else if (s_effective == PS3_ICONS_SWITCH) draw_switch(rgba, row_bytes, &s_map);
     else if (s_effective == PS3_ICONS_KEYBOARD) draw_keyboard(rgba, row_bytes, &s_map, s_mouse_cam);
     return 1;
 }
@@ -879,7 +992,9 @@ int rsx_button_icons_upload(uint32_t fmt, uint32_t w, uint32_t h, uint32_t level
  *             a white disc / square with A, B, X, Y, LB, RT... in black (no
  *             colours: the menu inverts these); the D-pad stays when D-pad
  *             down is bound to the pad's own D-pad down (another direction:
- *             that arm grey), another button -> a black badge with its name.
+ *             that arm grey), another button -> a black badge with its name;
+ *   switch    as xbox with a Switch pad's names (B, A, Y, X, L, ZR, + ...), and
+ *             the D-pad as four round black buttons, the one bound grey.
  * A control with nothing bound that the mode shows keeps the original. */
 
 enum { BI_FACE, BI_BOX, BI_DPAD };
@@ -1060,18 +1175,26 @@ static void g_dpad_img(Scene* sc, float n, int hi)
     }
 }
 
+/* The Switch pad's four direction buttons in the same style: `hi` grey inside
+ * a black outline, an arrow on each. */
+static void g_switch_dirs_img(Scene* sc, float n, int hi)
+{
+    static const signed char dx[] = { 0, 0, 0, -1, 1 }, dy[] = { 0, -1, 1, 0, 0 };
+    const float r = n * 0.155f, d = n * 0.255f;
+    for (int i = 1; i <= 4; i++) {
+        const float x = n * 0.5f + dx[i] * d, y = n * 0.5f + dy[i] * d;
+        disc(sc, OP_FILL, x, y, r, kBlack);
+        if (i == hi) disc(sc, OP_FILL, x, y, r - n * 0.035f, kPadGrey);
+        sw_tri(sc, OP_FILL, x, y, i, r * 0.36f, i == hi ? kBlack : kPadGrey);
+    }
+}
+
 /* SDL controller input `in`'s name (Xbox labels). */
 static const char* pad_label(int in, char* buf, size_t n)
 {
-#ifdef __SWITCH__   /* local change (Switch build): the letters of a Switch pad, by position (see draw_pad_input) */
-    static const char* const names[] = { "B", "A", "Y", "X", "-", "HOME", "+", "LS", "RS", "L", "R",
-                                         "\x01", "\x02", "\x03", "\x04", "CAPT", "P1", "P2", "P3", "P4", "PAD",
-                                         "ZL", "ZR" };
-#else
     static const char* const names[] = { "A", "B", "X", "Y", "VIEW", "HOME", "MENU", "LS", "RS", "LB", "RB",
                                          "\x01", "\x02", "\x03", "\x04", "SHARE", "P1", "P2", "P3", "P4", "PAD",
                                          "LT", "RT" };
-#endif
     if (in >= 0 && in < (int)(sizeof names / sizeof names[0])) snprintf(buf, n, "%s", names[in]);
     else if (in >= PIM_PAD_AXIS_FIRST && in < PIM_PAD_AXIS_FIRST + 4) snprintf(buf, n, "LS");
     else if (in >= PIM_PAD_AXIS_FIRST + 4 && in < PIM_PAD_N_INPUTS) snprintf(buf, n, "RS");
@@ -1082,7 +1205,7 @@ static const char* pad_label(int in, char* buf, size_t n)
 int rsx_button_icons_image_render(int image, int mode, const void* map, int mouse_camera, uint8_t* rgba)
 {
     if (image < 1 || image > PS3_BTNIMG_COUNT || !rgba) return 0;
-    if (mode != PS3_ICONS_XBOX && mode != PS3_ICONS_KEYBOARD) return 0;
+    if (mode != PS3_ICONS_XBOX && mode != PS3_ICONS_KEYBOARD && mode != PS3_ICONS_SWITCH) return 0;
     PadInputMap def;
     const PadInputMap* m = (const PadInputMap*)map;
     if (!m) { pim_defaults(&def); m = &def; }
@@ -1092,21 +1215,23 @@ int rsx_button_icons_image_render(int image, int mode, const void* map, int mous
     const int ctl = bi->ctl;
     Scene sc; sc.n = sc.ns = 0;
     char l[16];
-    if (mode == PS3_ICONS_XBOX) {
+    if (mode != PS3_ICONS_KEYBOARD) {
+        const int sw = mode == PS3_ICONS_SWITCH;
         const int in = first_bit(m->pad[ctl]);
         if (in < 0) return 0;                                   /* unbound: the original stays */
-        pad_label(in, l, sizeof l);
+        if (sw) snprintf(l, sizeof l, "%s", switch_label(in)); else pad_label(in, l, sizeof l);
         if (bi->kind == BI_DPAD) {
+            if (sw && in >= 11 && in <= 14) { g_switch_dirs_img(&sc, n, in - 10); render_img(rgba, N, &sc); return 1; }
             if (in == 12) return 0;                             /* the pad's own D-pad down: as it is */
             if (in >= 11 && in <= 14) g_dpad_img(&sc, n, in == 11 ? 1 : in == 13 ? 3 : 4);
             else g_badge(&sc, n, l, in <= 3);
         } else if (bi->kind == BI_FACE) {
             disc(&sc, OP_FILL, c, c, c - 0.5f, kWhite);
             const float hw = n * (in <= 3 ? 0.25f : 0.33f), th = n * (in <= 3 ? 0.52f : 0.40f);
-            text(&sc, OP_FILL, kBlack, l, c - hw, c - th * 0.5f, c + hw, c + th * 0.5f, th, in <= 3 ? 1.8f : 1.6f);
+            text(&sc, OP_FILL, kBlack, l, c - hw, c - th * 0.5f, c + hw, c + th * 0.5f, th, sw ? 1.5f : in <= 3 ? 1.8f : 1.6f);
         } else {
             rrect(&sc, OP_FILL, 0, 0, n, n, 0, 0, kWhite);
-            text(&sc, OP_FILL, kBlack, l, n * 0.14f, n * 0.15f, n * 0.86f, n * 0.85f, n * 0.70f, 1.55f);
+            text(&sc, OP_FILL, kBlack, l, n * 0.14f, n * 0.15f, n * 0.86f, n * 0.85f, n * (sw ? 0.60f : 0.70f), sw ? 1.4f : 1.55f);
         }
     } else {
         const uint32_t mb = m->mouse[ctl];
