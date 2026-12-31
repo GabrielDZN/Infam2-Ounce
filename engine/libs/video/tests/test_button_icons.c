@@ -315,6 +315,33 @@ int main(void)
         ps3_button_icons_set_mode(-1);
     }
 
+    /* Switch: every glyph drawn inside its box; a rebinding shows the button pressed. */
+    {
+        static const short bx[][4] = { {57,178,94,215}, {419,57,456,94}, {243,57,280,94}, {6,178,43,215},
+            {241,8,290,41}, {300,8,349,41}, {359,8,408,41}, {418,8,467,41}, {182,122,229,169}, {300,52,347,99},
+            {122,121,168,168}, {243,121,288,168}, {208,176,249,218}, {310,106,351,148}, {258,176,300,218},
+            {157,176,198,218}, {105,176,147,218}, {1,121,57,168}, {60,121,116,168} };
+        PadInputMap r = def; r.pad[PIM_CROSS] = 1u << PIM_PAD_TRIGGER_RIGHT; r.pad[PIM_L1] = 1u << 12; r.pad[PIM_START] = 1u << 25;
+        for (int k = 0; k < 2; k++) {
+            memset(img, 0, sizeof img);
+            rsx_button_icons_draw(&img[0][0][0], 2048, PS3_ICONS_SWITCH, k ? &r : &def, 1);
+            long in = 0;
+            for (size_t i = 0; i < sizeof bx / sizeof bx[0]; i++) {
+                const long s = alpha_sum(bx[i][0], bx[i][1], bx[i][2], bx[i][3]);
+                CHECK(s > 255L * 250); in += s;
+            }
+            CHECK(in == alpha_sum(0, 0, 511, 255));
+            if (!k) memcpy(ref, img, sizeof img);
+        }
+        CHECK(box_differs(57, 178, 94, 215) && box_differs(241, 8, 290, 41) && box_differs(1, 121, 57, 168));
+        CHECK(!box_differs(419, 57, 456, 94));
+        for (int i = 1; i <= PS3_BTNIMG_COUNT; i++) CHECK(rsx_button_icons_image_render(i, PS3_ICONS_SWITCH, &def, 1, pic));
+        ps3_button_icons_set_mode(PS3_ICONS_SWITCH);
+        rsx_button_icons_frame();
+        CHECK(ps3_button_icons_effective() == PS3_ICONS_SWITCH);
+        ps3_button_icons_set_mode(-1);
+    }
+
     test_pictures(&def);
 
     if (fails) { fprintf(stderr, "%d failure(s)\n", fails); return 1; }

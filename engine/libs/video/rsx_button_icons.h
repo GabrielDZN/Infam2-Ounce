@@ -24,7 +24,10 @@
  *   xbox         A/B/X/Y, LB/RB/LT/RT, View/Menu, LS/RS.
  *   keyboard     the keys (and mouse buttons) bound to each PS3 control in
  *                the input map (PS3_INPUT_MAP, the Controls tab).
- * The Xbox and keyboard glyphs follow the bindings: a control rebound to
+ *   switch       a Switch pad's labels: B/A/Y/X (bottom, right, left, top), L/R/ZL/ZR,
+ *                -/+, the sticks and the four direction buttons. On the console
+ *                auto is always this one while a pad is in use.
+ * The Xbox, Switch and keyboard glyphs follow the bindings: a control rebound to
  * another controller button or key shows that one.
  *
  * The title also has eight button pictures outside the atlas (the context-
@@ -53,6 +56,7 @@ enum {
     PS3_ICONS_PLAYSTATION = 1,
     PS3_ICONS_XBOX = 2,
     PS3_ICONS_KEYBOARD = 3,
+    PS3_ICONS_SWITCH = 4,
 };
 
 /* Once per frame: resolves the effective mode and returns a generation that
@@ -70,7 +74,7 @@ int rsx_button_icons_upload(uint32_t fmt, uint32_t w, uint32_t h, uint32_t level
  * goes back to PS3_BUTTON_ICONS / the toggle file. */
 void ps3_button_icons_set_mode(int mode);
 int  ps3_button_icons_mode_setting(void);
-/* What auto resolves to right now (PS3_ICONS_PLAYSTATION/XBOX/KEYBOARD). */
+/* What auto resolves to right now (PS3_ICONS_PLAYSTATION/XBOX/KEYBOARD/SWITCH). */
 int  ps3_button_icons_effective(void);
 
 /* For tests and tools: redraw an atlas image for `mode` (an explicit mode,
