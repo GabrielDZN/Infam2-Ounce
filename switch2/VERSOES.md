@@ -14,9 +14,9 @@ O número fica em `switch/horizon/include/inf2_versao.h`.
 - L3 + R3 salva uma imagem direto da placa de vídeo, sem perda.
 - Modo D sempre ligado, com descanso sozinho com pouca bateria ou calor. As ferramentas de teste só aparecem com o arquivo dev.txt no cartão.
 - Menu inicial: chuva em gotas em vez de chiado, trovões mais presentes, vibração leve com os raios, e raios que caem no botão ao iniciar.
-- Aplicativo do PC (switch2/app) para montar o jogo a partir de qualquer cópia, com busca de versão nova.
+- Aplicativo do PC (switch2/app) para montar o jogo a partir de qualquer cópia, sem Docker no Windows e com busca de versão nova.
 
-## 0.1.5 (31/12/2026, montada, ainda não testada no console)
+## 0.1.5 (31/12/2026, montada; entrou na 0.1.6)
 - Menu inicial em três abas: Gráficos (modo Desempenho pronto, Modo D, overlay), Jogo e Avançado (outros modos e todos os ajustes, com rolagem por botão ou dedo).
 - Desempenho é o padrão: 720p, até 60 fps, Modo D ligando sozinho, pedestres 75%, trânsito 50%.
 - Overlay em três tamanhos: Simples (só fps), Médio (fps, tempo do quadro, pior quadro e tempo de jogo) e Completo.
