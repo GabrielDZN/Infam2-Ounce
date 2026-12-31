@@ -1,6 +1,6 @@
 #pragma once
-/* HZ_DEV=1 in env.txt, or a file dev.txt beside it: the test tools too (the 60 s log, D mode by hand, the build's own switches in the start menu). Without it, what a
- * player gets: D mode always on, the diary always on, and none of that to choose. */
+/* HZ_DEV=1 in env.txt, or a file dev.txt beside it: the test tools too (the 60 s log, the build's own switches in the start menu). Without it, what a
+ * player gets: the diary always on, and none of that to choose. */
 int hz_dev(void);
 /* The menu shown before the game starts (hz_launcher.c), and the level of the checkpoint-286 optimisations it sets. */
 void hz_launcher_early(void);   /* right after env.txt is read, before the other constructors: applies HZ_OPT */

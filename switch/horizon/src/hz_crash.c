@@ -26,7 +26,7 @@ int hz_launcher_env_write(const char *path, const hz_pair *p, int n);
 enum { PART = 64 * 1024, ROWS = 1200, KEEP = 10, STILL_CLOSED_S = 20, STILL_CUT_S = 15, DARK_CLOSED_S = 60, DARK_CUT_S = 30, HOT_C = 84, LOW_MB = 150, LAST_S = 60 };
 #define EMPTY_PCT 3.0
 enum { C_T, C_FPS, C_WORST, C_GPU, C_HEAT, C_BATTERY, C_FALLS, C_FREE, C_DOCK, C_D, COLUMNS };
-static const char *const s_column[COLUMNS] = {"t_s", "fps", "ms_pior", "gpu_pct", "temp_c", "bateria", "caindo", "ram_livre_mb", "dock", "modo_d"};
+static const char *const s_column[COLUMNS] = {"t_s", "fps", "ms_pior", "gpu_pct", "temp_c", "bateria", "caindo", "ram_livre_mb", "dock", "fonte"};
 typedef struct { double v[COLUMNS]; } row;      /* -1 = the diary has no such column, or nothing in it */
 
 static struct {
@@ -219,7 +219,7 @@ static int write_report(const session *s, const char *diary, const char *head, c
     fprintf(f, "fim: %s\ntempo de jogo: %s\nversao: %s (%s)\nsistema: %s\n", s->ended ? "o programa fechou pelo caminho normal (menu ou HOME)" : "sem o fim normal: travou, fechou sozinho ou o console desligou",
             s_last.played, s->version[0] ? s->version : "?", s->build[0] ? s->build : "?", s->system[0] ? s->system : "?");
     fprintf(f, "\n== AJUSTES PRINCIPAIS\n");
-    static const char *const keys[] = {"HZ_MODE", "HZ_MODE_OTHER", "HZ_DEV", "PS3RECOMP_FPS_CAP", "PS3RECOMP_RENDER_SCALE", "HZ_OUTPUT", "HZ_SCREEN_HZ", "HZ_DOCK_AUTO", "HZ_OPT", "HZ_MAIN",
+    static const char *const keys[] = {"HZ_MODE", "HZ_MODE_OTHER", "HZ_DEV", "PS3RECOMP_FPS_CAP", "PS3RECOMP_RENDER_SCALE", "HZ_OUTPUT", "HZ_SCREEN_HZ", "HZ_BATTERY_540", "HZ_OPT", "HZ_MAIN",
         "HZ_DRAW_THREADS", "HZ_JOB_THREADS", "HZ_FAR_PEOPLE", "HZ_DETAIL_CULL", "HZ_CULL_NEAR", "HZ_SHADOW_SIZE_CULL", "HZ_DETAIL_SHADOWS", "HZ_PED_DENSITY", "HZ_TRAFFIC", "PS3RECOMP_AA", "PS3RECOMP_ENG_TEXCACHE"};
     for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         char with[64], value[64];
@@ -229,7 +229,7 @@ static int write_report(const session *s, const char *diary, const char *head, c
     fprintf(f, "\n== ULTIMO MINUTO\n");
     if (s->n) {
         in_words(f, r, s->n);
-        fprintf(f, "  no fim: %s, modo D %s\n", s->last.v[C_DOCK] > 0 ? "no dock" : "portatil", s->last.v[C_D] > 0 ? "ligado" : "desligado");
+        fprintf(f, "  no fim: %s, fonte externa %s\n", s->last.v[C_DOCK] > 0 ? "no dock" : "portatil", s->last.v[C_D] > 0 ? "ligado" : "desligado");
     } else fprintf(f, "  (o diario nao tem nenhum segundo gravado)\n");
     if (diary && part(diary, PART, 1, text)) {
         fprintf(f, "\n== O QUE ACONTECEU (os ultimos avisos do diario)\n");

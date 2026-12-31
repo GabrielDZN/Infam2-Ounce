@@ -108,9 +108,9 @@ for b in re.findall(STRING, re.search(r"best\[MODES\] = \{(.*?)\};", launcher, r
 for b in ("Restaurar o padrão", "Sair para o hbmenu", "INICIAR O JOGO"):
     fits("bold", b, 270, "a button")
 fits("small", "começa sozinho em %d s", 270, "a button", lambda t: t.replace("%d", "999"))
-facts = [["%dp", "%dp, na tela %sp", "720p (540p sem cabo)"], ["completas", "completas e suaves", "reduzidas"], ["até %s fps", "sem limite"], ["detalhe total", "quase tudo visível", "objetos pequenos somem", "objetos mais simples"],
-         ["60 Hz", "120 Hz com VRR"], ["%d%% e %d%%", "todos"], ["sem suavização", "suavizados (%s)"], ["gasta mais rápido", "gasto normal"]]
-names = ["Resolução", "Sombras", "Quadros", "Ao longe", "Tela", "Pessoas e carros", "Contornos", "Bateria"]
+facts = [["%dp", "%dp, na tela %sp", "720p (540p na bateria)"], ["completas", "completas e suaves", "reduzidas"], ["até %s fps", "sem limite"], ["detalhe total", "quase tudo visível", "objetos pequenos somem", "objetos mais simples"],
+         ["60 Hz", "120 Hz com VRR"], ["%d%% e %d%%", "todos"], ["sem suavização", "suavizados (%s)"], ["docked com fonte externa"]]
+names = ["Resolução", "Sombras", "Quadros", "Ao longe", "Tela", "Pessoas e carros", "Contornos", "GPU"]
 sample = lambda t: t.replace("%%", "%").replace("%dp", "1440p").replace("%sp", "1080p").replace("%s", "FXAA").replace("%d", "100")
 for l in range(len(LANGS)):
     indent = max(width("small", texts[n][l], "a fact") for n in names) + 18
@@ -196,7 +196,7 @@ for s in re.findall(r"\bnote\(((?:[^()]|\([^()]*\))*)\)", menu):
 for r in game:
     if r[0].startswith(("Cima/Baixo", "Aperte A")):
         at_most(r[0], 45, "the keys")
-    if r[0].startswith(("MODO D", "BATERIA", "CONSOLE", "LOG")):
+    if r[0].startswith(("FONTE", "SEM FONTE", "BATERIA", "CONSOLE", "LOG")):
         at_most(r[0], 39, "a note below", lambda t: re.sub(r"%2?[du]", "1007" if "GPU %u" in t else "60", t))
 at_most("Segure + para pular", 21, "the skip bar")
 at_most("Núcleo %d", 9, "the overlay", lambda t: t.replace("%d", "5"))

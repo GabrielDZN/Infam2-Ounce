@@ -1,6 +1,6 @@
 #pragma once
 /* The session diary (hz_diary.c): logs/partida-<date>-<time>.tsv, one line a second for as long as the game runs, with what
- * happened in between (settings, pauses, dock, D mode) and the settings in force at its top; and logs/resumo-<date>-<time>.txt, the
+ * happened in between (settings, pauses, dock, external power) and the settings in force at its top; and logs/resumo-<date>-<time>.txt, the
  * same in words, a part every five minutes.
  * On by itself; HZ_DIARY=0 turns it off. switch2/tools/logs.py reads them. */
 #include <stdint.h>

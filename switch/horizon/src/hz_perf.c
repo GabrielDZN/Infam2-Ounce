@@ -219,12 +219,8 @@ static void *perf_thread(void *unused)
         hz2_dock_info dock;
         hz2_dock_get(&dock);
         if (dock.state == HZ2_DOCK_ON) {   /* the CPU as measured: red when it runs well under its set rate */
-            snprintf(v.text[r], sizeof v.text[r], "D  GPU %u  CPU %u  %uC", dock.gpu_mhz, dock.cpu_mhz, dock.celsius);
+            snprintf(v.text[r], sizeof v.text[r], "GPU %u  CPU %u  %uC", dock.gpu_mhz, dock.cpu_mhz, dock.celsius);
             v.style[r++] = dock.cpu_mhz * 4 < dock.cpu_set_mhz * 3 ? HZ_MENU_ALARM : HZ_MENU_CALM;
-        } else if (dock.state != HZ2_DOCK_OFF) {
-            snprintf(words, sizeof words, "%s%s", dock.state == HZ2_DOCK_ASKING ? "D?" : "D!  ", dock.state == HZ2_DOCK_ASKING ? "" : hz_t("RECUSADO"));
-            hz_cells(v.text[r], 28, words);
-            v.style[r++] = HZ_MENU_HINT;
         }
 #endif
 

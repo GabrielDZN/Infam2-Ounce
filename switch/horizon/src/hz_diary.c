@@ -153,7 +153,7 @@ static void head(const char *stamp)
         if (!strncmp(*p, "PS3", 3) || !strncmp(*p, "HZ", 2) || !strncmp(*p, "GCM_", 4) || !strncmp(*p, "AUDIO_", 6)) sorted[e++] = *p;
     qsort(sorted, e, sizeof sorted[0], by_name);
     for (unsigned i = 0; i < e; ++i) put("#a\t%s\n", sorted[i]);
-    put("t_s\tfps\tms_medio\tms_pior\tlentos\ttravadas\tgpu_ms\tgpu_pct\tdesenhos\tn0\tn1\tn2\tn3\tn4\tn5\tprincipal\tdesenho\tvulkan\tcpu_mhz\tgpu_mhz\ttemp_c\tbateria\tcaindo\tmodo_d\tdock\tram_livre_mb\tx\ty\tz\n");
+    put("t_s\tfps\tms_medio\tms_pior\tlentos\ttravadas\tgpu_ms\tgpu_pct\tdesenhos\tn0\tn1\tn2\tn3\tn4\tn5\tprincipal\tdesenho\tvulkan\tcpu_mhz\tgpu_mhz\ttemp_c\tbateria\tcaindo\tfonte\tdock\tram_livre_mb\tx\ty\tz\n");
 }
 
 /* ---- every five minutes, and at the end ---- */
@@ -290,13 +290,13 @@ static void *diary_thread(void *unused)
         if (heat_open && R_SUCCEEDED(tsSessionGetTemperature(&heat, &hot)) && hot > 0) c = (unsigned)(hot + .5f);
         hz2_dock_info dock;
         hz2_dock_get(&dock);
-        d_on = dock.state == HZ2_DOCK_ON;
+        d_on = dock.cable > 0;
         if (dock.charging >= 0) falls = !dock.charging;
         free_mb = (unsigned)(heapGetFreeSize() >> 20);
 #endif
         const int docked = appletGetOperationMode() == AppletOperationMode_Console;
         if (docked != dock_was) { if (dock_was >= 0 || docked) hz_diary_event(docked ? "no dock" : "portatil"); dock_was = docked; }
-        if (d_on != d_was) { if (d_was >= 0 || d_on) hz_diary_event(d_on ? "modo D ligado" : "modo D desligado"); d_was = d_on; }
+        if (d_on != d_was) { if (d_was >= 0 || d_on) hz_diary_event(d_on ? "fonte externa ligada" : "fonte externa desligada"); d_was = d_on; }
         if (free_mb && free_mb < 200 && !tight_said) { tight_said = 1; hz_diary_event("pouca memoria: %u MB livres", free_mb); }
         const unsigned battery = __atomic_load_n(&hz_battery_milli, __ATOMIC_RELAXED);
         if (battery && battery < 15000 && !low_said) { low_said = 1; hz_diary_event("bateria baixa: %u%%", battery / 1000u); }

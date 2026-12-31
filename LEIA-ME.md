@@ -43,8 +43,8 @@ O port começou a partir do [fork de Switch 2 do Bryce4643](https://github.com/B
 
 - **Mais quadros.** O trabalho que ficava em um núcleo do processador agora é dividido entre vários, 167 das funções mais usadas do jogo foram
   refeitas, e o programa é montado com o que aprendeu em uma partida real.
-- **Modo D.** A placa de vídeo roda na velocidade que a Nintendo usa no dock, com o console nas suas mãos.
-  [O que isso muda na bateria](#modo-d-e-o-seu-console).
+- **Modo docked nas suas mãos.** Com uma fonte de energia externa, a placa de vídeo roda na velocidade do dock. Liga sozinho.
+  [O que isso muda na bateria](#modo-docked-e-o-seu-console).
 - **O que é pequeno demais sai da frente.** Objetos que você nem notaria não são mais desenhados. No lugar mais pesado que achamos, o jogo foi
   de **24 para uns 45 fps**. O que está perto do Cole sempre fica.
 - **Três modos gráficos**, prontos em um menu inicial com chuva, trovões e toque na tela.
@@ -86,16 +86,16 @@ Medido em um Switch 2 no portátil, com registros de cerca de um minuto:
 
 | Onde | Imagem | Versão | Fps |
 |---|---|:-:|:-:|
-| Andando por New Marais | 720p, modo D | 0.1.3 | **41 a 48** |
-| O lugar mais pesado que achamos | 720p, modo D | 0.1.2 | 24, ou **44 a 46** escondendo objetos pequenos |
-| Andando pela cidade | 1080p, modo D | 0.1.1 | 36 |
-| O lugar mais pesado | 1080p, modo D | 0.1.1 | 24 |
+| Andando por New Marais | 720p, modo docked | 0.1.3 | **41 a 48** |
+| O lugar mais pesado que achamos | 720p, modo docked | 0.1.2 | 24, ou **44 a 46** escondendo objetos pequenos |
+| Andando pela cidade | 1080p, modo docked | 0.1.1 | 36 |
+| O lugar mais pesado | 1080p, modo docked | 0.1.1 | 24 |
 | Pela cidade, escondendo objetos pequenos | 720p | 0.1.2 | 41 |
 | Nos trilhos | 720p | 0.1.0 | 36 a 38 |
 | Nos trilhos | 540p | 0.0.19 | 40,6 |
 
-**Todos os números do modo D foram medidos com um cabo de energia ligado.** Sem cabo, a 0.1.6 caiu de 47 para 30 fps no mesmo lugar. A 0.1.7
-muda o comportamento sem cabo, e ainda falta medir.
+"Modo docked" é o console nas mãos com uma fonte externa ligada. Só na bateria, a 0.1.6 caiu de 47 para 30 fps no mesmo lugar. As versões
+seguintes mudam isso, e ainda falta medir.
 
 **Ainda não segura 60 fps.** Quase sempre quem limita é o processador: a tarefa principal do jogo ocupa cerca de 90% de um núcleo. As
 cutscenes rodam a 30 fps, como no PS3. Os números são médias, e um momento cheio de gente pode ficar abaixo deles.
@@ -174,13 +174,14 @@ Os menus seguem o idioma do console: português, inglês, espanhol, francês, ru
 Para fechar, use **Sair do jogo** nesse menu, ou o HOME. Seus saves ficam em `switch/infamous2-port/game`, no cartão, e uma atualização não
 mexe neles.
 
-### Modo D e o seu console
+### Modo docked e o seu console
 
-No portátil, o console segura a placa de vídeo em 561 MHz. No dock, ela roda a 1007 MHz. O modo D usa a velocidade do dock nas suas mãos,
-**com um cabo de energia ligado**: serve até a porta USB de um PC ou uma bateria externa. Sem cabo, o console não deixa chegar a tanto, então o
-port procura sozinho a maior velocidade que não atrapalha o processador, e o modo Desempenho abre em 540p em vez de 720p.
+O modo docked aumenta as frequências da placa de vídeo, de 561 para 1007 MHz, a mesma velocidade que a Nintendo usa no dock. **Ele precisa de
+uma fonte de energia externa** e liga sozinho quando o console reconhece uma. Não há nada para ativar. A porta USB de um PC já basta para o
+console reconhecer.
 
-**Nada passa do que a Nintendo usa no dock**, mas mesmo assim não foi para isso que o portátil foi feito:
+Só na bateria, o console não deixa a placa chegar a tanto. O port sobe a velocidade só um pouco, até onde não atrapalha o processador, e o modo
+Desempenho abre em 540p em vez de 720p.
 
 - Gasta mais bateria: perto de 1% por minuto em uma medição curta, mesmo ligado ao USB de um PC.
 - Desliga sozinho quando a bateria está caindo e abaixo de 20%, ou quando o console chega a 80 °C. Volta quando está tudo bem.
@@ -244,7 +245,7 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [x] Cópia em disco, sem RPCS3
 - [x] Trabalho de desenho dividido entre vários núcleos, e 167 funções refeitas
 - [x] Saída em 1080p com FSR 1
-- [x] Modo D no portátil
+- [x] Modo docked com fonte externa
 - [x] Objetos pequenos distantes escondidos, e pessoas longe pensando menos vezes
 - [x] Menu inicial, menu dentro do jogo, pular cutscenes, vibração e saída limpa
 
@@ -252,7 +253,7 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [ ] Menu em seis idiomas, tamanhos do overlay, diário da partida e relato de queda
 - [ ] Equilibrado (40 fps em 120 Hz com VRR) e Qualidade
 - [ ] Conserto da tela preta ao iniciar
-- [ ] Duração da bateria com o modo D, e tempo restante no overlay
+- [ ] Fps e duração só na bateria, e tempo restante no overlay
 
 **Planejado**
 - [ ] Fps mais firme e mais perto de 60: menos trabalho para a tarefa principal do jogo
@@ -295,7 +296,7 @@ Este port existe por causa do trabalho de outras pessoas:
 
 O primeiro trabalho para Switch 2 é do Bryce4643, escrito com o [Claude Code](https://claude.com/claude-code).
 
-O Infam2-Ounce é feito por [GabrielDZN](https://github.com/GabrielDZN): suporte ao disco, modo D, modos gráficos, menus, overlay, diário,
+O Infam2-Ounce é feito por [GabrielDZN](https://github.com/GabrielDZN): suporte ao disco, modo docked, modos gráficos, menus, overlay, diário,
 aplicativo e os testes no console. O código também é escrito com o [Claude](https://claude.com/claude-code).
 
 ## Aviso legal

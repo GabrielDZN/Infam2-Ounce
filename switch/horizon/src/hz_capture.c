@@ -169,8 +169,8 @@ static void write_file(uint64_t elapsed_ns, const uint64_t *t0, const uint64_t *
     {
         hz2_dock_info d;
         hz2_dock_get(&d);
-        if (d.state == HZ2_DOCK_OFF) put("modo D: desligado\n");
-        else put("modo D: %s | GPU %u MHz | CPU pedida %u MHz, medida %u MHz | %u C | %s\n", d.state == HZ2_DOCK_ON ? "ligado" : d.state == HZ2_DOCK_REFUSED ? "recusado" : "pedido",
+        put("fonte externa: %s | modo docked: %s\n", d.cable < 0 ? "nao sei" : d.cable ? "sim" : "nao", d.state == HZ2_DOCK_ON && d.cable ? "ligado" : d.state == HZ2_DOCK_REFUSED ? "recusado" : "desligado");
+        if (d.state != HZ2_DOCK_OFF) put("GPU %u MHz | CPU pedida %u MHz, medida %u MHz | %u C | %s\n",
                  d.gpu_mhz, d.cpu_set_mhz, d.cpu_mhz, d.celsius, d.charging < 0 ? "bateria ainda nao medida" : d.charging ? "bateria segurando" : "na bateria");
     }
 #endif
@@ -257,7 +257,7 @@ static void write_file(uint64_t elapsed_ns, const uint64_t *t0, const uint64_t *
     for (uint32_t i = 0; i < ev; ++i) put("  %s\n", s_events[i]);
 
     put("\n== AJUSTES PRINCIPAIS\n");
-    static const char *const main_keys[] = {"HZ_MODE", "HZ_SCREEN_HZ", "HZ_DOCK_AUTO", "HZ_OPT", "HZ_MAIN", "HZ_DRAW_THREADS", "HZ_READY_LISTS", "HZ_JOB_THREADS", "HZ_FAR_PEOPLE", "HZ_DETAIL_CULL", "HZ_CULL_NEAR", "HZ_SHADOW_SIZE_CULL", "PS3RECOMP_FPS_CAP", "PS3RECOMP_RENDER_SCALE", "HZ_OUTPUT", "PS3RECOMP_AA", "PS3RECOMP_SHARPEN", "PS3RECOMP_ANISO",
+    static const char *const main_keys[] = {"HZ_MODE", "HZ_SCREEN_HZ", "HZ_BATTERY_540", "HZ_OPT", "HZ_MAIN", "HZ_DRAW_THREADS", "HZ_READY_LISTS", "HZ_JOB_THREADS", "HZ_FAR_PEOPLE", "HZ_DETAIL_CULL", "HZ_CULL_NEAR", "HZ_SHADOW_SIZE_CULL", "PS3RECOMP_FPS_CAP", "PS3RECOMP_RENDER_SCALE", "HZ_OUTPUT", "PS3RECOMP_AA", "PS3RECOMP_SHARPEN", "PS3RECOMP_ANISO",
         "HZ_DETAIL_SHADOWS", "PS3RECOMP_SOFT_SHADOWS", "PS3RECOMP_SSAO", "HZ_DETAIL_STEP", "HZ_DETAIL_LOD", "HZ_DETAIL_AUTO", "HZ_PED_DENSITY",
         "HZ_TRAFFIC", "PS3RECOMP_ENG_TEXCACHE", "PS3RECOMP_MESH_TRIM", "PS3RECOMP_ENG_GEOM_SPARSE", "PS3RECOMP_ENG_TEXHASH_EVERY", "HZ2_CPU_MHZ", "HZ_FPS_HUD"};
     for (unsigned i = 0; i < sizeof main_keys / sizeof main_keys[0]; ++i) put("  %s=%s\n", main_keys[i], env_or(main_keys[i], "(padrao)"));

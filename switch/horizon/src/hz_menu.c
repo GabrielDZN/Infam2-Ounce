@@ -41,7 +41,7 @@ int inf2_movie_skip_ring(float *fill, float *alpha, int *glyph);   /* engine/lib
 
 enum { K_HEADER, K_INT, K_FLOAT, K_TOGGLE, K_CHOICE, K_ACTION };
 enum { OFF_NONE, OFF_AT_MIN, OFF_AT_MAX };
-enum { ACT_SAVE = 1, ACT_CLOSE, ACT_UNDO, ACT_SHOT, ACT_REPORT, ACT_DOCK, ACT_RESTART, ACT_QUIT };
+enum { ACT_SAVE = 1, ACT_CLOSE, ACT_UNDO, ACT_SHOT, ACT_REPORT, ACT_RESTART, ACT_QUIT };
 volatile int hz_report_request;   /* hz_entry.c's main loop: write a REPORT and a profile */
 
 typedef struct {
@@ -116,7 +116,6 @@ static const hz_menu_item s_items[] = {
     /* with HZ_DEV=1 only (s_n leaves them out) */
     {"Gravar log de 60 s", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Desempenho detalhado e onde o tempo vai", ACT_REPORT},
 #ifdef __SWITCH2__
-    {"Modo D: placa de vídeo do dock", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou segure só L+R por 3 s. Gasta mais bateria", ACT_DOCK},
 #endif
 };
 enum { N_ITEMS = sizeof s_items / sizeof s_items[0] };
@@ -491,16 +490,10 @@ static void *menu_thread(void *unused)
             else if (!fired && now - since >= 250) { fired = 1; hz_shot_take(); }
         }
 #ifdef __SWITCH2__
-        {   /* L and R and nothing else, not even a stick, held 3 s: the GPU at the dock's rate (hz2_dock.c). Aiming and
-             * shooting is L and R too, but hardly for 3 s with both sticks at rest. */
-            static uint64_t since;
-            static int fired;
-            if (held != (HidNpadButton_L | HidNpadButton_R) || s_open || !dev) { since = 0; fired = 0; }
-            else if (!since) since = now;
-            else if (!fired && now - since >= 3000) { fired = 1; hz2_dock_toggle(); }
-            static uint64_t first;   /* by itself 5 s after the renderer is up: the battery has been read by then */
+        {   /* 5 s after the renderer is up: the battery has been read by then */
+            static uint64_t first;
             if (!first) first = now;
-            else if (now - first >= 5000) hz2_dock_auto();
+            else if (now - first >= 5000) hz2_dock_start();
         }
 #endif
         if (!s_open) {   /* a cutscene movie: "hold + to skip" at the bottom, filling up while it is held */
@@ -567,9 +560,6 @@ static void *menu_thread(void *unused)
                     if (hz_capture_start("menu", 1500)) { close_menu(); releasing = 1; release_by = now + 1500; continue; }
                     note("Já estou gravando um log");
                 }
-#ifdef __SWITCH2__
-                else if (it->action == ACT_DOCK) { hz2_dock_toggle(); close_menu(); releasing = 1; release_by = now + 1500; continue; }
-#endif
                 else if (it->action == ACT_RESTART) {
                     if (now >= s_quit_until) { note("Aperte A de novo para reabrir no menu inicial"); s_quit_until = s_note_until; }
                     else if (hz_quit_restart()) { note("Voltando ao menu inicial..."); layout(); }
@@ -619,7 +609,7 @@ void hz_menu_start(void)
     if (started) return;
     started = 1;
     mutexInit(&s_view_lock);
-    while (!hz_dev() && s_n > 0 && (s_items[s_n - 1].action == ACT_REPORT || s_items[s_n - 1].action == ACT_DOCK)) --s_n;
+    while (!hz_dev() && s_n > 0 && s_items[s_n - 1].action == ACT_REPORT) --s_n;
     { const char *e = getenv("HZ_FPS_HUD"); s_hud_on = !e || !*e ? HZ_HUD_FULL : !strcmp(e, "desligado") ? HZ_HUD_OFF : !strcmp(e, "simples") ? HZ_HUD_SIMPLE : !strcmp(e, "medio") ? HZ_HUD_MEDIUM : HZ_HUD_FULL;
       hz_perf_start(); }
     if (pthread_create(&t, NULL, menu_thread, NULL) == 0) {

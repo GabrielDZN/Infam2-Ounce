@@ -34,8 +34,8 @@ A CONFIRMAR NO CONSOLE (a pagina ja avisa que nao foi testado; mudar o texto dep
 [ ] Equilibrado: 1080p, 40 fps, tela em 120 Hz com VRR. Funciona? Quantos fps?
 [ ] Qualidade: 1080p, 30 fps, sombras suaves e SMAA. Quantos fps?
 [ ] Tela preta ao iniciar: o conserto resolveu? (10 aberturas seguidas)
-[ ] Bateria com e sem o modo D, em minutos ou % por hora
-[ ] Modo D sem carregador, desligando com pouca bateria ou calor e voltando depois
+[ ] Bateria com e sem fonte externa, em minutos ou % por hora
+[ ] Fonte externa entrando e saindo no meio do jogo: o fps acompanha e o processador nao fica pela metade
 [ ] Dock com TV: abre e joga?
 [ ] Overlay nos tres tamanhos e o tempo de jogo certo
 [ ] Menus nos seis idiomas, seguindo o idioma do console (e se "Performance", "Balanced", "Quality", "Advanced" e "Quit game" sao os

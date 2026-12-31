@@ -43,8 +43,8 @@ what came on top:
 
 - **More frames.** Work that sat on one processor core is now spread over several, 167 of the game's busiest functions were rewritten, and
   the program is compiled with what it learned from a real play session.
-- **D mode.** The graphics chip runs at the speed Nintendo gives it in the dock, while you hold the console.
-  [What that means for your battery](#d-mode-and-your-console).
+- **Docked mode in your hands.** With external power, the graphics chip runs at its dock speed. It turns on by itself.
+  [What that means for your battery](#docked-mode-and-your-console).
 - **Small things step aside.** Objects too small to notice are no longer drawn. In the heaviest spot we found, that took the game from
   **24 to about 45 fps**. What stands close to Cole always stays.
 - **Three picture modes**, ready to pick in a start menu with rain, thunder and touch support.
@@ -86,16 +86,16 @@ Measured on one Switch 2 in handheld mode, with logs of about a minute:
 
 | Where | Picture | Version | Frames per second |
 |---|---|:-:|:-:|
-| Walking through New Marais | 720p, D mode | 0.1.3 | **41 to 48** |
-| The heaviest spot we found | 720p, D mode | 0.1.2 | 24, or **44 to 46** with small objects hidden |
-| Walking through the city | 1080p, D mode | 0.1.1 | 36 |
-| The heaviest spot | 1080p, D mode | 0.1.1 | 24 |
+| Walking through New Marais | 720p, docked mode | 0.1.3 | **41 to 48** |
+| The heaviest spot we found | 720p, docked mode | 0.1.2 | 24, or **44 to 46** with small objects hidden |
+| Walking through the city | 1080p, docked mode | 0.1.1 | 36 |
+| The heaviest spot | 1080p, docked mode | 0.1.1 | 24 |
 | Around the city, small objects hidden | 720p | 0.1.2 | 41 |
 | On the rails | 720p | 0.1.0 | 36 to 38 |
 | On the rails | 540p | 0.0.19 | 40.6 |
 
-**All the D mode numbers were taken with a power cable plugged in.** Without one, 0.1.6 went from 47 to 30 fps in the same spot. 0.1.7
-changes what happens without a cable, and that is still to be measured.
+"Docked mode" is the console in your hands with external power connected. On battery, 0.1.6 went from 47 to 30 fps in the same spot. Later
+versions change that, and it is still to be measured.
 
 **It does not hold 60 fps yet.** What stands in the way most of the time is the processor: the game's main task still fills about 90% of one
 core. Cutscenes run at 30 fps, as on the PS3. These are averages, and a crowded moment can drop below them.
@@ -172,13 +172,13 @@ Linux, or no app? [docs/BUILDING.md](docs/BUILDING.md) has every step by hand.
 The menus follow the console's language: English, Portuguese, Spanish, French, Russian and Simplified Chinese. *(New, not tested on the console yet.)*
 To leave, use **Quit game** in that menu, or HOME. Your saves are in `switch/infamous2-port/game` on the card, and an update leaves them alone.
 
-### D mode and your console
+### Docked mode and your console
 
-In handheld, the console holds its graphics chip at 561 MHz. In the dock it runs at 1007 MHz. D mode uses the dock's speed in your hands,
-**with a power cable plugged in**: a PC's USB port or a power bank is enough. Without a cable the console does not allow that much, so the port
-looks for the highest speed that leaves the processor alone, and the Performance mode opens at 540p instead of 720p.
+Docked mode raises the graphics chip from 561 to 1007 MHz, the same speed Nintendo uses in the dock. **It needs external power**, and it turns on
+by itself when the console sees some. There is nothing to switch on. A PC's USB port is enough for the console to notice.
 
-**Nothing goes above what Nintendo uses in the dock**, but in handheld that is still not how the console was meant to run:
+On battery, the console does not let the chip go that far. The port raises it only a little, up to where the processor is not held back, and the
+Performance mode opens at 540p instead of 720p.
 
 - It uses more battery: close to 1% a minute in a short measurement, even on a PC's USB port.
 - It switches itself off when the battery is falling and under 20%, or when the console reaches 80 °C. It comes back when things are fine.
@@ -242,7 +242,7 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [x] Disc copies, without RPCS3
 - [x] Drawing work spread over several cores, and 167 rewritten functions
 - [x] 1080p output with FSR 1
-- [x] D mode in handheld
+- [x] Docked mode on external power
 - [x] Hiding small far objects, and people far away thinking less often
 - [x] Start menu, in-game menu, cutscene skip, rumble, clean exit
 
@@ -250,7 +250,7 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [ ] Menu in six languages, overlay sizes, session diary, crash report
 - [ ] Balanced (40 fps at 120 Hz with VRR) and Quality
 - [ ] Fix for the black screen at the start
-- [ ] Battery life with D mode, and time left in the overlay
+- [ ] Speed and battery life on battery alone, and time left in the overlay
 
 **Planned**
 - [ ] A steadier frame rate, closer to 60: less work for the game's main task
@@ -297,7 +297,7 @@ This port stands on other people's work:
 
 The first Switch 2 work is by Bryce4643, written with [Claude Code](https://claude.com/claude-code).
 
-Infam2-Ounce is made by [GabrielDZN](https://github.com/GabrielDZN): the disc support, D mode, the picture modes, the menus, the overlay, the
+Infam2-Ounce is made by [GabrielDZN](https://github.com/GabrielDZN): the disc support, docked mode, the picture modes, the menus, the overlay, the
 diary, the app and the console tests. Its code is
 written with [Claude](https://claude.com/claude-code), too.
 

@@ -1,4 +1,5 @@
-/* "Modo D" (hz2_dock.h): the GPU as fast as the console lets it run while it is in the hands; 561 MHz is the usual rate there.
+/* The docked mode in the hands (hz2_dock.h), on by itself with external power: the GPU as fast as the console lets it run while it is
+ * handheld, where 561 MHz is the usual rate. Nothing to choose, no button (HZ_DOCKED=0 in env.txt leaves the rates alone).
  *
  * With a power cable in, the dock's 1007 MHz, nothing above it: even a PC's USB port is enough, though the battery goes on giving
  * nearly all of the power (0.1.6: 100 mA in, 0.9% a minute out). Without a cable the firmware holds the GPU back whatever clkrst
@@ -13,7 +14,6 @@
 #include "hz2_dock.h"
 #include "hz2_clocks.h"
 #include <hz_lang.h>
-#include <hz_launcher.h>
 #include <hz_perf.h>
 #include <switch.h>
 #include <stdio.h>
@@ -27,7 +27,7 @@ static u32 s_hand_hz[MODULES];      /* what each had before; 0 = not raised */
 static int s_wanted, s_running;
 static int s_rests;                 /* it went off by itself, over the battery or the heat, and is to come back when that is over */
 static Mutex s_lock;                /* the rates, s_info and s_text (all zero = unlocked) */
-static hz2_dock_info s_info = {.charging = -1};
+static hz2_dock_info s_info = {.charging = -1, .cable = -1};
 static char s_text[160];           /* in the player's language */
 static u64 s_text_until;
 static TsSession s_heat;
@@ -64,14 +64,13 @@ static Result rate_set(int m, u32 hz)
     clkrstCloseSession(&s);
     return rc;
 }
-static void say_as_it_is(const char *text)
+static void say(const char *text)
 {
     mutexLock(&s_lock);
-    snprintf(s_text, sizeof s_text, "%s", text);
+    snprintf(s_text, sizeof s_text, "%s", hz_t(text));
     s_text_until = now_ns() + 5000000000ull;
     mutexUnlock(&s_lock);
 }
-static void say(const char *text) { say_as_it_is(hz_t(text)); }
 
 /* 1 = the GPU is at gpu_hz (or was above it); the memory goes with it only at the dock's rate */
 static int raise(u32 gpu_hz)
@@ -237,7 +236,7 @@ static int judge_battery(unsigned now_milli)
 }
 static void look(int state)
 {
-    hz2_dock_info i = {.state = state, .charging = -1};
+    hz2_dock_info i = {.state = state, .charging = -1, .cable = hz2_dock_cable()};
     float heat = 0;
     i.battery = __atomic_load_n(&hz_battery_milli, __ATOMIC_RELAXED);
     i.charging = judge_battery(i.battery);
@@ -255,15 +254,12 @@ static void log_info(const char *when)
             i.cpu_set_mhz, i.cpu_mhz, i.celsius, i.battery / 1000u, i.battery % 1000u / 10u,
             i.charging < 0 ? "(not judged yet)" : i.charging ? "holding" : "falling");
 }
-static void give_up(const char *text)
+static void give_up(void) { __atomic_store_n(&s_wanted, 0, __ATOMIC_RELEASE); }
+static void rest(const char *text)
 {
-    __atomic_store_n(&s_wanted, 0, __ATOMIC_RELEASE);
+    s_rests = 1;
+    give_up();
     say(text);
-}
-static void rest(const char *text, const char *plain)   /* a player who never turned it on is told what it means */
-{
-    s_rests = !hz_dev();
-    give_up(s_rests ? plain : text);
 }
 
 static void keeper(void *unused)
@@ -271,20 +267,21 @@ static void keeper(void *unused)
     (void)unused;
     if (R_FAILED(clkrstInitialize())) {
         mutexLock(&s_lock); s_info.state = HZ2_DOCK_REFUSED; mutexUnlock(&s_lock);
-        give_up("MODO D: O CONSOLE RECUSOU");
+        give_up();
+        fprintf(stderr, "[hz2-dock] the console refuses the rates\n");
         for (;;) svcSleepThread(1000000000ll);
     }
     s_heat_open = R_SUCCEEDED(tsInitialize()) && R_SUCCEEDED(tsOpenSession(&s_heat, TsDeviceCode_LocationExternal));
     look(HZ2_DOCK_ASKING);
     log_info("before");
     find_steps();
-    int on = 0, told = 0, cable = 1;
+    int on = 0, cable = 1;
     for (unsigned turn = 0;; ++turn, svcSleepThread(LOOK_MS * 1000000ll)) {
         int want = __atomic_load_n(&s_wanted, __ATOMIC_ACQUIRE);
         if (want && (!on || turn % FULL_LOOK == 0)) {
             look(on ? HZ2_DOCK_ON : HZ2_DOCK_ASKING);
-            if (s_info.charging == 0 && s_info.battery < LOW * 1000u) { rest("MODO D DESLIGADO: BATERIA BAIXA", "BATERIA BAIXA: DESEMPENHO REDUZIDO"); want = 0; }
-            else if (s_info.celsius >= HOT) { rest("MODO D DESLIGADO: CONSOLE QUENTE", "CONSOLE QUENTE: DESEMPENHO REDUZIDO"); want = 0; }
+            if (s_info.charging == 0 && s_info.battery < LOW * 1000u) { rest("BATERIA BAIXA: DESEMPENHO REDUZIDO"); want = 0; }
+            else if (s_info.celsius >= HOT) { rest("CONSOLE QUENTE: DESEMPENHO REDUZIDO"); want = 0; }
         }
         if (s_rests && !want && !on && turn % (4 * FULL_LOOK) == 0) {
             look(HZ2_DOCK_OFF);
@@ -296,26 +293,19 @@ static void keeper(void *unused)
         }
         const int docked = appletGetOperationMode() == AppletOperationMode_Console;
         const int may = want && !docked;
-        if (!want || !docked) told = 0;
-        else if (!told) { told = 1; if (hz_dev()) say("MODO D: JÁ ESTÁ NO DOCK"); }
         const int had = cable;
         if (may) { cable = hz2_dock_cable(); if (cable < 0) cable = had; }
         if (may && !cable) {
             const int first = !on || had, settled = first ? 0 : climb_look();
-            if (first) { climb_start(on ? "it was pulled" : "the start"); on = 1; }
+            if (first) { if (on) say("SEM FONTE EXTERNA: MODO PORTÁTIL"); climb_start(on ? "it was pulled" : "the start"); on = 1; }
             if (first || settled || turn % FULL_LOOK == 0) look(HZ2_DOCK_ON);
-            if (settled) {
-                log_info("settled");
-                char text[160];
-                snprintf(text, sizeof text, hz_t("MODO D LIGADO: GPU %u, CPU %u MHZ"), s_info.gpu_mhz, s_info.cpu_mhz);
-                if (hz_dev()) say_as_it_is(text);
-            }
+            if (settled) log_info("settled");
         } else if (may && (!on || !had || turn % FULL_LOOK == 0)) {   /* again now and then: sleep and the HOME menu may have lowered it */
-            if (on && !had) fprintf(stderr, "[hz2-dock] a cable: the dock's rate\n");
+            if (on && !had) { fprintf(stderr, "[hz2-dock] external power: the dock's rate\n"); say("FONTE EXTERNA: MODO DOCKED LIGADO"); }
             const int ok = raise(s_dock_hz[GPU]);
             if (!on && !ok) {
                 lower();
-                give_up("MODO D: O CONSOLE RECUSOU");
+                give_up();
                 look(HZ2_DOCK_REFUSED); log_info("refused");
                 continue;
             }
@@ -323,49 +313,32 @@ static void keeper(void *unused)
                 on = 1;
                 svcSleepThread(300000000ll);   /* the firmware settles before the CPU is timed */
                 look(HZ2_DOCK_ON); log_info("on");
-                char text[160];
-                snprintf(text, sizeof text, hz_t("MODO D LIGADO: GPU %u, CPU %u MHZ"), s_info.gpu_mhz, s_info.cpu_mhz);
-                if (hz_dev()) say_as_it_is(text);
             }
         } else if (!may && on) {
             on = 0;
             if (docked) { mutexLock(&s_lock); memset(s_hand_hz, 0, sizeof s_hand_hz); mutexUnlock(&s_lock); }   /* the system's own rates now */
             else lower();
-            if (!want && now_ns() >= s_text_until && hz_dev()) say("MODO D DESLIGADO");
             look(want ? HZ2_DOCK_ASKING : HZ2_DOCK_OFF); log_info("off");
         } else if (!want && !on && s_info.state != HZ2_DOCK_REFUSED && s_info.state != HZ2_DOCK_OFF) look(HZ2_DOCK_OFF);
         if (on && turn % SAY_LOOKS == 0) log_info("still on");
     }
 }
 
-void hz2_dock_toggle(void)
+void hz2_dock_start(void)
 {
     static Thread t;
-    if (!__atomic_exchange_n(&s_running, 1, __ATOMIC_ACQ_REL)) {
-        if (R_FAILED(threadCreate(&t, keeper, NULL, NULL, 0x8000, 0x2C, -2)) || R_FAILED(threadStart(&t))) {
-            __atomic_store_n(&s_running, 0, __ATOMIC_RELEASE);
-            fprintf(stderr, "[hz2-dock] no thread\n");
-            return;
-        }
-    }
-    const int on = !__atomic_load_n(&s_wanted, __ATOMIC_ACQUIRE);
-    if (on) { mutexLock(&s_lock); s_info.state = HZ2_DOCK_ASKING; mutexUnlock(&s_lock); }
-    s_rests = 0;
-    if (hz_dev()) say(on ? "MODO D: LIGANDO..." : "MODO D: DESLIGANDO...");
-    if (!on) s_text_until = 0;
-    __atomic_store_n(&s_wanted, on, __ATOMIC_RELEASE);
-}
-void hz2_dock_auto(void)
-{
-    static int done;
-    const char *e = getenv("HZ_DOCK_AUTO");
-    if (done || !e || strcmp(e, "1")) return;
-    done = 1;
-    if (!__atomic_load_n(&s_wanted, __ATOMIC_ACQUIRE)) hz2_dock_toggle();
+    const char *e = getenv("HZ_DOCKED");
+    if (__atomic_load_n(&s_running, __ATOMIC_ACQUIRE) || (e && !strcmp(e, "0"))) return;
+    s_info.state = HZ2_DOCK_ASKING;
+    __atomic_store_n(&s_wanted, 1, __ATOMIC_RELEASE);
+    __atomic_store_n(&s_running, 1, __ATOMIC_RELEASE);
+    if (R_SUCCEEDED(threadCreate(&t, keeper, NULL, NULL, 0x8000, 0x2C, -2)) && R_SUCCEEDED(threadStart(&t))) return;
+    __atomic_store_n(&s_running, 0, __ATOMIC_RELEASE);
+    fprintf(stderr, "[hz2-dock] no thread\n");
 }
 void hz2_dock_get(hz2_dock_info *out)
 {
-    if (!__atomic_load_n(&s_running, __ATOMIC_ACQUIRE)) { *out = (hz2_dock_info){.charging = -1}; return; }
+    if (!__atomic_load_n(&s_running, __ATOMIC_ACQUIRE)) { *out = (hz2_dock_info){.charging = -1, .cable = -1}; return; }
     mutexLock(&s_lock); *out = s_info; mutexUnlock(&s_lock);
 }
 int hz2_dock_banner(char *text, unsigned size)

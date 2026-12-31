@@ -6,6 +6,11 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
+## 0.1.8 (31/12/2026)
+- O "modo D" virou modo docked: aumenta as frequências da placa de vídeo quando o console reconhece uma fonte externa. Liga sozinho, sem opção no menu e sem atalho.
+- Um aviso curto diz quando a fonte externa entra ou sai no meio do jogo.
+- Só na bateria, a placa de vídeo sobe só um pouco, até onde o processador não é cortado.
+
 ## 0.1.7 (31/12/2026)
 - Modo D sem cabo: o port não força mais 1007 MHz. Ele sobe a placa de vídeo aos poucos e para antes de o console cortar o processador pela metade.
 - Tirar o cabo no meio do jogo não derruba mais o processador: a placa desce na hora e a busca recomeça. Com o cabo de volta, ela retorna aos 1007 MHz.

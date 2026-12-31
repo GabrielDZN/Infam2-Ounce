@@ -57,7 +57,7 @@ Every setting is a line in `switch/infamous2-port/env-286.txt`, copied from `env
 
 | Setting | |
 |---|---|
-| `HZ_DEV=1` | The test tools: D mode by hand (hold L + R for 3 s), the 60-second log (hold ZL + ZR for 1.5 s), and the build's own switches in the start menu. |
+| `HZ_DEV=1` | The test tools: the 60-second log (hold ZL + ZR for 1.5 s), and the build's own switches in the start menu. |
 | `HZ_MODE=desempenho\|avancado` | The picture mode; `HZ_MODE_OTHER=livre\|equilibrado\|qualidade` names the one that Advanced uses. |
 | `HZ_DETAIL_CULL=<0..0.2>` | Hides objects that look smaller than this. `HZ_CULL_NEAR=<m>` spares everything that close to Cole. |
 | `HZ_DETAIL_STEP=<0..8>` | The game's own detail ladder as a floor. 0 = full detail. |
@@ -137,7 +137,7 @@ settings while you play: `status`, `tail [N] [log]`, `cmd 'KEY=VALUE'` (applied 
 | `switch/horizon/src/hz_menu.c` | The in-game settings menu (input thread, live apply, save to env.txt); drawn by `engine/libs/video/vk_switch_fps.inc`. |
 | `switch/horizon/src/hz_launcher.c`, `hz_ui.c`, `hz_storm.c` | The start menu (its picture is drawn by the CPU) and the three picture modes (`s_modes`). |
 | `switch/horizon/src/hz_perf.c`, `hz_capture.c`, `hz_diary.c` | The overlay, the 60-second log and the session diary. |
-| `switch2/horizon2/hz2_dock.c` | D mode: the GPU at the dock's rate in handheld. |
+| `switch2/horizon2/hz2_dock.c` | Docked mode in handheld: the GPU at the dock's rate with external power, and as far as the CPU allows without. |
 | `natives/main/switch/` | The main thread's functions rewritten in C++ (from the PC port v0.7), chosen in `switch_rows.h`. |
 | `switch/horizon/src/hz_tls.c` | The sampling profiler also walks call chains (`HZPROF2`). |
 | `switch2/scripts/` | The container build: `deps`, `glslang`, `lift`, `compile` (with PGO modes), `link` (libounce, OunceVK), `lsfg`, `pgo_rt.sh` (compiler-rt's profile runtime for the console), `sdcard.sh`. |
