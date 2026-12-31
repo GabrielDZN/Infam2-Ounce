@@ -1,0 +1,19 @@
+# Versões
+
+- **0.0.x**: cada montagem nova que vai para o console sobe o último número.
+- **0.x.0**: um grande avanço sobe o número do meio.
+- **1.0.0**: a versão final do roadmap.
+
+O número fica em `switch/horizon/include/inf2_versao.h`.
+
+## 0.0.16 (30/12/2026)
+- Funções refeitas da tarefa principal, do port de PC v0.7.0: 167, em dois níveis (Seguras e Todas), desligadas de fábrica.
+- Corte de triângulos no menu inicial, desligado: conserta o rosto do Cole ao longe.
+- 540p no menu inicial.
+- Número da versão no menu inicial, no menu do jogo, no hbmenu e nos logs.
+
+## Antes da numeração (30/12/2026)
+- Junção com o checkpoint 286 do Switch 1, menu inicial e menu gráfico em português, medidor, pular cutscenes, vibração.
+- Cutscenes a 30 fps.
+- Log de 60 segundos com aviso na tela.
+- SAIR DO JOGO volta ao hbmenu, e o hbmenu abre de novo sem reiniciar o console.

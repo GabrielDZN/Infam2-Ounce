@@ -45,6 +45,7 @@
 #include <hz_menu.h>
 #define HZ_APP "sdmc:/switch/infamous2-port"
 #include <hz_build.h>
+#include <inf2_versao.h>
 #include <hz_fps_hud.h>
 #include <hz_menu.h>
 #ifdef HZ_RENDERER_PGO
@@ -1241,7 +1242,7 @@ int __wrap_main(int argc, char **argv)
     screen("EBOOT   %s\n", file_bytes(HZ_APP "/EBOOT.elf") > 0 ? "found" : "MISSING: " HZ_APP "/EBOOT.elf");
     screen("disc    %s\n", file_bytes(HZ_APP "/game/disc/PS3_GAME/PARAM.SFO") > 0 ? "found" : "not on the card (boot stops at the first disc file)");
     text_console_refresh();
-    fprintf(stderr, "[hz] " HZ_VERSION " process memory %llu MiB, env.txt settings %d\n",
+    fprintf(stderr, "[hz] versao " INF2_VERSAO " " HZ_VERSION " process memory %llu MiB, env.txt settings %d\n",
             (unsigned long long)(total_memory >> 20), from_file);
 #ifdef __SWITCH2__
     hz2_clocks_start();   /* the CPU to HZ2_CPU_MHZ (default 1702) now that env.txt is read */

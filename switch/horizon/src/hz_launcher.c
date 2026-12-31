@@ -12,6 +12,7 @@
  * so a level changed in the menu is complete from the next start on. */
 #include <hz_launcher.h>
 #include <hz_menu.h>
+#include <inf2_versao.h>
 #include <switch.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -175,7 +176,7 @@ static int store(void)
 }
 static void draw(int sel, int left, const char *note)
 {
-    out("\x1b[2;1H\x1b[36;1m   inFAMOUS 2 - Switch 2\x1b[0m\x1b[K\n\n");
+    out("\x1b[2;1H\x1b[36;1m   inFAMOUS 2 - Switch 2   versao " INF2_VERSAO "\x1b[0m\x1b[K\n\n");
     for (int i = 0; i < N; ++i) {
         const item *it = &s_items[i];
         if (!it->key) { out("\x1b[33;1m   %s\x1b[0m\x1b[K\n", it->label); continue; }

@@ -11,6 +11,7 @@
  * its next pass (the detail ladder each second, for instance). Number edits apply 250 ms after the last
  * press so holding a direction does not restart frame generation on every step. "Save to env.txt" writes the
  * menu's values into env.txt, so they hold on the next start too. */
+#include <inf2_versao.h>
 #include <hz_menu.h>
 #include <hz_capture.h>
 #include <hz_fps_hud.h>
@@ -292,8 +293,8 @@ static void layout(void)
     char value[24];
     memset(&v, 0, sizeof v);
     v.open = s_open;
-    if (s_fps >= 0) snprintf(v.text[0], sizeof v.text[0], " GRAFICOS                      %5.1f FPS", s_fps);
-    else snprintf(v.text[0], sizeof v.text[0], " GRAFICOS");
+    if (s_fps >= 0) snprintf(v.text[0], sizeof v.text[0], " GRAFICOS   V" INF2_VERSAO "            %5.1f FPS", s_fps);
+    else snprintf(v.text[0], sizeof v.text[0], " GRAFICOS   V" INF2_VERSAO);
     v.style[0] = HZ_MENU_TITLE;
     int r = 1;
     enum { SHOWN = HZ_MENU_ROWS - 4 };   /* the list scrolls: the selected line stays inside */

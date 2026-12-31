@@ -3,6 +3,7 @@
  * place and a 20 s sampling profile, hz_entry.c), which does slow the game a little. Text in Portuguese, ASCII. */
 #include <hz_capture.h>
 #include <hz_build.h>
+#include <inf2_versao.h>
 #include <hz_fps_hud.h>
 #include <hz_layer.h>
 #include <hz_perf.h>
@@ -155,7 +156,7 @@ static void write_file(uint64_t elapsed_ns, const uint64_t *t0, const uint64_t *
     strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tm);
 
     put("inFAMOUS 2 no Switch 2: captura de desempenho\n");
-    put("versao %s | gravada em %04d-%02d-%02d %02d:%02d:%02d | %.0f s depois de abrir | iniciada por %s | %.1f s\n", HZ_VERSION,
+    put("versao " INF2_VERSAO " (%s) | gravada em %04d-%02d-%02d %02d:%02d:%02d | %.0f s depois de abrir | iniciada por %s | %.1f s\n", HZ_VERSION,
         tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec, (double)(s_begin_ns - s_boot_ns) / 1e9, s_how, wall);
     put("console: %s\n\n", appletGetOperationMode() == AppletOperationMode_Console ? "no dock" : "portatil");
 
