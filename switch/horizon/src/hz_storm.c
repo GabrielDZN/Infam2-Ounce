@@ -59,8 +59,24 @@ hz_storm hz_storm_at(unsigned ms, unsigned from)
     return s;
 }
 
+void hz_storm_touch(unsigned ms, float *roll, float *tick)
+{
+    *roll = *tick = 0;
+    unsigned n = ms / HZ_STORM_CYCLE * ROUND;
+    if (n) --n;
+    for (;; ++n) {
+        const hz_storm_strike k = hz_storm_nth(n);
+        if (k.at > ms) return;
+        if (ms - k.at < 45 && k.power > .9f) *tick = .10f * k.power;   /* the strong ones only */
+        if (ms < k.thunder || ms - k.thunder > 620) continue;
+        const float t = (float)(ms - k.thunder) / 620, v = .20f * k.power * (t < .16f ? t / .16f : (1 - t) * (1 - t) * 1.42f) * (.8f + .2f * sinf(t * 31));
+        if (v > *roll) *roll = v;
+    }
+}
+
 /* ---- the sound --------------------------------------------------------------------------------------------------- */
-/* Quiet on purpose: rain far away, some wind, and thunder that rolls in without a crack. */
+/* Rain far away that is mostly single drops over a dull, uneven murmur (an even hiss sounds like a radio between stations),
+ * some wind, and thunder that stands well over them, rolling in without a crack. */
 static float noise(hz_storm_synth *s)   /* -1..1 */
 {
     s->seed ^= s->seed << 13; s->seed ^= s->seed >> 17; s->seed ^= s->seed << 5;
@@ -73,7 +89,22 @@ void hz_storm_seek(hz_storm_synth *s, unsigned ms)
     s->frame = (unsigned long long)ms * (HZ_STORM_RATE / 1000);
     s->mood = hz_storm_mood(ms);
     s->fade_to = 1; s->gust = s->gust_to = .6f;
+    s->shower[0] = s->shower[1] = s->shower_to[0] = s->shower_to[1] = .7f;
     while (hz_storm_nth(s->next).thunder < ms) ++s->next;
+}
+static void fall(hz_storm_synth *s)   /* one drop: a tiny tone that is gone in a few ms */
+{
+    for (int i = 0; i < HZ_STORM_DROPS; ++i) {
+        if (s->drop[i].left_for > 0) continue;
+        const float a = .5f + .5f * noise(s), big = a * a * a, side = .7f * noise(s);
+        const float w = 6.2832f * (3000 - 2100 * big + 500 * noise(s)) / HZ_STORM_RATE;      /* the big ones are lower */
+        const float r = 1 - 1 / ((.0016f + .0045f * big) * HZ_STORM_RATE);
+        s->drop[i].a1 = 2 * r * cosf(w); s->drop[i].a2 = r * r;
+        s->drop[i].y2 = 0; s->drop[i].y1 = (.0050f + .030f * big) * sinf(w);
+        s->drop[i].left = 1 - side; s->drop[i].right = 1 + side;
+        s->drop[i].left_for = (int)((.008f + .022f * big) * HZ_STORM_RATE);
+        return;
+    }
 }
 static void thunder(hz_storm_synth *s, const hz_storm_strike *k)
 {
@@ -82,7 +113,7 @@ static void thunder(hz_storm_synth *s, const hz_storm_strike *k)
     const float mood = hz_storm_mood(k->at), side = (float)(hz_storm_bolts[k->bolt].x1 - 640) / 640 * .35f;
     memset(v, 0, sizeof *v);
     v->level = k->power * (1 - .3f * mood);         /* they overlap in the red storm: each a little softer */
-    v->fall = 1 - 1 / ((.55f + .1f * mood) * HZ_STORM_RATE);
+    v->fall = 1 - 1 / ((.80f + .1f * mood) * HZ_STORM_RATE);
     v->deep = 1 - .35f * mood;                     /* lower */
     v->left = 1 - side; v->right = 1 + side;
     v->roll = v->roll_to = 1;
@@ -97,6 +128,11 @@ void hz_storm_render(hz_storm_synth *s, int16_t *out, int frames)
             if (ms >= k.thunder) { thunder(s, &k); ++s->next; }
             if (ms % 700 == 0) s->gust_to = .6f + .4f * noise(s);
             s->gust += (s->gust_to - s->gust) * .0016f;
+            for (int c = 0; c < 2; ++c) {
+                if ((ms + (unsigned)c * 210) % 430 == 0) s->shower_to[c] = .7f + .3f * noise(s);
+                s->shower[c] += (s->shower_to[c] - s->shower[c]) * .004f;
+            }
+            if (noise(s) > .76f - .10f * s->mood) fall(s);        /* some 120 a second */
             for (int j = 0; j < 6; ++j) {
                 hz_storm_voice *v = &s->voice[j];
                 if (v->level > .0005f && --v->wait <= 0) { v->roll_to = .55f + .45f * noise(s); v->wait = 90 + (int)(70 * noise(s)); }
@@ -109,11 +145,18 @@ void hz_storm_render(hz_storm_synth *s, int16_t *out, int frames)
         s->wind[0] += f * s->wind[1];
         s->wind[1] += f * (both - s->wind[0] - .5f * s->wind[1]);
         const float wind = s->wind[1] * (.0018f + .0022f * s->gust) * (1 + .5f * s->mood);
-        for (int c = 0; c < 2; ++c) {   /* rain: noise without its lows and its sharpest highs */
-            s->rain[c] += .30f * (n[c] - s->rain[c]);
-            s->rain[2 + c] += .05f * (s->rain[c] - s->rain[2 + c]);
-            s->hiss[c] += .55f * (s->rain[c] - s->rain[2 + c] - s->hiss[c]);
-            lr[c] = s->hiss[c] * (.090f + .012f * s->gust + .006f * s->mood) + wind;
+        for (int c = 0; c < 2; ++c) {   /* the rain's murmur: noise under some 900 Hz, without its lows */
+            s->rain[c] += .11f * (n[c] - s->rain[c]);
+            s->rain[2 + c] += .11f * (s->rain[c] - s->rain[2 + c]);
+            s->rain[4 + c] += .025f * (s->rain[2 + c] - s->rain[4 + c]);
+            lr[c] = (s->rain[2 + c] - s->rain[4 + c]) * .072f * s->shower[c] * (1 + .15f * s->mood) + wind;
+        }
+        for (int j = 0; j < HZ_STORM_DROPS; ++j) {
+            if (s->drop[j].left_for <= 0) continue;
+            --s->drop[j].left_for;
+            const float y = s->drop[j].a1 * s->drop[j].y1 - s->drop[j].a2 * s->drop[j].y2;
+            s->drop[j].y2 = s->drop[j].y1; s->drop[j].y1 = y;
+            lr[0] += y * s->drop[j].left; lr[1] += y * s->drop[j].right;
         }
         for (int j = 0; j < 6; ++j) {   /* thunder: two bands of low noise that swell, roll and die away */
             hz_storm_voice *v = &s->voice[j];
@@ -126,7 +169,7 @@ void hz_storm_render(hz_storm_synth *s, int16_t *out, int frames)
             v->low[1] += .022f * v->deep * (v->low[0] - v->low[1]);
             v->mid[0] += .042f * v->deep * (both - v->mid[0]);
             v->mid[1] += .042f * v->deep * (v->mid[0] - v->mid[1]);
-            const float b = v->level * rise * rise * v->roll * (v->low[1] + (v->mid[1] - v->low[1]) * .55f * v->level);
+            const float b = 1.7f * v->level * rise * rise * v->roll * (v->low[1] + (v->mid[1] - v->low[1]) * (.45f + .55f * v->level));   /* (a small speaker plays the higher band only) */
             lr[0] += b * v->left; lr[1] += b * v->right;
         }
         const float step = 1.0f / 1920;   /* 40 ms from silence to full and back */
@@ -136,8 +179,8 @@ void hz_storm_render(hz_storm_synth *s, int16_t *out, int frames)
             s->out[c] = lr[c] - s->in[c] + .9965f * s->out[c];
             s->in[c] = lr[c];
             float v = s->out[c];
-            const float over = fabsf(v) - .085f;
-            if (over > 0) v = copysignf(.085f + .03f * over / (over + .03f), v);
+            const float over = fabsf(v) - .17f;
+            if (over > 0) v = copysignf(.17f + .05f * over / (over + .05f), v);
             out[c] = (int16_t)lrintf(v * s->fade * s->fade * 32767);
         }
     }

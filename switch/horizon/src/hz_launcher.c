@@ -20,6 +20,7 @@
 #include <hz_launcher.h>
 #include <hz_loading.h>
 #include <hz_menu.h>
+#include <hz_rumble.h>
 #include <hz_storm.h>
 #include <hz_ui.h>
 #include <inf2_versao.h>
@@ -589,6 +590,13 @@ int hz_launcher_run(int wait)
             sound = !sound;
             if (sound) hz_storm_sound_on((unsigned)((now - begin) / (freq / 1000))); else hz_storm_sound_off();
         }
+        if (picture) {   /* the storm in the hands, as strong as the game's vibration is set and never more than a murmur */
+            float roll = 0, tick = 0;
+            const int strength = s_pick[row_of("PS3_RUMBLE_STRENGTH")];   /* 0 = off */
+            if (sound && strength) hz_storm_touch((unsigned)((now - begin) / (freq / 1000)), &roll, &tick);
+            const float by = strength < 0 ? 1 : .5f + .25f * (float)strength;
+            hz_rumble_feel(roll * by, 62.0f, tick * by, 180.0f);
+        }
         if (picture) {   /* at once when something changed, else 30 times a second */
             if (!pressed && left == left_was && now - drawn_at < freq / 30) { svcSleepThread(5000000ll); continue; }
             left_was = left; drawn_at = now;
@@ -599,6 +607,7 @@ int hz_launcher_run(int wait)
         consoleUpdate(NULL);
     }
     hz_storm_sound_off();   /* it fades out while the rest is put away */
+    hz_rumble_feel(0, 62.0f, 0, 180.0f);
     const int loading = picture && start && !quit && strike(sel, note, (unsigned)((armGetSystemTick() - begin) / (freq / 1000)));
     if (!loading) { hz_loading_end(); hz_ui_close(); }
     if (!start || quit) { hz_storm_sound_close(); return 0; }   /* "Sair", or HOME > Close while the menu was open */

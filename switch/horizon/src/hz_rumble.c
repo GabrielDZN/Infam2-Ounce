@@ -15,7 +15,24 @@ void hz_rumble_set(int port, uint16_t lo, uint16_t hi, unsigned hold_ms)
     __atomic_store_n(&s_level, lo | (uint32_t)hi << 16, __ATOMIC_RELEASE);
 }
 
+static void send(uint32_t level, HidVibrationValue *v);
+/* The actuators' own two bands with a pitch each, which the PS3's motors do not have. The menu's thread only, before the game. */
+void hz_rumble_feel(float low, float low_hz, float high, float high_hz)
+{
+    HidVibrationValue v[2];
+    for (int i = 0; i < 2; ++i) v[i] = (HidVibrationValue){low, low_hz, high, high_hz};
+    send(low > 0 || high > 0, v);
+}
 void hz_rumble_tick(void)
+{
+    uint32_t level = __atomic_load_n(&s_level, __ATOMIC_ACQUIRE);
+    if (level && armGetSystemTick() >= __atomic_load_n(&s_until, __ATOMIC_RELAXED)) level = 0;
+    HidVibrationValue v[2];
+    for (int i = 0; i < 2; ++i)   /* the PS3's small motor is the weaker one */
+        v[i] = (HidVibrationValue){(float)(level & 0xFFFFu) / 65535.0f, 160.0f, (float)(level >> 16) / 65535.0f * 0.6f, 320.0f};
+    send(level, v);
+}
+static void send(uint32_t level, HidVibrationValue *v)   /* level: a number for these values, 0 = still */
 {
     static const struct { HidNpadIdType id; HidNpadStyleTag style; int n; } k[] = {
         {HidNpadIdType_Handheld, HidNpadStyleTag_NpadHandheld, 2}, {HidNpadIdType_No1, HidNpadStyleTag_NpadFullKey, 2},
@@ -27,15 +44,15 @@ void hz_rumble_tick(void)
     static signed char state[K];       /* 0 = not asked, 1 = ready, -1 = refused */
     static uint32_t sent;
     static int on = -1;                /* the entry that vibrates now */
-    uint32_t level = __atomic_load_n(&s_level, __ATOMIC_ACQUIRE);
-    if (level && armGetSystemTick() >= __atomic_load_n(&s_until, __ATOMIC_RELAXED)) level = 0;
+    static HidVibrationValue still[2] = {{0, 160.0f, 0, 320.0f}, {0, 160.0f, 0, 320.0f}};
+    static float was;
     if (!level && !sent) return;
     int now = -1;
     for (int i = 0; i < K && now < 0; ++i)
         if (hidGetNpadStyleSet(k[i].id) & k[i].style) now = i;
-    if (level == sent && now == on) return;
-    HidVibrationValue v[2] = {{0, 160.0f, 0, 320.0f}, {0, 160.0f, 0, 320.0f}};
-    if (on >= 0 && on != now) hidSendVibrationValues(h[on], v, k[on].n);   /* the controller changed: stop the old one */
+    if (level == sent && now == on && v[0].amp_low == was) return;
+    was = v[0].amp_low;
+    if (on >= 0 && on != now) hidSendVibrationValues(h[on], still, k[on].n);   /* the controller changed: stop the old one */
     on = -1;
     sent = level;
     if (now < 0) return;
@@ -46,10 +63,6 @@ void hz_rumble_tick(void)
                 R_SUCCEEDED(rc) ? "ready" : "refused", (unsigned)rc);
     }
     if (state[now] < 0) return;
-    for (int i = 0; i < 2; ++i) {
-        v[i].amp_low = (float)(level & 0xFFFFu) / 65535.0f;
-        v[i].amp_high = (float)(level >> 16) / 65535.0f * 0.6f;   /* the PS3's small motor is the weaker one */
-    }
     hidSendVibrationValues(h[now], v, k[now].n);
     on = now;
 }
