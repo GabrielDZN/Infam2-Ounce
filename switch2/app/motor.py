@@ -349,6 +349,8 @@ def place(on, log, ready, dest, base, share):
 
 def everything(on, source, update, key, dest):
     """the Start button; returns where the game was put"""
+    source, dest = os.path.abspath(source), os.path.abspath(dest)      # the tools run in the port's own folder
+    update, key = (os.path.abspath(p) if p else "" for p in (update, key))
     log = Log()
     on.say(f"log: {log.path}")
     log.line(f"version {version()}")
