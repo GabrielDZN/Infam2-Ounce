@@ -22,3 +22,19 @@ unsigned long long ps3_ms_now(void)
     return (unsigned long long)t.tv_sec * 1000u + (unsigned long long)t.tv_nsec / 1000000u;
 #endif
 }
+
+/* The Switch build's draw engine also names the console's input and trace probes: all off here. Only linked with
+ * -D__SWITCH__ (vk_threaded_host.sh, variants sw and tsansw). */
+#ifdef __SWITCH__
+#include "hz_input_probe.h"
+#include "hz_pose_link.h"
+#include "hz_jump_flow.h"
+#include "rsx_trace241.h"
+int hz_link_enabled, hz_flow_enabled;
+int hz_link_draw(uint64_t seq, unsigned draw) { (void)seq; (void)draw; return 0; }
+int hz_flow_watching(void) { return 0; }
+void hz_flow_render(void) {}
+unsigned hz_pause_epoch(void) { return 0; }
+uint64_t hz_input_stamp(void) { return 0; }
+_Thread_local rsx241_state rsx241;
+#endif

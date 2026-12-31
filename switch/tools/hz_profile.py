@@ -20,8 +20,10 @@ prof, elf = args[0], args[1]
 
 data = open(prof, "rb").read()
 magic, code_ref, rate, threads = struct.unpack_from("<8sQQQ", data, 0)
-assert magic.startswith(b"HZPROF1"), "not a profile file"
-samples = [struct.unpack_from("<IIQQ", data, 32 + i * 24) for i in range((len(data) - 32) // 24)]
+assert magic.startswith((b"HZPROF1", b"HZPROF2")), "not a profile file"
+# HZPROF2 (HZ_PROFILE_CHAINS=1): a longer header and record, each record starting with the same 24 bytes (hz_prof_chain.h)
+head, record = struct.unpack_from("<II", data, 32) if magic.startswith(b"HZPROF2") else (32, 24)
+samples = [struct.unpack_from("<IIQQ", data, head + i * record) for i in range((len(data) - head) // record)]
 
 symbols = []
 for line in subprocess.run([nm, "-n", "--defined-only", elf], capture_output=True, text=True).stdout.splitlines():

@@ -6,6 +6,7 @@
  *
  * HZ_OPT=<0|1|2>: the optimisations of the Switch 1 checkpoint 286, most of which are off unless asked for:
  * 0 = none, 1 = the CPU natives that check themselves, 2 = everything of its test profile that this port can use.
+ * HZ_DRAW_THREADS=<0|1|2>: the Vulkan recording on a worker thread (engine/libs/video/vk_threaded_rec.h, vk_threaded_be.h);
  * HZ_MAIN=<0|1|2>[c]: the main thread's functions rewritten by the PC port v0.7.0 (natives/main/switch/switch_rows.h);
  * c = each call also runs the game's version and is compared with it (slow; the table goes to stderr.log).
  * HZ_OPT's are applied under env.txt (a line there wins), in the constructor that reads it: a few are read before main(),
@@ -42,6 +43,7 @@ static const choice c_onoff[] = {{"Desligado", "0"}, {"Ligado", "1"}};
 static const choice c_rumble[] = {{"Desligada", "0"}, {"Fraca", "50"}, {"Normal", "100"}, {"Forte", "150"}};
 static const choice c_opt[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}};
 static const choice c_main[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}, {"Seguras + conferir", "1c"}, {"Todas + conferir", "2c"}};
+static const choice c_draws[] = {{"1 nucleo (como antes)", "0"}, {"2 nucleos", "1"}, {"2 nucleos, mais (teste)", "2"}};
 static const choice c_trim[] = {{"Desligado", "0"}, {"Ligado", "1"}};
 static const choice c_peds[] = {{"100%", NULL}, {"75%", "0.75"}, {"50%", "0.5"}, {"25%", "0.25"}};
 static const choice c_cars[] = {{"100%", NULL}, {"50%", "0.5"}, {"Sem carros", "0"}};
@@ -64,6 +66,7 @@ static const item s_items[] = {
     {"DESEMPENHO", NULL, NULL, 0, 0, NULL},
     {"Otimizacoes da 286", "HZ_OPT", C(c_opt), 1, "Comece por Seguras. Se mudar, feche e abra o jogo de novo"},
     {"Funcoes refeitas (v0.7)", "HZ_MAIN", C(c_main), 0, "Alivia a tarefa principal. Conferir e lento: so para achar erros"},
+    {"Tarefa dos desenhos", "HZ_DRAW_THREADS", C(c_draws), 0, "Passa parte do preparo da imagem para um nucleo parado"},
     {"Corte de triangulos", "PS3RECOMP_MESH_TRIM", C(c_trim), 0, "Ligado quebra o rosto do Cole ao longe"},
     {"Pedestres", "HZ_PED_DENSITY", C(c_peds), 0, "Menos gente na rua, mais fps"},
     {"Transito", "HZ_TRAFFIC", C(c_cars), 0, "Menos carros, mais fps"},
@@ -122,6 +125,16 @@ void hz_launcher_early(void)
     const int level = e && *e ? atoi(e) : 1;
     if (level >= 1) for (size_t i = 0; i < sizeof s_opt_safe / sizeof s_opt_safe[0]; ++i) setenv(s_opt_safe[i].key, s_opt_safe[i].value, 0);
     if (level >= 2) for (size_t i = 0; i < sizeof s_opt_all / sizeof s_opt_all[0]; ++i) setenv(s_opt_all[i].key, s_opt_all[i].value, 0);
+    /* HZ_DRAW_THREADS: 1 = the driver's recording on a second thread, 2 = the backend's draw work too (then without the GPU
+     * skinning, vk_threaded_be.h). The present stays on the RSX thread: the meter's GPU time, LSFG and the exit are made for that. */
+    const char *d = getenv("HZ_DRAW_THREADS");
+    if (d && *d) {
+        const int draws = atoi(d);
+        setenv("PS3RECOMP_VK_THREADED", draws >= 1 ? "1" : "0", 1);
+        setenv("PS3RECOMP_VK_BT", draws >= 2 ? "1" : "0", 1);
+        setenv("PS3RECOMP_VK_PRESENT_ASYNC", "0", 1);
+    }
+    setenv("HZ_PROFILE_CHAINS", "1", 0);   /* the 60 s log's profile says which part of the game called what */
 }
 
 /* ---- the menu ------------------------------------------------------------------------------------------------- */

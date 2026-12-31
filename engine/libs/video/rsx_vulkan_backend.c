@@ -1580,7 +1580,9 @@ static VkResult vk_begin_result(void)
     if (span_on<0) {
         const char *threaded=getenv("PS3RECOMP_VK_THREADED");
         const char *async_present=getenv("PS3RECOMP_VK_PRESENT_ASYNC");
-        if (s_gp.on>0 || (threaded && *threaded!='0') || (async_present && *async_present!='0')) span_on=0;
+        /* with a recording worker the stamps are ring records of the same command buffer; a present run by the worker is not covered */
+        const int worker_presents=threaded && *threaded && *threaded!='0' && !(async_present && *async_present=='0');
+        if (s_gp.on>0 || worker_presents) span_on=0;
         else vk_span_init(s_vk.phys,s_vk.timestamp_bits);
     }
     vk_span_begin();

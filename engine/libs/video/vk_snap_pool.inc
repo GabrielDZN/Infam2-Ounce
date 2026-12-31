@@ -38,10 +38,17 @@ static __attribute__((noinline)) void vk_snap_gate_resolve(void)
 {
     const char* value = getenv("PS3RECOMP_VK_SNAP_POOL");
     const int requested = value && value[0] == '1';
-    if (requested && s_tq.running)
-        fprintf(stderr, "[snap-pool] PS3RECOMP_VK_SNAP_POOL=1 ignored: PS3RECOMP_VK_THREADED=1 records on a worker "
-                        "thread, where the return-after-completion rule is not shown\n");
-    s_snap.gate = (requested && !s_tq.running) ? VK_SNAP_GATE_ON : VK_SNAP_GATE_OFF;
+    /* With PS3RECOMP_VK_THREADED=1 the rule still holds: an image comes back either when no batch is open and no other
+     * slot is pending (vk_destroy_image), or after the fence of its batch (the dead list), and that batch's submit drained
+     * the ring. A new use of the image is recorded behind every older one, in ring order. With PS3RECOMP_VK_BT=1 the
+     * releases run on the worker and the snapshots on the engine's thread after a drain: never both at once. A present run
+     * by the worker (PS3RECOMP_VK_PRESENT_ASYNC) was not looked at, so the pool stays off with it. */
+    const char* async = getenv("PS3RECOMP_VK_PRESENT_ASYNC");
+    const int worker_presents = s_tq.running && !(async && async[0] == '0');
+    if (requested && worker_presents)
+        fprintf(stderr, "[snap-pool] PS3RECOMP_VK_SNAP_POOL=1 ignored: the recording worker also presents "
+                        "(PS3RECOMP_VK_PRESENT_ASYNC)\n");
+    s_snap.gate = (requested && !worker_presents) ? VK_SNAP_GATE_ON : VK_SNAP_GATE_OFF;
 }
 
 static inline int vk_snap_gate_is_on(void)

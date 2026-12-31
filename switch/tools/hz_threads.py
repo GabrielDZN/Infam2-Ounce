@@ -28,13 +28,14 @@ def name(off):
 
 for path in profiles:
     d = open(path, "rb").read()
-    _, ref, _, _ = struct.unpack_from("<8sQQQ", d, 0)
+    magic, ref, _, _ = struct.unpack_from("<8sQQQ", d, 0)
+    head, record = struct.unpack_from("<II", d, 32) if magic.startswith(b"HZPROF2") else (32, 24)   # as in hz_profile.py
     base = ref - handler
     pcs = collections.defaultdict(collections.Counter)
     waits = collections.defaultdict(collections.Counter)
     total = collections.Counter()
-    for i in range((len(d) - 32) // 24):
-        th, _, pc, lr = struct.unpack_from("<IIQQ", d, 32 + i * 24)
+    for i in range((len(d) - head) // record):
+        th, _, pc, lr = struct.unpack_from("<IIQQ", d, head + i * record)
         if th not in wanted:
             continue
         n = name(pc - base)

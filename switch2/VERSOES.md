@@ -6,6 +6,11 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
+## 0.0.17 (31/12/2026)
+- "Tarefa dos desenhos" no menu inicial: parte do preparo da imagem passa para outro núcleo. Dois níveis, desligada de fábrica.
+- Iluminação por blocos, reaproveitamento das sombras e tempo da GPU no medidor funcionam junto com ela.
+- O log de 60 s registra quais partes do jogo chamaram o quê na tarefa principal.
+
 ## 0.0.16 (30/12/2026)
 - Funções refeitas da tarefa principal, do port de PC v0.7.0: 167, em dois níveis (Seguras e Todas), desligadas de fábrica.
 - Corte de triângulos no menu inicial, desligado: conserta o rosto do Cole ao longe.

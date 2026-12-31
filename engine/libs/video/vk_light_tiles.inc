@@ -22,7 +22,10 @@
  *    of the batch (the pass ring of vk_pass_ring). The descriptor sets are per slot and ring entry. Nothing is allocated per
  *    frame.
  *  - Refused (the full loop runs): PS3RECOMP_VK_BATCH=0 (the counters are read when the batch completes),
- *    PS3RECOMP_VK_THREADED=1, a shader, pipeline, buffer or descriptor that could not be made (logged once).
+ *    a shader, pipeline, buffer or descriptor that could not be made (logged once).
+ *  - With PS3RECOMP_VK_THREADED=1 the pass is recorded like the other passes: every vkCmd* here has a thunk
+ *    (vk_threaded_rec.h), so the dispatches keep their place in the ring, and the counters are read after the fence of a
+ *    submit that drained it. With PS3RECOMP_VK_BT=1 the engine's light_pass drains first and runs on the engine's thread.
  */
 #define VK_LT_TILE_SHIFT   4                       /* light_tiles.comp kTilePx = 1 << this */
 #define VK_LT_LIST_STRIDE  256                     /* words of one tile's list: the count, then the indices */
@@ -316,7 +319,6 @@ static int vk_lt_prepare(int dithered, VkRenderPass rp, u32 w, u32 h)
 {
     if (s_lt.failed) return 0;
     if (!vk_batch_on()) return vk_lt_refuse("PS3RECOMP_VK_BATCH=0: the counters are read when the batch completes");
-    if (s_tq.running) return vk_lt_refuse("PS3RECOMP_VK_THREADED=1: a worker thread records the draws");
     if (!s_lt.ready && !vk_lt_create_objects()) return 0;
     if (!vk_lt_ensure_light_pipeline(dithered, rp)) return 0;
     const u32 tiles = ((w + VK_LT_TILE_PX - 1u) >> VK_LT_TILE_SHIFT) * ((h + VK_LT_TILE_PX - 1u) >> VK_LT_TILE_SHIFT);

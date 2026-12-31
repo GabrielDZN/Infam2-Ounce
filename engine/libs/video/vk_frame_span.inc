@@ -1,5 +1,5 @@
 #include <hz_perf.h>
-/* Owned by the unthreaded Vulkan renderer. Record three stamps in the final
+/* Owned by the thread that presents (never the recording worker: vk_begin_result). Record three stamps in the final
  * game command buffer. Read only after the normal slot wait, without WAIT_BIT.
  * Mid-frame flushes, the preceding Edge dispatch and later LSFG work are outside
  * this interval. A missing query must never interfere with presentation. */

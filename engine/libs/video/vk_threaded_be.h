@@ -173,6 +173,9 @@ static u32 bt_ssao_pass(void* u, u32 depth, u32 normals, const void* consts, u32
 /* (ripples) reads a handle the last ssao_pass (synchronous, this thread) made: no drain */
 static u32 bt_ssao_half_depth(void* u)
 { (void)u; return s_bt_real.ssao_half_depth(s_bt_real.user); }
+/* (Switch) the pause picture's copy records commands and makes an image: behind the queued draws, on this thread */
+static int bt_pause_scene_copy(void* u, u32 surface, int restore)
+{ (void)u; bt_forget(); vk_tq_sync(); return s_bt_real.pause_scene_copy(s_bt_real.user, surface, restore); }
 /* (rsx-par2) image_load / image_save are file + PNG code that touch no backend
  * state, and the texture-pack preload thread calls image_load: straight
  * through, from whatever thread (no drain -- see vk_tq_sync -- and no touch of
@@ -624,6 +627,7 @@ static const rsx_draw_backend* vk_bt_install(const rsx_draw_backend* real)
     BT_SET(image_load) BT_SET(image_save) BT_SET(set_hud) BT_SET(set_depth_bias) BT_SET(set_depth_clamp)
     BT_SET(draw_vbuf_ib) BT_SET(vbuf_prefetch) BT_SET(vs_constants_gen)
     BT_SET(tag_depth_offset)                                   /* (fp3) */
+    BT_SET(pause_scene_copy)
 #ifdef __SWITCH__
     BT_SET(bind_vs_constants_sparse)                           /* (fp3) */
     s_tq_presync = bt_shadow_presync;
