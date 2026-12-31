@@ -42,6 +42,7 @@
 #include <hz_loading.h>
 #include <hz_capture.h>
 #include <hz_diary.h>
+#include <hz_crash.h>
 #include <hz_quit.h>
 #include <hz_perf.h>
 #include <hz_menu.h>
@@ -1244,6 +1245,7 @@ int __wrap_main(int argc, char **argv)
                 !!s_logs[LOG_PLAY], HZ_LOG_CAPACITY);
     }
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
+    hz_crash_look();   /* the last session, before anything writes over what it left */
     if (s_screen_owned && !hz_launcher_run(back_to_menu)) {   /* the start menu: before anything below reads its settings */
         fprintf(stderr, "[quit] from the start menu\n");
         text_console_stop();

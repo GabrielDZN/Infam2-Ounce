@@ -608,6 +608,8 @@ void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v)
     }
 }
 
+#include "hz_ui_crash.inc"
+
 /* ---- the loading picture ------------------------------------------------------------------------------------------- */
 /* The one flash that takes the menu away: two bolts through the middle, and light everywhere. */
 void hz_ui_strike(uint32_t *pixels, uint32_t stride, unsigned since)

@@ -14,6 +14,7 @@
  * HZ_OPT's are applied under env.txt (a line there wins), in the constructor that reads it: a few are read before main(),
  * so a level changed in the menu is complete from the next start on. */
 #include <hz_console.h>
+#include <hz_crash.h>
 #include <hz_launcher.h>
 #include <hz_loading.h>
 #include <hz_menu.h>
@@ -452,6 +453,7 @@ int hz_launcher_run(int wait)
     padInitializeAny(&pad);
     load();
     if (picture) touch_open();
+    if (picture && hz_crash_found()) hz_crash_notice(&pad, finger_at);   /* the last session did not end well: said once */
     int tx = 0, ty = 0, finger_was = 0, first_touch = 1;
     hz_ui_hit on = {0};   /* what the finger came down on */
     int down_y = 0, down_top = 0, dragged = 0;

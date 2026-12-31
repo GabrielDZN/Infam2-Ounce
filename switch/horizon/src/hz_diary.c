@@ -23,9 +23,6 @@
 #include "hz2_dock.h"
 #endif
 
-#ifndef HZ_DIARY_DIR
-#define HZ_DIARY_DIR "sdmc:/switch/infamous2-port/logs"
-#endif
 extern char **environ;
 extern unsigned hz_battery_milli;   /* hz_tls.c */
 unsigned hz_window_hz(void);        /* hz_window.c */
@@ -106,7 +103,7 @@ static void flush(void)
 /* ---- the files ---- */
 static int older_first(const void *a, const void *b) { return strcmp((const char *)a, (const char *)b); }
 /* The names in the folder that start with `with`, oldest first (they hold the date). */
-static int files(const char *with, char (*name)[64], int max)
+int hz_diary_files(const char *with, char (*name)[64], int max)
 {
     DIR *d = opendir(HZ_DIARY_DIR);
     if (!d) return 0;
@@ -117,61 +114,13 @@ static int files(const char *with, char (*name)[64], int max)
     qsort(name, (size_t)n, sizeof name[0], older_first);
     return n;
 }
-static void keep_newest(const char *with, int keep)
+void hz_diary_keep(const char *with, int keep)
 {
     static char name[256][64];
     char path[160];
-    const int n = files(with, name, 256);
+    const int n = hz_diary_files(with, name, 256);
     for (int i = 0; i < n - keep; ++i) { snprintf(path, sizeof path, HZ_DIARY_DIR "/%s", name[i]); remove(path); }
 }
-/* The end of a file, at most `most` bytes from the start of a line, into `to`. Returns how many. */
-static size_t tail(const char *file, long most, char *to)
-{
-    char path[160];
-    snprintf(path, sizeof path, HZ_DIARY_DIR "/%s", file);
-    FILE *f = fopen(path, "rb");
-    if (!f) return 0;
-    fseek(f, 0, SEEK_END);
-    const long size = ftell(f), from = size > most ? size - most : 0;
-    fseek(f, from, SEEK_SET);
-    size_t n = fread(to, 1, (size_t)(size - from), f);
-    fclose(f);
-    if (from) {   /* the first line is a part of one */
-        const char *line = memchr(to, '\n', n);
-        if (line) { n -= (size_t)(line + 1 - to); memmove(to, line + 1, n); }
-    }
-    to[n] = 0;
-    return n;
-}
-/* The session before this one has no end: what it left is put aside before anything writes over it. */
-static void look_back(const char *stamp)
-{
-    enum { LAST = 256 * 1024 };
-    static char name[256][64];
-    const int n = files("partida-", name, 256);
-    char *was = n ? malloc(LAST + 1) : NULL;
-    if (!was) return;
-    if (tail(name[n - 1], 400, was) && !strstr(was, "#fim")) {
-        char path[160];
-        snprintf(path, sizeof path, HZ_DIARY_DIR "/queda-%s.txt", stamp);
-        FILE *f = fopen(path, "wb");
-        if (f) {
-            fprintf(f, "A partida %s acabou sem o fim normal: o jogo travou, fechou sozinho, ou foi fechado pelo HOME.\n", name[n - 1]);
-            static const struct { const char *file, *what; long most; } parts[] = {
-                {NULL, "ULTIMOS MINUTOS DO DIARIO", 24 * 1024}, {"fault.log.prev", "ERRO GRAVE (fault.log.prev)", 64 * 1024},
-                {"stderr.log.prev", "FIM DO REGISTRO (stderr.log.prev)", LAST}, {"saida.txt", "SAIDA (saida.txt)", 8 * 1024}};
-            for (unsigned i = 0; i < sizeof parts / sizeof parts[0]; ++i) {
-                const size_t got = tail(parts[i].file ? parts[i].file : name[n - 1], parts[i].most, was);
-                fprintf(f, "\n==== %s\n", parts[i].what);
-                if (got) fwrite(was, 1, got, f); else fputs("(vazio)\n", f);
-            }
-            fclose(f);
-            fprintf(stderr, "[diary] %s has no end: its last minutes are in queda-%s.txt\n", name[n - 1], stamp);
-        }
-    }
-    free(was);
-}
-
 /* ---- one line a second ---- */
 /* Where Cole stands, in metres: 0 = not known. Read from the game's memory while it runs, so each address is asked about first. */
 extern uint8_t *vm_base;
@@ -392,10 +341,8 @@ void hz_diary_start(void)
     localtime_r(&now, &tm);
     char stamp[32], path[160];
     strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tm);
-    look_back(stamp);
-    keep_newest("partida-", KEEP - 1);
-    keep_newest("queda-", KEEP);
-    keep_newest("resumo-", KEEP - 1);
+    hz_diary_keep("partida-", KEEP - 1);
+    hz_diary_keep("resumo-", KEEP - 1);
     snprintf(s_part_path, sizeof s_part_path, HZ_DIARY_DIR "/resumo-%s.txt", stamp);
     FILE *part = fopen(s_part_path, "wb");
     if (part) { fprintf(part, "inFAMOUS 2 no Switch 2, versao " INF2_VERSAO ": resumo da partida, a cada 5 minutos\n"); fclose(part); }

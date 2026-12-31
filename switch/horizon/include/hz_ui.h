@@ -33,6 +33,17 @@ int  hz_ui_open(void);              /* paints the background; 0 = no memory */
 void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v);
 void hz_ui_close(void);
 
+/* The notice about the last session, before the menu (hz_crash.c, drawn by hz_ui_crash.inc). Any pointer but the first two may be NULL. */
+enum { HZ_UI_CRASH_GO_ON, HZ_UI_CRASH_NEVER };
+typedef struct {
+    const char *title, *says, *played, *where_is, *where, *help, *step[3], *go_on, *never;
+    const uint8_t *code;            /* a QR code of side x side modules, 1 = dark; side 0 = none */
+    int side, on;                   /* on: the button that is lit */
+    unsigned ms;
+} hz_ui_crash;
+void hz_ui_crash_draw(uint32_t *pixels, uint32_t stride, const hz_ui_crash *v);
+int  hz_ui_crash_find(int x, int y);
+
 /* After the menu, on the same storm: a bolt strikes it, the panels vanish in the flash, and a bar fills near the bottom. */
 enum { HZ_UI_VANISH = 80, HZ_UI_STRIKE = 400 };   /* ms after the strike: the menu is gone; the strike is over */
 typedef struct {
