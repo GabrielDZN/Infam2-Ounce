@@ -51,24 +51,37 @@ void NX_NORETURN __libnx_exit(int rc);
 Result __real_threadCreate(Thread *, ThreadFunc, void *, void *, size_t, int, int);
 Handle hz_quit_guard_handle = INVALID_HANDLE;
 static Thread s_guard;
-static char s_log[4096];
+static char s_log[8192];
 static FsFile s_file;
 static int s_file_open;
 static volatile int s_guard_up;
 static int guard_up(void) { return __atomic_load_n(&s_guard_up, __ATOMIC_ACQUIRE); }
 
-/* logs/saida.txt through a file of our own, opened before the threads end: stdio may be locked by one of them */
+/* logs/saida.txt through a file system session of its own, outside libounce's service list: stdio may be locked by a thread
+ * that ended, and this one still answers after every other service is closed. */
+static Service s_fs;
+static FsFileSystem s_sd;
+Result __real_fsFsCreateFile(FsFileSystem *fs, const char *path, s64 size, u32 option);
+Result __real_fsFsDeleteFile(FsFileSystem *fs, const char *path);
+Result __real_fsFsOpenFile(FsFileSystem *fs, const char *path, u32 mode, FsFile *out);
+Result __real_fsFileWrite(FsFile *f, s64 off, const void *buf, u64 n, u32 option);
+void __real_fsFileClose(FsFile *f);
 static void report_open(void)
 {
-    FsFileSystem *const sd = fsdevGetDeviceFileSystem("sdmc");
     static const char path[] = "/switch/infamous2-port/logs/saida.txt";
-    if (!sd) return;
-    fsFsDeleteFile(sd, path);
-    if (R_SUCCEEDED(fsFsCreateFile(sd, path, 0, 0)))
-        s_file_open = R_SUCCEEDED(fsFsOpenFile(sd, path, FsOpenMode_Write | FsOpenMode_Append, &s_file));
+    Result hz_fs_own_session(Service *srv, FsFileSystem *sd);   /* hz_tls.c */
+    if (R_FAILED(hz_fs_own_session(&s_fs, &s_sd))) return;
+    __real_fsFsDeleteFile(&s_sd, path);
+    if (R_SUCCEEDED(__real_fsFsCreateFile(&s_sd, path, 0, 0)))
+        s_file_open = R_SUCCEEDED(__real_fsFsOpenFile(&s_sd, path, FsOpenMode_Write | FsOpenMode_Append, &s_file));
 }
-static void report_write(void) { if (s_file_open) fsFileWrite(&s_file, 0, s_log, strlen(s_log), FsWriteOption_Flush); }
-
+static void report_write(void) { if (s_file_open) __real_fsFileWrite(&s_file, 0, s_log, strlen(s_log), FsWriteOption_Flush); }
+static void report_close(void)
+{
+    if (s_file_open) { s_file_open = 0; __real_fsFileClose(&s_file); }
+    serviceClose(&s_sd.s);
+    serviceClose(&s_fs);
+}
 /* every step is on the card before the next one begins */
 static void step(const char *text)
 {
@@ -76,11 +89,38 @@ static void step(const char *text)
     strncat(s_log, text, sizeof s_log - strlen(s_log) - 1);
     report_write();
 }
-/* libounce's exit (init.c _closeDrivers) calls these two, in this order, before it closes the file system */
+
+/* Memory that a service or the GPU still holds, or whose attributes are not plain: hbloader cannot take the program out from
+ * under such a block, and hbmenu gets the same heap. */
+static void odd_memory(void)
+{
+    unsigned odd = 0;
+    for (u64 at = 0;;) {
+        MemoryInfo m;
+        u32 page;
+        if (R_FAILED(svcQueryMemory(&m, &page, at))) break;
+        if (m.type != MemType_Unmapped && m.type != 0x10 && (m.ipc_refcount || m.device_refcount || (m.attr & ~0x20u) ||
+            (m.type == MemType_Heap && m.perm != Perm_Rw))) {
+            const size_t n = strlen(s_log);
+            if (++odd <= 24) snprintf(s_log + n, sizeof s_log - n, "  presa: %010llx + %llx tipo %x atr %x perm %x ipc %u gpu %u\n", (unsigned long long)m.addr,
+                (unsigned long long)m.size, m.type, m.attr, m.perm, m.ipc_refcount, m.device_refcount);
+        }
+        if (m.addr + m.size <= at) break;
+        at = m.addr + m.size;
+    }
+    const size_t n = strlen(s_log);
+    snprintf(s_log + n, sizeof s_log - n, "blocos de memoria presos: %u\n", odd);
+    report_write();
+}
+
+/* libounce's exit (runtime/init.c __libnx_exit) step by step. Its __appExit is weak; the two driver hooks are called once more
+ * after it, which must then do nothing. */
 void __real___nx_gpu_exit(void) __attribute__((weak));
 void __wrap___nx_gpu_exit(void);
 void __wrap___nx_gpu_exit(void)
 {
+    static int done;
+    if (done++) return;
     step("liberando a placa de video\n");
     if (__real___nx_gpu_exit) __real___nx_gpu_exit();
     step("placa de video liberada\n");
@@ -89,9 +129,38 @@ void __real___nx_win_exit(void) __attribute__((weak));
 void __wrap___nx_win_exit(void);
 void __wrap___nx_win_exit(void)
 {
+    static int done;
+    if (done++) return;
     if (__real___nx_win_exit) __real___nx_win_exit();
-    step("tela liberada, voltando ao carregador\n");
-    if (s_file_open) { s_file_open = 0; fsFileClose(&s_file); }
+    step("tela liberada\n");
+}
+void __appExit(void);
+void __appExit(void)
+{
+    __wrap___nx_gpu_exit();
+    __wrap___nx_win_exit();
+    fsdevUnmountAll();
+    step("cartao solto\n");
+    fsExit();
+    timeExit();
+    hidExit();
+    step("controles soltos\n");
+    appletExit();
+    step("aplicativo solto\n");
+    smExit();
+}
+void __real___nx_exit(Result rc, LoaderReturnFn back) NX_NORETURN;
+void __wrap___nx_exit(Result rc, LoaderReturnFn back) NX_NORETURN;
+void __wrap___nx_exit(Result rc, LoaderReturnFn back)   /* the last thing the program does */
+{
+    if (s_file_open) {
+        step("servicos fechados\n");
+        odd_memory();
+        step("entregando ao carregador (daqui em diante e com ele)\n");
+        report_close();
+    }
+    __asm__ volatile("msr fpcr, %0" : : "r"((u64)0));   /* the SPU code's rounding mode is not hbmenu's */
+    __real___nx_exit(rc, back);
 }
 
 /* What kaiHEN makes of the running title: phase 5 means it has given up on it, and R then does nothing until a restart. */
@@ -134,6 +203,8 @@ static void go_back(int to_home)
     hz_end_exempt();
     step("encerrando as tarefas\n");
     if (!hz_end_all_threads(6000, s_log, sizeof s_log)) return;
+    void hz_fsw_close(void);   /* hz_tls.c */
+    hz_fsw_close();
     step(to_home ? "destino: HOME\n" : "destino: hbmenu\n");
     appletUnlockExit();
     if (to_home) __nx_applet_exit_mode = 1;   /* the applet manager closes the title after the clean-up */

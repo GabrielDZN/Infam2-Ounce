@@ -840,15 +840,40 @@ Result __real_fsFileWrite(FsFile *f, s64 off, const void *buf, u64 n, u32 option
 static Service fsw_srv;
 static FsFileSystem fsw_sd;
 static int fsw_sd_ok;
+/* An SD card session beside libnx's own. Under kaiHEN hbloader passes HEN's fsp-srv root, already set up, as an override, and
+ * every holder shares it: SetCurrentProcess on it makes our process ID the one that FS checks for all of them, HEN included.
+ * This function sent it until 2026-12-30 (stderr.log: "own session 8ef20002"); once the title had closed, HEN could not read
+ * the card, so R opened no hbmenu until a restart. As libounce's _fsInitialize does, the root is cloned and used as it is. */
+Result hz_fs_own_session(Service *srv, FsFileSystem *sd)
+{
+    const Handle shared = smGetServiceOverride(smEncodeName("fsp-srv"));
+    u64 pid_placeholder = 0;
+    Result rc;
+    if (shared != INVALID_HANDLE) {
+        Service root;
+        serviceCreate(&root, shared);
+        root.own_handle = 0;
+        rc = serviceClone(&root, srv);
+    } else {
+        rc = smGetService(srv, "fsp-srv");
+        if (R_SUCCEEDED(rc)) rc = serviceDispatchIn(srv, 1, pid_placeholder, .in_send_pid = true);   /* SetCurrentProcess */
+    }
+    if (R_SUCCEEDED(rc)) rc = serviceDispatch(srv, 18, .out_num_objects = 1, .out_objects = &sd->s);   /* OpenSdCardFileSystem */
+    if (R_FAILED(rc) && serviceIsActive(srv)) serviceClose(srv);
+    return rc;
+}
 static Result fsw_open_own_session(void)
 {
-    u64 pid_placeholder = 0;
-    Result rc = smGetService(&fsw_srv, "fsp-srv");
-    if (R_SUCCEEDED(rc)) rc = serviceDispatchIn(&fsw_srv, 1, pid_placeholder, .in_send_pid = true);   /* SetCurrentProcess */
-    if (R_SUCCEEDED(rc)) rc = serviceDispatch(&fsw_srv, 18, .out_num_objects = 1, .out_objects = &fsw_sd.s);   /* OpenSdCardFileSystem */
+    const Result rc = hz_fs_own_session(&fsw_srv, &fsw_sd);
     if (R_SUCCEEDED(rc)) fsw_sd_ok = 1;
-    else if (serviceIsActive(&fsw_srv)) serviceClose(&fsw_srv);
     return rc;
+}
+void hz_fsw_close(void)   /* hz_quit.c, once no thread uses it: a session left open stays with hbmenu */
+{
+    if (!fsw_sd_ok) return;
+    fsw_sd_ok = 0;
+    serviceClose(&fsw_sd.s);
+    serviceClose(&fsw_srv);
 }
 static Result fsw_write_file(const char *path, const char *text, size_t len)
 {
