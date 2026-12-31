@@ -413,7 +413,10 @@ static void rain(const unsigned char *veil, unsigned ms)
     const uint32_t c = tone(RGB(176, 200, 245));
     const int drops = 210 + (int)(110 * s_mood);
     for (int i = 0; i < drops; ++i) {
-        const unsigned seed = (unsigned)i * 2654435761u, speed = 17 + (seed >> 9 & 7), high = (H + 60) * 16;   /* 1/16 pixel per ms */
+        unsigned seed = (unsigned)i * 2654435761u;
+        seed = (seed ^ seed >> 15) * 2246822519u;   /* no two drops side by side */
+        seed ^= seed >> 13;
+        const unsigned speed = 17 + (seed >> 9 & 7), high = (H + 60) * 16;   /* 1/16 pixel per ms */
         const int y0 = (int)(((seed >> 12) + ms * speed) % high / 16) - 30, x0 = (int)((seed >> 4) % (W + 200)), length = 15 + (int)(seed >> 28);
         for (int j = 0; j < length; ++j) {
             const int y = y0 + j, x = x0 - y / 5;
@@ -423,12 +426,18 @@ static void rain(const unsigned char *veil, unsigned ms)
         }
     }
 }
-static void storm(const scene *s, unsigned ms)   /* the whole background */
+static void bolt_colors(uint32_t *color)   /* coloured where it is faint, white where it is brightest */
 {
-    const hz_storm now = hz_storm_at(ms);
+    const uint32_t deep = mix(RGB(70, 130, 255), RGB(255, 34, 22), (unsigned)(s_mood * 256)), hot = mix(WHITE, RGB(255, 216, 200), (unsigned)(s_mood * 256));
+    for (unsigned i = 0; i < 256; ++i) color[i] = mix(mix(0, deep, i < 128 ? i * 2 : 256), hot, i < 90 ? 0 : (i - 90) * 256 / 165);
+}
+/* The whole background: scene s, with `panels_left` (0..256) of the panels still over it. */
+static void storm(const scene *s, unsigned ms, unsigned from, unsigned panels_left)
+{
+    const hz_storm now = hz_storm_at(ms, from);
     s_mood = now.mood;
     s_accent = tone(CYAN);
-    uint32_t gain[W], color[256];
+    uint32_t gain[W], color[256], row[W];
     float bright = 0;
     for (int i = 0; i < now.count; ++i) bright += now.lit[i].sky_light;
     if (bright > .01f)
@@ -447,12 +456,13 @@ static void storm(const scene *s, unsigned ms)   /* the whole background */
         const uint32_t *a = s->sky[0] + y * W, *b = s->sky[1] + y * W;
         if (s_mood <= 0 || s_mood >= 1) memcpy(px, s_mood > 0 ? b : a, W * sizeof *px);
         else mix_row(px, a, b, (unsigned)(s_mood * 256));
+        if (panels_left) {
+            mix_row(row, s_panels.sky[0] + y * W, s_panels.sky[1] + y * W, (unsigned)(s_mood * 256));
+            for (int x = 0; x < W; ++x) px[x] = mix(px[x], row[x], panels_left);
+        }
         if (bright > .01f) light_row(px, s->cloud + y * W, gain, sky);
     }
-    if (now.count) {   /* coloured where it is faint, white where it is brightest */
-        const uint32_t deep = mix(RGB(70, 130, 255), RGB(255, 34, 22), (unsigned)(s_mood * 256));
-        for (unsigned i = 0; i < 256; ++i) color[i] = mix(mix(0, deep, i < 128 ? i * 2 : 256), mix(WHITE, RGB(255, 216, 200), (unsigned)(s_mood * 256)), i < 90 ? 0 : (i - 90) * 256 / 165);
-    }
+    if (now.count) bolt_colors(color);
     rain(s->veil, ms);
     for (int i = 0; i < now.count; ++i) strike(&s_bolts[now.lit[i].bolt], s->veil, now.lit[i].bolt_light, color);
 }
@@ -545,7 +555,7 @@ void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v)
 {
     if (!s_memory) return;
     s_px = pixels; s_stride = stride;
-    storm(&s_panels, v->ms);
+    storm(&s_panels, v->ms, 0, 0);
     const float pulse = .5f + .5f * sinf((float)v->ms * .0045f);
 
     int x = text(&font_title, RAIL_X, 70, "inFAMOUS 2", WHITE, 1);
@@ -588,4 +598,130 @@ void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v)
         static const char *const stay = "Toque ou aperte um botão para ficar aqui";
         text(&font_small, W - 44 - text_width(&font_small, stay), FOOT_Y, stay, YELLOW, 1);
     }
+}
+
+/* ---- the loading picture ------------------------------------------------------------------------------------------- */
+/* The one flash that takes the menu away: two bolts through the middle, and light everywhere. */
+void hz_ui_strike(uint32_t *pixels, uint32_t stride, unsigned since)
+{
+    if (!s_memory || since >= HZ_UI_STRIKE + 300) return;
+    s_px = pixels; s_stride = stride;
+    const float t = (float)since, fall = clamp01(1 - (t - HZ_UI_VANISH) / 320);
+    const float flash = since < HZ_UI_VANISH ? t / HZ_UI_VANISH : fall * fall;
+    float light, unused;
+    hz_storm_glow(since, 1, &light, &unused);
+    uint32_t gain[W], color[256];
+    for (int x = 0; x < W; ++x) { const float d = ((float)x - 700) / 560; gain[x] = (uint32_t)(256 * flash * (.35f + .65f / (1 + d * d)) * (1 - .3f * s_mood)); }
+    const uint32_t c = mix(RGB(150, 178, 240), RGB(206, 62, 50), (unsigned)(s_mood * 256));
+    if (flash > 0) for (int y = 0; y < H; ++y) light_row(s_px + (size_t)y * s_stride, s_open.veil + y * W, gain, c);
+    bolt_colors(color);
+    strike(&s_bolts[3], s_open.veil, light, color);
+    strike(&s_bolts[9], s_open.veil, light, color);
+}
+
+static float lump(float a, float b, float soft_)   /* two distances as one body, without a crease between them */
+{
+    const float h = clamp01(.5f + .5f * (b - a) / soft_);
+    return b + (a - b) * h - soft_ * h * (1 - h);
+}
+static void spark(float ax, float ay, float bx, float by, float wild, unsigned seed, uint32_t c, float a)   /* a small bolt, another one for each seed */
+{
+    float x = ax, y = ay;
+    s_seed = seed * 7919 + 17;
+    const float dx = bx - ax, dy = by - ay, length = sqrtf(dx * dx + dy * dy) + 1;
+    const int steps = 4 + (int)(length / 22);
+    for (int i = 1; i <= steps; ++i) {
+        const float t = (float)i / (float)steps, off = i == steps ? 0 : (rnd() - .5f) * 2 * wild;
+        const float nx = ax + dx * t - dy / length * off, ny = ay + dy * t + dx / length * off;
+        line(x, y, nx, ny, 9, c, a * .25f);
+        line(x, y, nx, ny, 3, mix(c, WHITE, 190), a);
+        x = nx; y = ny;
+    }
+}
+/* The little cloud that charges the bar: puffs, two stubby arms and a spark for a tail. */
+static void cloudling(float cx, float cy, unsigned ms, float *hand_x, float *hand_y)
+{
+    static const struct { float x, y, r; } puff[] = {{-31, 7, 21}, {-12, -13, 25}, {17, -9, 23}, {33, 9, 19}, {0, 10, 27}};
+    const float K = 1.4f;   /* its size; the numbers below are for 1 */
+    const float beat = sinf((float)ms * .0052f), push = .5f + .5f * sinf((float)ms * .021f);
+    const int blink = ms % 2300 < 130;
+    cy += 4 * beat;
+    const float wide = 1 + .025f * beat, high = 1 - .025f * beat;   /* it breathes */
+    const float ax = 57 + 3 * push, ay = 4 - 4 * push;             /* the arm that throws the sparks */
+    *hand_x = cx + K * (ax + 5); *hand_y = cy + K * ay;
+    const float wag = 3 * sinf((float)ms * .009f);                  /* the tail, behind it */
+    const float tail[4][2] = {{-44, 12}, {-60, 4 + wag * .4f}, {-57, 15 + wag * .7f}, {-75, 6 + wag}};
+    for (int pass = 0; pass < 2; ++pass)
+        for (int i = 0; i < 3; ++i) line(cx + K * tail[i][0], cy + K * tail[i][1], cx + K * tail[i + 1][0], cy + K * tail[i + 1][1], pass ? 5 : 11, pass ? mix(s_accent, WHITE, 150) : tone(RGB(40, 66, 140)), 1);
+    const unsigned bad = (unsigned)(s_mood * 256);
+    const uint32_t top = mix(RGB(236, 244, 255), RGB(255, 206, 172), bad), low = mix(RGB(126, 166, 236), RGB(214, 66, 40), bad), edge = tone(RGB(40, 66, 140));
+    for (int y = -64; y < 64; ++y)
+        for (int x = -95; x < 106; ++x) {
+            const float px = ((float)x + .5f) / (K * wide), py = ((float)y + .5f) / (K * high);
+            float d = 1000;
+            for (int i = 0; i < 5; ++i) { const float u = px - puff[i].x, v = py - puff[i].y; d = lump(d, sqrtf(u * u + v * v) - puff[i].r, 7); }
+            d = fmaxf(d, py - 31);   /* it sits flat */
+            d = lump(d, segment(px, py, 40, 9, ax, ay) - 7, 4);
+            d = lump(d, segment(px, py, -38, 14, -50, 22 - 3 * push) - 6.5f, 4);
+            d *= K;
+            if (d > 1) continue;
+            const float shine = clamp01((py + 40) / 72);
+            blend((int)cx + x, (int)cy + y, mix(mix(top, low, (unsigned)(shine * shine * 256)), edge, (unsigned)(clamp01(d + 3.6f) * 256)), clamp01(.5f - d));
+        }
+    line(cx - 6, cy - K * 36, cx + 3, cy - K * 44, 4, edge, 1);   /* a wisp on its head */
+    line(cx + 3, cy - K * 44, cx + 13, cy - K * 42, 4, edge, 1);
+    line(cx + 13, cy - K * 42, cx + 11, cy - K * 38, 3.4f, edge, 1);
+    const uint32_t ink = tone(RGB(24, 34, 84));
+    for (int side = -1; side < 2; side += 2) {
+        const float ex = cx + K * (5 + (float)side * 13), ey = cy - K;
+        if (blink) line(ex - 6, ey, ex + 6, ey, 3.4f, ink, 1);
+        else {
+            fill((int)ex - 6, (int)ey - 6, 13, 13, 6.5f, ink, 1);
+            fill((int)ex, (int)ey - 5, 5, 5, 2.5f, WHITE, 1);
+        }
+    }
+    for (int i = -4; i < 4; ++i) {   /* a smile */
+        const float a = (float)i, b = a + 1;
+        line(cx + K * (5 + a * 1.7f), cy + K * (14 - a * a * .32f), cx + K * (5 + b * 1.7f), cy + K * (14 - b * b * .32f), 3.4f, ink, 1);
+    }
+}
+
+int hz_ui_loading(uint32_t *pixels, uint32_t stride, const hz_ui_boot *v)
+{
+    enum { BAR_X = 344, BAR_Y = 620, BAR_W = 780, BAR_H = 30 };
+    if (!s_memory) return 0;
+    s_px = pixels; s_stride = stride;
+    const float gone = clamp01(((float)v->since - HZ_UI_VANISH) / 200), here = clamp01(((float)v->since - 200) / 200);
+    /* No other strike beside the one that took the menu away: one flash. */
+    storm(&s_open, v->ms, v->ms - v->since + HZ_UI_STRIKE + 200, (unsigned)(256 * (1 - gone) * (1 - gone)));
+    for (int y = 520; y < H; ++y) {   /* quieter behind the bar */
+        const unsigned dark = (unsigned)(150 * clamp01((float)(y - 520) / 80) * here);
+        uint32_t *px = s_px + (size_t)y * s_stride;
+        const uint32_t night = tone(NIGHT);
+        for (int x = 0; x < W; ++x) px[x] = mix(px[x], night, dark);
+    }
+    if (here > 0) {
+        const float part = clamp01(v->part);
+        const int full = (int)((float)(BAR_W - 8) * part), frame_no = (int)(v->ms / 70);
+        const uint32_t deep = tone(RGB(30, 96, 232));
+        fill(BAR_X, BAR_Y, BAR_W, BAR_H, BAR_H / 2, tone(RGB(8, 12, 30)), .85f * here);
+        frame(BAR_X, BAR_Y, BAR_W, BAR_H, BAR_H / 2, s_accent, .75f * here);
+        if (full >= BAR_H - 8) {
+            const int x = BAR_X + 4, y = BAR_Y + 4, h = BAR_H - 8;
+            box(x, y, full, h, (float)h / 2, (paint){deep, s_accent, here, here, 0, 0});
+            const float end = (float)(x + full) - (float)h / 2, mid = (float)y + (float)h / 2;
+            spark((float)x + 6, mid, end, mid, 6, (unsigned)frame_no, s_accent, .8f * here);
+            for (int i = 6; i > 0; --i) fill((int)end - i * 3, (int)mid - i * 3, i * 6, i * 6, (float)(i * 3), mix(s_accent, WHITE, (unsigned)(256 - i * 30)), .16f * here);   /* its bright end */
+        }
+        float hx, hy;   /* it comes up from below */
+        cloudling(212, 618 + 130 * (1 - here) * (1 - here), v->ms, &hx, &hy);
+        if (here >= 1) {
+            spark(hx, hy, BAR_X + 10, BAR_Y + BAR_H / 2, 9, (unsigned)frame_no + 500, s_accent, 1);
+            if (frame_no % 3) spark(hx, hy, BAR_X + 26, BAR_Y + (frame_no % 2 ? 4 : BAR_H - 4), 12, (unsigned)frame_no + 900, s_accent, .6f);
+        }
+        text(&font_bold, BAR_X + 14, BAR_Y - 16, "CARREGANDO", WHITE, here);
+        if (v->note) text(&font_small, BAR_X + 14, BAR_Y + BAR_H + 30, v->note, YELLOW, here);
+    }
+    hz_ui_strike(pixels, stride, v->since);
+    return 1;
 }

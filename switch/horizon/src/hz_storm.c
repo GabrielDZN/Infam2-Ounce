@@ -41,7 +41,7 @@ void hz_storm_glow(unsigned since, float power, float *bolt_light, float *sky_li
     *bolt_light = power * dip * (t < 150 ? 1 : fade * fade * 1.5f > 1 ? 1 : fade * fade * 1.5f);
     *sky_light = power * (t < 50 ? .3f + .7f * t / 50 : fade * fade * (GLOW / (GLOW - 50.f)) * (GLOW / (GLOW - 50.f)));
 }
-hz_storm hz_storm_at(unsigned ms)
+hz_storm hz_storm_at(unsigned ms, unsigned from)
 {
     hz_storm s = {.mood = hz_storm_mood(ms)};
     unsigned n = ms / HZ_STORM_CYCLE * ROUND;
@@ -49,7 +49,7 @@ hz_storm hz_storm_at(unsigned ms)
     for (int active = 0; active < HZ_STORM_ACTIVE; ++n) {
         const hz_storm_strike k = hz_storm_nth(n);
         if (k.at > ms) break;
-        if (ms - k.at >= GLOW) continue;
+        if (ms - k.at >= GLOW || k.at < from) continue;
         hz_storm_lit l = {.bolt = k.bolt};
         hz_storm_glow(ms - k.at, k.power, &l.bolt_light, &l.sky_light);
         s.lit[s.count++] = l;
@@ -235,6 +235,7 @@ void hz_storm_sound_on(unsigned ms)
     s_memory = memalign(0x1000, BUFFERS * BYTES);
     if (s_memory) {
         rc = __real_threadCreate(&s_thread, play, NULL, NULL, 0x8000, 0x2B, -2);   /* just before the menu, which draws all the time */
+        if (R_FAILED(rc)) rc = __real_threadCreate(&s_thread, play, NULL, NULL, 0x8000, 0x2C, -2);   /* the menu's own: always allowed */
         if (R_SUCCEEDED(rc) && R_FAILED(rc = threadStart(&s_thread))) threadClose(&s_thread);
     }
     s_running = R_SUCCEEDED(rc);

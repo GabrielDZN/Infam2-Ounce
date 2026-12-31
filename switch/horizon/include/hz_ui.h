@@ -31,4 +31,14 @@ hz_ui_hit hz_ui_find(int x, int y, int nrows);
 int  hz_ui_open(void);              /* paints the background; 0 = no memory */
 void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v);
 void hz_ui_close(void);
+
+/* After the menu, on the same storm: a bolt strikes it, the panels vanish in the flash, and a bar fills near the bottom. */
+enum { HZ_UI_VANISH = 80, HZ_UI_STRIKE = 400 };   /* ms after the strike: the menu is gone; the strike is over */
+typedef struct {
+    unsigned ms, since;             /* the storm's clock, and the ms since the strike */
+    float part;                     /* how full the bar is, 0..1 */
+    const char *note;               /* a line under the bar, or NULL */
+} hz_ui_boot;
+void hz_ui_strike(uint32_t *pixels, uint32_t stride, unsigned since);   /* over a menu just drawn, until HZ_UI_VANISH */
+int  hz_ui_loading(uint32_t *pixels, uint32_t stride, const hz_ui_boot *v);   /* from then on; 0 = no picture is open */
 void hz_ui_plain(char *out, size_t size, const char *utf8);   /* without accents, for the text console */

@@ -39,6 +39,7 @@
 #include <unistd.h>
 
 #include <hz_launcher.h>
+#include <hz_loading.h>
 #include <hz_capture.h>
 #include <hz_quit.h>
 #include <hz_perf.h>
@@ -100,6 +101,7 @@ static void ring_add(const char *text, size_t length)
                 char *slot = s_ring[s_ring_count % HZ_RING_LINES];
                 memcpy(slot, s_ring_pending, s_ring_pending_length);
                 slot[s_ring_pending_length] = 0;
+                if (hz_loading_active()) hz_loading_line(slot);
                 s_ring_pending_length = 0;
                 __atomic_store_n(&s_ring_count, s_ring_count + 1, __ATOMIC_RELEASE);
             }
@@ -658,7 +660,25 @@ static void screen(const char *format, ...)
     va_start(args, format);
     len = vsnprintf(line, sizeof line, format, args);
     va_end(args);
-    if (len > 0) write(STDOUT_FILENO, line, (size_t)(len < (int)sizeof line ? len : (int)sizeof line - 1));
+    if (len <= 0) return;
+    if (len >= (int)sizeof line) len = (int)sizeof line - 1;
+    if (!hz_loading_hold(line, (size_t)len)) write(STDOUT_FILENO, line, (size_t)len);
+}
+/* The loading picture (hz_loading.h) shows on the console's screen until the renderer asks for it. Anything else that needs
+ * the screen (a fault, the end of the game) takes the picture down first and finds the text as if it had never been there. */
+static void loading_drop(void)
+{
+    const char *held = hz_loading_end();
+    if (!held) return;
+    static const char clear[] = "\x1b[0m\x1b[2J\x1b[1;1H";
+    write(STDOUT_FILENO, clear, sizeof clear - 1);
+    write(STDOUT_FILENO, held, strlen(held));
+}
+static void boot_refresh(int step)   /* a step of the start is done: the picture's next frame, or the text */
+{
+    hz_loading_step(step);
+    if (hz_loading_active() && !hz_loading_draw()) loading_drop();
+    text_console_refresh();
 }
 
 /* ---- environment ----------------------------------------------------------------------------- */
@@ -1018,6 +1038,17 @@ static void *game_thread(void *unused)
     __atomic_store_n(&s_game_done, 1, __ATOMIC_RELEASE);
     return NULL;
 }
+/* The main loop's rest while the loading picture shows: two frames a pass instead of one, 15 a second. Whoever needs the
+ * screen in the meantime ends it. */
+static void loading_pause(void)
+{
+    for (int i = 0; i < 12; ++i) {
+        if (i == 6) boot_refresh(HZ_LOADING_BEGIN);
+        svcSleepThread(11000000ull);
+        if (__atomic_load_n(&hz_screen_request, __ATOMIC_ACQUIRE) || __atomic_load_n(&s_game_done, __ATOMIC_ACQUIRE) ||
+            __atomic_load_n(&s_faulted, __ATOMIC_ACQUIRE) != HZ_RUNNING) return;
+    }
+}
 static long long file_bytes(const char *path)
 {
     struct stat st;
@@ -1243,7 +1274,7 @@ int __wrap_main(int argc, char **argv)
     screen("clock   CPU %u MHz at start (1020 = stock, 1785 = sys-clk maximum; read again every 10 s in the log)\n", cpu_mhz());
     screen("EBOOT   %s\n", file_bytes(HZ_APP "/EBOOT.elf") > 0 ? "found" : "MISSING: " HZ_APP "/EBOOT.elf");
     screen("disc    %s\n", file_bytes(HZ_APP "/game/disc/PS3_GAME/PARAM.SFO") > 0 ? "found" : "not on the card (boot stops at the first disc file)");
-    text_console_refresh();
+    boot_refresh(HZ_LOADING_SETTINGS);
     fprintf(stderr, "[hz] versao " INF2_VERSAO " " HZ_VERSION " process memory %llu MiB, env.txt settings %d\n",
             (unsigned long long)(total_memory >> 20), from_file);
 #ifdef __SWITCH2__
@@ -1259,7 +1290,7 @@ int __wrap_main(int argc, char **argv)
         screen("spu     float self-test: %ld results checked in %u ms, %ld differ%s\n", checked, ms, bad,
                bad ? "  <-- BUILD IS WRONG, game not started" : " (good)");
         fprintf(stderr, "[hz] spu float self-test: %ld results checked in %u ms, %ld differ, %ld speculative vectors passed their verdict\n", checked, ms, bad, hz_spu_spec_ok);
-        text_console_refresh();
+        boot_refresh(HZ_LOADING_TEST_FLOAT);
         spu_selftest_failed = bad != 0;
     }
     {   /* fp2: spu_shufb's NEON forms against the byte loop (spu_shufb_selftest.h, through hz_spu_selftest.c). A difference
@@ -1272,7 +1303,7 @@ int __wrap_main(int argc, char **argv)
         screen("spu     shufb self-test: %ld cases checked in %u ms, %ld differ%s%s\n", checked, ms, bad,
                bad ? "  <-- BUILD IS WRONG, game not started" : " (good)",
                spare ? " (a spare form differs: see the log)" : "");
-        text_console_refresh();
+        boot_refresh(HZ_LOADING_TEST_SHUFFLE);
         if (bad) spu_selftest_failed = 1;
     }
     {   /* hz-0.32: the NEON vmaddfp / vnmsubfp of ppu_vmx.h against their scalar forms (hz_vmx_selftest.c) */
@@ -1284,7 +1315,7 @@ int __wrap_main(int argc, char **argv)
         screen("vmx     self-test: %ld lanes checked in %u ms, %ld differ%s\n", checked, ms, bad,
                bad ? "  <-- BUILD IS WRONG, game not started" : " (good)");
         fprintf(stderr, "[hz] vmx self-test: %ld lanes checked in %u ms, %ld differ\n", checked, ms, bad);
-        text_console_refresh();
+        boot_refresh(HZ_LOADING_TEST_VECTOR);
         if (bad) spu_selftest_failed = 1;
     }
 
@@ -1323,7 +1354,7 @@ int __wrap_main(int argc, char **argv)
         screen("could not start the game thread (errno %d)\n", errno);
         __atomic_store_n(&s_game_done, 1, __ATOMIC_RELEASE);
         s_game_result = -1;
-    }
+    } else hz_loading_step(HZ_LOADING_GAME);
     pthread_attr_destroy(&attr);
 
 #ifdef HZ_RENDERER_PGO
@@ -1376,7 +1407,8 @@ int __wrap_main(int argc, char **argv)
         /* The screen is one window: the text console has it until the renderer opens its surface
          * (hz_window.c asks, this thread lets go), and gets it back when that surface is dropped
          * or the game ends. All console calls stay on this thread. */
-        if (request == 1) text_console_stop();
+        if (request == 1) { hz_loading_end(); text_console_stop(); }   /* the picture's memory is freed first */
+        else if (request || done || __atomic_load_n(&s_faulted, __ATOMIC_ACQUIRE) != HZ_RUNNING) loading_drop();
         if ((request == 2 || done) && !s_screen_owned) { text_console_start(); fast_tick = 0; }
         if (request) __atomic_store_n(&hz_screen_request, 0, __ATOMIC_RELEASE);
         if (done && !s_text_console_enabled) break;
@@ -1385,7 +1417,7 @@ int __wrap_main(int argc, char **argv)
             screen("\x1b[11;1H\x1b[J%s\nPress HOME to leave.", s_fault_summary);
             text_console_refresh();
         }
-        if (s_screen_owned && fault_status == HZ_RUNNING && (fast_tick++ % 5) == 0) {
+        if (s_screen_owned && fault_status == HZ_RUNNING && !hz_loading_active() && (fast_tick++ % 5) == 0) {
             const uint32_t count = __atomic_load_n(&s_ring_count, __ATOMIC_ACQUIRE);
             fflush(stdout); fflush(stderr);
             /* row 11: the status line; rows 13..: the newest lines the game printed */
@@ -1420,7 +1452,7 @@ int __wrap_main(int argc, char **argv)
                 break;
             }
         }
-        if (s_screen_owned) text_console_refresh();
+        if (s_screen_owned) boot_refresh(HZ_LOADING_BEGIN);
         hz_pose_poll(HZ_APP "/logs");
         hz_target_poll(HZ_APP "/logs", (uintptr_t)&__libnx_exception_handler);
         hz_game_step_patch();
@@ -1544,7 +1576,7 @@ int __wrap_main(int argc, char **argv)
             }
         } else {
             pose_keys=(hz_pad_edges){0};
-            svcSleepThread(100000000ull);
+            if (hz_loading_active()) loading_pause(); else svcSleepThread(100000000ull);
         }
     }
     fflush(stdout); fflush(stderr);
@@ -1558,6 +1590,7 @@ int __wrap_main(int argc, char **argv)
 #ifdef __SWITCH2__
     hz_quit_title(quit_finish);
 #endif
+    hz_loading_end();
     text_console_stop();
     return s_game_result;
 }

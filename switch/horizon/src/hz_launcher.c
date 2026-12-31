@@ -3,7 +3,8 @@
  *
  * Everything it sets is an env.txt line, so the file, this menu and the in-game one (L+R+ZL+ZR) always agree. A choice
  * whose value is NULL removes the line (the port's default). HZ_LAUNCHER=0: no menu. It starts the game by itself after
- * HZ_LAUNCHER_SECONDS (10) when no button is pressed.
+ * HZ_LAUNCHER_SECONDS (10) when no button is pressed. The drawn one goes on as a loading picture (hz_loading.h) until the
+ * game opens its window; HZ_LOADING=0: the text console shows the start instead, as after the text menu.
  *
  * HZ_OPT=<0|1|2>: the optimisations of the Switch 1 checkpoint 286, most of which are off unless asked for:
  * 0 = none, 1 = the CPU natives that check themselves, 2 = everything of its test profile that this port can use.
@@ -14,6 +15,7 @@
  * so a level changed in the menu is complete from the next start on. */
 #include <hz_console.h>
 #include <hz_launcher.h>
+#include <hz_loading.h>
 #include <hz_menu.h>
 #include <hz_storm.h>
 #include <hz_ui.h>
@@ -285,6 +287,23 @@ static int draw_picture(int sel, int left, float left_part, const char *note, un
     return 1;
 }
 
+/* A bolt strikes the menu and it is gone: 0.4 s, in which the sound fades out too. 0 = the screen cannot be drawn on. */
+static int strike(int sel, const char *note, unsigned ms)
+{
+    const char *e = getenv("HZ_LOADING");
+    if (e && !strcmp(e, "0")) return 0;
+    hz_loading_start(ms);
+    for (unsigned since; (since = hz_loading_since()) < HZ_UI_STRIKE;) {
+        uint32_t stride, *pixels;
+        if (since >= HZ_UI_VANISH) { if (!hz_loading_draw()) return 0; }
+        else if (!draw_picture(sel, 0, 0, note, ms + since) || !(pixels = hz_console_pixels(&stride))) return 0;
+        else hz_ui_strike(pixels, stride, since);
+        consoleUpdate(NULL);
+        svcSleepThread(5000000ll);
+    }
+    return 1;
+}
+
 int hz_launcher_run(int wait)
 {
     const char *e = getenv("HZ_LAUNCHER");
@@ -360,17 +379,20 @@ int hz_launcher_run(int wait)
         consoleUpdate(NULL);
     }
     hz_storm_sound_off();   /* it fades out while the rest is put away */
-    if (picture) hz_ui_close();
+    const int loading = picture && start && !quit && strike(sel, note, (unsigned)((armGetSystemTick() - begin) / (freq / 1000)));
+    if (!loading) { hz_loading_end(); hz_ui_close(); }
     if (!start || quit) { hz_storm_sound_close(); return 0; }   /* "Sair", or HOME > Close while the menu was open */
-    out("\x1b[2J\x1b[1;1H");
+    if (!loading) out("\x1b[2J\x1b[1;1H");
     if (touched && seconds > 0) {
         const int ok = store();
         fprintf(stderr, "[launcher] settings %s\n", ok ? "saved to env.txt" : "NOT saved (env.txt cannot be written)");
-        if (!ok) out("Aviso: nao consegui gravar; as escolhas valem so para esta vez.\n");
+        static const char warning[] = "Aviso: nao consegui gravar; as escolhas valem so para esta vez.\n";
+        if (!ok && !hz_loading_hold(warning, sizeof warning - 1)) out("%s", warning);
+        if (!ok) hz_loading_note("Não consegui gravar: as escolhas valem só para esta vez");
     } else if (touched) store();
     for (int i = 0; i < N; ++i)
         if (s_items[i].key) { const char *v = getenv(s_items[i].key); fprintf(stderr, "[launcher] %s=%s\n", s_items[i].key, v ? v : "(default)"); }
-    consoleUpdate(NULL);
+    if (!loading) consoleUpdate(NULL);
     hz_storm_sound_close();   /* the game opens the same device later */
     return 1;
 }

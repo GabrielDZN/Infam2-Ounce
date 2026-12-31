@@ -23,7 +23,7 @@ typedef struct {
     hz_storm_lit lit[HZ_STORM_ACTIVE * 2];
 } hz_storm;
 float hz_storm_mood(unsigned ms);
-hz_storm hz_storm_at(unsigned ms);
+hz_storm hz_storm_at(unsigned ms, unsigned from);   /* from: strikes before that moment are left out */
 void hz_storm_glow(unsigned since, float power, float *bolt_light, float *sky_light);   /* `since` ms after a strike */
 
 /* The sound, made here from filtered noise: s16 stereo, 48 kHz. */
