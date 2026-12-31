@@ -12,6 +12,7 @@ int main(void)
     /* measured on the console */
     check("MAIN 90 RSX 85 GPU 54", hz_limit_of(22, 30, 54, 90, 85, 0), HZ_LIMIT_CPU_MAIN);
     check("MAIN 82 RSX 95 GPU 60", hz_limit_of(21, 30, 60, 82, 95, 0), HZ_LIMIT_CPU_DRAW);
+    check("MAIN 43 RSX 98 VKREC 40 GPU 34", hz_limit_of(15, 30, 34, 43, 98, 40), HZ_LIMIT_CPU_DRAW);
     check("MAIN 60 RSX 50 GPU 95", hz_limit_of(24, 30, 95, 60, 50, 0), HZ_LIMIT_GPU);
     check("at the 30 fps cap", hz_limit_of(29.9, 30, 70, 85, 80, 0), HZ_LIMIT_CAP);
     /* the edges */

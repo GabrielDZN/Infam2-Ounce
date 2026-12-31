@@ -66,7 +66,7 @@ static const hz_menu_item s_items[] = {
     {"Redução automática até", "HZ_DETAIL_AUTO", K_INT, 0, 20, 1, 5, "0", OFF_AT_MIN, "Desligada", "0", "",
      "Só reduz enquanto o fps estiver baixo"},
     {"Reduzir abaixo de", "HZ_DETAIL_AUTO_LOW", K_INT, 15, 60, 1, 5, "27", 0, 0, 0, " fps", "Usado pela redução automática"},
-    {"Corte de triângulos", "PS3RECOMP_MESH_TRIM", K_TOGGLE, 0, 1, 1, 1, "0", 0, 0, 0, 0, "Ligado: menos trabalho para a GPU"},
+    {"Corte de triângulos", "PS3RECOMP_MESH_TRIM", K_TOGGLE, 0, 1, 1, 1, "0", 0, 0, 0, 0, "Ligado quebra o rosto do Cole ao longe"},
     {"LUZ E EFEITOS", 0, K_HEADER},
     {"Sombras do sol", "HZ_DETAIL_SHADOWS", K_INT, 0, 3, 1, 1, "-1", OFF_AT_MAX, "Completas", "-1", "",
      "Níveis de sombra; completas custa fps"},
@@ -337,8 +337,8 @@ static void layout(void)
     }
     if (N_ITEMS > SHOWN) { v.scroll_at = (uint8_t)(first * 100 / N_ITEMS); v.scroll_size = (uint8_t)(SHOWN * 100 / N_ITEMS); }
     row(&v, r++, HZ_MENU_CALM, 1, now_ms() < s_note_until ? s_note : s_items[s_sel].hint ? s_items[s_sel].hint : "", NULL);
-    row(&v, r++, HZ_MENU_HINT, 1, s_editing ? "Cima/Baixo: pouco   Esq/Dir: muito   A: pronto"
-                                            : "Cima/Baixo: mover   Esq/Dir: mudar   B: fechar", NULL);
+    row(&v, r++, HZ_MENU_HINT, 1, s_editing ? "Cima/Baixo: pouco  Esq/Dir: muito  A: pronto"
+                                            : "Cima/Baixo: mover  Esq/Dir: mudar  B: fechar", NULL);
     v.rows = r;
     publish(&v);
 }

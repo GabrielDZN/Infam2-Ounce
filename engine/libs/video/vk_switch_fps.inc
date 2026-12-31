@@ -238,9 +238,9 @@ static void vk_menu_panel(VkCommandBuffer cmd, VkExtent2D ext, const hz_menu_vie
     const int rows = m->rows < HZ_MENU_ROWS ? m->rows : HZ_MENU_ROWS;
     for (int r = 0; r < rows; ++r) {
         const u32 st = m->style[r];
-        row_h[r] = meter ? (st == HZ_MENU_NORMAL || st == HZ_MENU_HINT ? 18u : 22u) : st == HZ_MENU_TITLE ? 38u : st == HZ_MENU_HEADER ? 30u
+        row_h[r] = meter ? (st == HZ_MENU_NORMAL || st == HZ_MENU_HINT ? 20u : 24u) : st == HZ_MENU_TITLE ? 38u : st == HZ_MENU_HEADER ? 30u
                  : m->place == HZ_MENU_BOTTOM ? 34u : 24u;
-        if (r && st != HZ_MENU_HINT) { if (!list_h) list_y = height; list_h = height + row_h[r] - list_y; }
+        if (r && st != HZ_MENU_HINT && st != HZ_MENU_CALM) { if (!list_h) list_y = height; list_h = height + row_h[r] - list_y; }
         height += row_h[r];
     }
     if (rows < 1 || width > sw || height + 20 > sh) return;

@@ -364,14 +364,14 @@ void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v)
         if (here) box(RAIL_X, y, RAIL_W, TAB_H, 14, (paint){RGB(36, 118, 214), RGB(24, 60, 140), on ? .85f : .32f, on ? .55f : .14f, 0, 0});
         if (here) fill(RAIL_X, y + 12, 5, TAB_H - 24, 2, CYAN, 1);
         section_icon(i, RAIL_X + 38, y + TAB_H / 2, here ? CYAN : DIM);
-        text(&font_bold, RAIL_X + 66, y + 38, v->tabs[i], here ? WHITE : SOFT, 1);
+        text(&font_bold, RAIL_X + 66, y + 38, v->tabs[i] ? v->tabs[i] : "", here ? WHITE : SOFT, 1);
         if (here) arrow(RAIL_X + RAIL_W - 20, y + TAB_H / 2, 1, 0, 6, CYAN, on ? 1 : .6f);
     }
     start_button(v, pulse);
     small_button(START_Y + START_H + 14, "Restaurar o padrão", v->action == HZ_UI_RESET, pulse);
     small_button(START_Y + START_H + 81, "Sair para o hbmenu", v->action == HZ_UI_QUIT, pulse);
 
-    text(&font_bold, MAIN_X + 34, TOP + 42, v->tabs[v->tab], CYAN, 1);
+    text(&font_bold, MAIN_X + 34, TOP + 42, v->tabs[v->tab] ? v->tabs[v->tab] : "", CYAN, 1);
     box(MAIN_X + 34, TOP + 54, MAIN_W - 68, 2, 0, (paint){CYAN, RGB(70, 90, 200), .9f, 0, 0, 0});
     for (int i = 0; i < v->nrows; ++i) setting(&v->rows[i], ROW_Y + i * ROW_H, i == v->row, pulse);
 

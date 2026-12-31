@@ -126,7 +126,7 @@ static void *perf_thread(void *unused)
         hz_menu_view v;
         int r = 0;
         memset(&v, 0, sizeof v);
-        v.open = 1; v.cols = 27; v.place = HZ_MENU_TOP_LEFT; v.bar_at = 13;
+        v.open = 1; v.cols = 27; v.place = HZ_MENU_TOP_LEFT; v.bar_at = 14;
         int o = snprintf(v.text[r], sizeof v.text[r], "%4.1f FPS ", fps);
         v.value_at[r] = (uint8_t)o;
         if (t > t0) o += snprintf(v.text[r] + o, sizeof v.text[r] - (size_t)o, " m\xE9""d %.1f", (double)(f - f0) * 1e9 / (double)(t - t0));

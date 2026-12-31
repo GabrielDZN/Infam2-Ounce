@@ -59,6 +59,7 @@ static const choice c_tex[] = {{"2048", "2048"}, {"4096 (padrão)", "4096"}};
 static const choice c_hud[] = {{"Desligado", "0"}, {"Só fps", "1"}, {"Completo", "2"}};
 #define C(x) x, (int)(sizeof x / sizeof x[0])
 
+/* To take an option away, delete its line. At most HZ_UI_TABS sections, each with a title line and an icon in hz_ui.c. */
 static const item s_items[] = {
     {"JOGO", NULL, NULL, 0, 0, NULL},
     {"Dublagem", "PS3_VOICE_LANG", C(c_voice), 0, "O idioma das vozes e das cutscenes"},
@@ -76,11 +77,11 @@ static const item s_items[] = {
     {"Redução de detalhes", "HZ_DETAIL_STEP", C(c_detail), 2, "Mais redução, mais fps e objetos mais simples ao longe"},
     {"Texturas na memória", "PS3RECOMP_ENG_TEXCACHE", C(c_tex), 1, "Mais RAM em uso, menos recarga de texturas"},
     {"IMAGEM", NULL, NULL, 0, 0, NULL},
-    {"Sombras do sol", "HZ_DETAIL_SHADOWS", C(c_shadow), 0, "Completas pode melhorar a luz no rosto do Cole; custa fps"},
+    {"Sombras do sol", "HZ_DETAIL_SHADOWS", C(c_shadow), 0, "Completas: a luz no rosto do Cole pode melhorar, mas custa fps"},
     {"Resolução interna", "PS3RECOMP_RENDER_SCALE", C(c_scale), 1, "Menor = mais fps e menos nitidez. Acima de 720p ainda é teste"},
     {"Suavização", "PS3RECOMP_AA", C(c_aa), 1, "SMAA é melhor e um pouco mais pesada"},
     {"Nitidez", "PS3RECOMP_SHARPEN", C(c_sharp), 0, "Realça os contornos"},
-    {"Medidor na tela", "HZ_FPS_HUD", C(c_hud), 2, "Completo mostra fps, média, CPU, GPU e RAM"},
+    {"Medidor na tela", "HZ_FPS_HUD", C(c_hud), 2, "Completo mostra fps, núcleos, GPU, RAM e o que está gargalando"},
 };
 enum { N = sizeof s_items / sizeof s_items[0], ROW_START = N, ROW_RESET, ROW_QUIT, ROWS };
 

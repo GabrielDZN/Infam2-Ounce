@@ -69,7 +69,8 @@ def ingame(fonts):
         g = n + 3      # 0 = blank, 1 and 2 = the filled and the empty step of a bar (drawn by the shader itself)
         index[ch] = g
         im = Image.new("L", (CELL_W, CELL_H))
-        ImageDraw.Draw(im).text((0, BASE), ch, font=font, fill=255, anchor="ls")
+        base = max(BASE, -font.getbbox(ch, anchor="ls")[1])   # a tall accent moves its letter down rather than being cut
+        ImageDraw.Draw(im).text((0, base), ch, font=font, fill=255, anchor="ls")
         px = im.load()
         rows = [sum(((px[x, y] + 42) // 85) << (2 * x) for x in range(CELL_W)) for y in range(CELL_H)]
         for c in range(5):   # five rows of 24 bits in four words: the fifth in the words' high bytes
