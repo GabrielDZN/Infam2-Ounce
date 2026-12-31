@@ -15,6 +15,7 @@
 #include <hz_menu.h>
 #include <hz_capture.h>
 #include <hz_launcher.h>
+#include <hz_shot.h>
 #include <hz_diary.h>
 #include <hz_fps_hud.h>
 #include <hz_perf.h>
@@ -39,7 +40,7 @@ int inf2_movie_skip_ring(float *fill, float *alpha, int *glyph);   /* engine/lib
 
 enum { K_HEADER, K_INT, K_FLOAT, K_TOGGLE, K_CHOICE, K_ACTION };
 enum { OFF_NONE, OFF_AT_MIN, OFF_AT_MAX };
-enum { ACT_SAVE = 1, ACT_CLOSE, ACT_UNDO, ACT_REPORT, ACT_DOCK, ACT_RESTART, ACT_QUIT };
+enum { ACT_SAVE = 1, ACT_CLOSE, ACT_UNDO, ACT_SHOT, ACT_REPORT, ACT_DOCK, ACT_RESTART, ACT_QUIT };
 volatile int hz_report_request;   /* hz_entry.c's main loop: write a REPORT and a profile */
 
 typedef struct {
@@ -107,11 +108,12 @@ static const hz_menu_item s_items[] = {
     {"AÇÕES", 0, K_HEADER},
     {"Salvar estes ajustes", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Valem também na próxima vez", ACT_SAVE},
     {"Desfazer tudo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta ao que era quando o jogo abriu", ACT_UNDO},
+    {"Tirar print", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou, jogando, segure só ZL+ZR por 1 segundo", ACT_SHOT},
     {"Fechar", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou aperte B", ACT_CLOSE},
     {"Voltar ao menu inicial", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Reabre o jogo no menu. Salve a partida antes", ACT_RESTART},
     {"Sair do jogo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta para o hbmenu. Salve a partida antes", ACT_QUIT},
     /* with HZ_DEV=1 only (s_n leaves them out) */
-    {"Gravar log de 60 s", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou, jogando, segure ZL+ZR por 1,5 segundo", ACT_REPORT},
+    {"Gravar log de 60 s", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Desempenho detalhado e onde o tempo vai", ACT_REPORT},
 #ifdef __SWITCH2__
     {"Modo D: placa de vídeo do dock", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou segure só L+R por 3 s. Gasta mais bateria", ACT_DOCK},
 #endif
@@ -447,6 +449,7 @@ static void *menu_thread(void *unused)
     const u64 dirs[4] = {HidNpadButton_Up | HidNpadButton_StickLUp, HidNpadButton_Down | HidNpadButton_StickLDown,
                          HidNpadButton_Left | HidNpadButton_StickLLeft, HidNpadButton_Right | HidNpadButton_StickLRight};
     uint64_t dir_since[4] = {0}, dir_next[4] = {0}, release_by = 0, fps_tick = 0, fps_frames = 0, fps_at = 0;
+    uint64_t shot_at = 0;
     int combo_was = 0, releasing = 0, bar = 0;
     const char *menu_env = getenv("HZ_MENU");
     const int dev = hz_dev();
@@ -481,16 +484,17 @@ static void *menu_thread(void *unused)
             else { releasing = 0; open_menu(); }
         }
         combo_was = c;
+        if (shot_at && now >= shot_at) { shot_at = 0; hz_shot_take(); }   /* the menu is off the picture by then */
         /* closed: the game gets the pad back once the buttons that closed the menu are up */
         if (releasing && (!held || now >= release_by)) { releasing = 0; if (!s_open) g_pad_overlay_open = 0; }
-        {   /* ZL and ZR alone, held 1.5 s: the 60 s log (hz_capture.c) */
+        {   /* ZL and ZR alone, held for a second: a screenshot (hz_shot.c) */
             static uint64_t since;
             static int fired;
             const int both = (held & (HidNpadButton_ZL | HidNpadButton_ZR)) == (HidNpadButton_ZL | HidNpadButton_ZR) &&
                              !(held & (HidNpadButton_L | HidNpadButton_R));
-            if (!both || s_open || !dev) { since = 0; fired = 0; }
+            if (!both || s_open) { since = 0; fired = 0; }
             else if (!since) since = now;
-            else if (!fired && now - since >= 1500) { fired = 1; hz_capture_start("ZL+ZR", 0); }
+            else if (!fired && now - since >= 1000) { fired = 1; hz_shot_take(); }
         }
 #ifdef __SWITCH2__
         {   /* L and R and nothing else, not even a stick, held 3 s: the GPU at the dock's rate (hz2_dock.c). Aiming and
@@ -511,6 +515,7 @@ static void *menu_thread(void *unused)
             char log_note[HZ_MENU_COLS + 1];
             const int movie = inf2_movie_skip_ring(&fill, &alpha, &glyph) && alpha > 0;
             int log = !movie && hz_capture_banner(log_note, sizeof log_note);
+            if (!movie && !log) log = hz_shot_banner(log_note, sizeof log_note);
 #ifdef __SWITCH2__
             if (!movie && !log && hz2_dock_banner(log_note, sizeof log_note)) log = 2;
 #endif
@@ -564,6 +569,7 @@ static void *menu_thread(void *unused)
                 else if (it->kind == K_INT || it->kind == K_FLOAT || it->kind == K_CHOICE) s_editing = 1;
                 else if (it->action == ACT_SAVE) { flush_pending(); save_env(); }
                 else if (it->action == ACT_UNDO) undo_all();
+                else if (it->action == ACT_SHOT) { close_menu(); releasing = 1; release_by = now + 1500; shot_at = now + 400; continue; }
                 else if (it->action == ACT_REPORT) {
                     if (hz_capture_start("menu", 1500)) { close_menu(); releasing = 1; release_by = now + 1500; continue; }
                     note("Já estou gravando um log");

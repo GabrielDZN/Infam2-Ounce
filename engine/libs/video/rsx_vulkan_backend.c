@@ -4359,7 +4359,7 @@ static void vk_shot_poll(void)
         __atomic_store_n(&s_shot.state, SHOT_IDLE, __ATOMIC_RELEASE);
         return;
     }
-    if (st != SHOT_IDLE) return;
+    if (st != SHOT_IDLE || !s_shot.req[0]) return;
     FILE* f = fopen(s_shot.req, "rb");
     if (!f) return;
     char path[600];
@@ -4441,8 +4441,32 @@ static void vk_shot_fence_done(VkFence fence)
     if (__atomic_load_n(&s_shot.state, __ATOMIC_ACQUIRE) != SHOT_RECORDED || s_shot.fence != fence) return;
     vk_invalidate(&s_shot.buf);
     __atomic_store_n(&s_shot.state, SHOT_READY, __ATOMIC_RELEASE);
-    vk_aio_write(VK_AIO_ERR, "", 0, 1);       /* wake the writer: it encodes */
+    if (s_shot.req[0]) vk_aio_write(VK_AIO_ERR, "", 0, 1);       /* wake the writer: it encodes */
 }
+#ifdef __SWITCH__
+/* The player's screenshot (switch/horizon/src/hz_shot.c), on a thread of its own: the next shown picture as a PNG in `path`,
+ * encoded here. 1 = it is on the card. */
+int rsx_vk_shot(const char* path)
+{
+    if (strlen(path) >= sizeof s_shot.out || __atomic_load_n(&s_shot.state, __ATOMIC_ACQUIRE) != SHOT_IDLE || s_shot.req[0]) return 0;
+    const unsigned long long n = s_shot.n;
+    strcpy(s_shot.out, path);
+    __atomic_store_n(&s_shot.state, SHOT_REQ, __ATOMIC_RELEASE);
+    for (int i = 0; i < 300; i++) {
+        const struct timespec pause = { 0, 10000000L };
+        nanosleep(&pause, NULL);
+        if (__atomic_load_n(&s_shot.state, __ATOMIC_ACQUIRE) != SHOT_READY) continue;
+        vk_shot_poll();
+        FILE* f = s_shot.n > n ? fopen(path, "rb") : NULL;
+        if (f) fclose(f);
+        return f != NULL;
+    }
+    int want = SHOT_REQ;                     /* no picture was shown: not later, when nobody waits for it */
+    if (!__atomic_compare_exchange_n(&s_shot.state, &want, SHOT_IDLE, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED) && want == SHOT_ARMED)
+        __atomic_compare_exchange_n(&s_shot.state, &want, SHOT_IDLE, 0, __ATOMIC_ACQ_REL, __ATOMIC_RELAXED);
+    return 0;
+}
+#endif
 /* Backend init: the request file, its .ready marker, the writer's poll */
 static void vk_shot_init(void)
 {
