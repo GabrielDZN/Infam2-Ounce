@@ -1,5 +1,6 @@
 /* The performance meter (hz_perf.h). */
 #include <hz_perf.h>
+#include <hz_lang.h>
 #include <hz_diary.h>
 #include <hz_capture.h>
 #include <hz_fps_hud.h>
@@ -103,11 +104,13 @@ void hz_perf_cores(hz_core_times *k, int busy[8])
 /* How long this session has been played: from the game's first picture, without sleep and the HOME menu (the process stands still
  * then, so a gap between two looks counts as one look). */
 static uint64_t s_played_ns;
-static void played(char *out, size_t size, const char *before)
+static void played(char *out, size_t size)
 {
+    char before[24];
+    hz_cells(before, sizeof before, hz_t("JOGANDO"));
     const unsigned s = (unsigned)(s_played_ns / 1000000000ull);
-    if (s < 3600) snprintf(out, size, "%s%u:%02u", before, s / 60, s % 60);
-    else snprintf(out, size, "%s%u:%02u:%02u", before, s / 3600, s / 60 % 60, s % 60);
+    if (s < 3600) snprintf(out, size, "%s %u:%02u", before, s / 60, s % 60);
+    else snprintf(out, size, "%s %u:%02u:%02u", before, s / 3600, s / 60 % 60, s % 60);
 }
 static void place(hz_menu_view *v, int cols)
 {
@@ -148,8 +151,10 @@ static void *perf_thread(void *unused)
             if (level == HZ_HUD_MEDIUM) {
                 v.value_at[0] = 8;
                 if (fps > 0 && end < 8) snprintf(v.text[0] + end, sizeof v.text[0] - (size_t)end, "%*s%6.1f ms", 8 - end, "", 1000.0 / fps);
-                snprintf(v.text[1], sizeof v.text[1], "PIOR    %6.1f ms", worst_us / 1000.0);
-                played(v.text[2], sizeof v.text[2], "JOGANDO ");
+                char worst[9];
+                hz_cells(worst, sizeof worst, hz_t("PIOR"));
+                snprintf(v.text[1], sizeof v.text[1], "%-8s%6.1f ms", worst, worst_us / 1000.0);
+                played(v.text[2], sizeof v.text[2]);
                 v.style[1] = v.style[2] = HZ_MENU_HINT;
             }
             v.rows = level == HZ_HUD_SIMPLE ? 1 : 3;
@@ -174,15 +179,19 @@ static void *perf_thread(void *unused)
 
         hz_menu_view v;
         int r = 0;
+        char mean[8], name[24], words[64];
         place(&v, 27);
+        hz_cells(mean, sizeof mean, hz_t("méd"));
         int o = snprintf(v.text[r], sizeof v.text[r], "%4.1f FPS ", fps);
         v.value_at[r] = (uint8_t)o;
-        if (t > t0) o += snprintf(v.text[r] + o, sizeof v.text[r] - (size_t)o, " m\xE9""d %.1f", (double)(f - f0) * 1e9 / (double)(t - t0));
+        if (t > t0) o += snprintf(v.text[r] + o, sizeof v.text[r] - (size_t)o, " %s %.1f", mean, (double)(f - f0) * 1e9 / (double)(t - t0));
         if (low > 0) snprintf(v.text[r] + o, sizeof v.text[r] - (size_t)o, " 1%% %.0f", low);
         v.style[r++] = HZ_MENU_TITLE;
         for (int c = 0; c < 8; ++c) if (busy[c] >= 0) {
             v.bar[r] = bar(busy[c]);
-            snprintf(v.text[r++], sizeof v.text[0], "N\xFA""cleo %d %3d%%", c, busy[c]);
+            snprintf(words, sizeof words, hz_t("Núcleo %d"), c);
+            hz_cells(name, 10, words);
+            snprintf(v.text[r++], sizeof v.text[0], "%-9s%3d%%", name, busy[c]);
         }
         if (gpu >= 0) { v.bar[r] = bar(gpu); snprintf(v.text[r++], sizeof v.text[0], "GPU      %3d%%", gpu > 100 ? 100 : gpu); }
         else snprintf(v.text[r++], sizeof v.text[0], "GPU       --");
@@ -199,9 +208,10 @@ static void *perf_thread(void *unused)
         if (all) { v.bar[r] = bar((int)(taken * 100 / all)); snprintf(v.text[r++], sizeof v.text[0], "RAM      %3d%%", (int)(taken * 100 / all)); }
         snprintf(v.text[r], sizeof v.text[r], "%.1f ms  %u MHz  %.1f GB", gpu_ms, s_cpu_mhz, (double)taken / 1073741824.0);
         v.style[r++] = HZ_MENU_HINT;
-        played(v.text[r], sizeof v.text[r], "JOGANDO ");
+        played(v.text[r], sizeof v.text[r]);
         v.style[r++] = HZ_MENU_HINT;
-        snprintf(v.text[r], sizeof v.text[r], "%u desenhos", s_draws);
+        snprintf(words, sizeof words, hz_t("%u desenhos"), s_draws);
+        hz_cells(v.text[r], 28, words);
         v.style[r++] = HZ_MENU_HINT;
 #ifdef __SWITCH2__
         hz2_dock_info dock;
@@ -210,7 +220,8 @@ static void *perf_thread(void *unused)
             snprintf(v.text[r], sizeof v.text[r], "D  GPU %u  CPU %u  %uC", dock.gpu_mhz, dock.cpu_mhz, dock.celsius);
             v.style[r++] = dock.cpu_mhz * 4 < dock.cpu_set_mhz * 3 ? HZ_MENU_ALARM : HZ_MENU_CALM;
         } else if (dock.state != HZ2_DOCK_OFF) {
-            snprintf(v.text[r], sizeof v.text[r], dock.state == HZ2_DOCK_ASKING ? "D?" : "D!  RECUSADO");
+            snprintf(words, sizeof words, "%s%s", dock.state == HZ2_DOCK_ASKING ? "D?" : "D!  ", dock.state == HZ2_DOCK_ASKING ? "" : hz_t("RECUSADO"));
+            hz_cells(v.text[r], 28, words);
             v.style[r++] = HZ_MENU_HINT;
         }
 #endif
@@ -223,9 +234,13 @@ static void *perf_thread(void *unused)
             [HZ_LIMIT_GPU] = {"GPU GARGALANDO", "GPU", HZ_MENU_ALARM},
             [HZ_LIMIT_CAP] = {"LIMITE DE FPS", NULL, HZ_MENU_CALM}};
         const int culprit = limit == HZ_LIMIT_GPU ? gpu > 100 ? 100 : gpu : limit >= HZ_LIMIT_CPU_MAIN && limit <= HZ_LIMIT_CPU_RECORD ? load[limit - HZ_LIMIT_CPU_MAIN] : 0;
-        snprintf(v.text[r], sizeof v.text[r], "%s", says[limit].verdict);
+        hz_cells(v.text[r], 28, hz_t(says[limit].verdict));
         v.style[r++] = says[limit].style;
-        if (says[limit].who) { snprintf(v.text[r], sizeof v.text[r], "%s %d%%", says[limit].who, culprit < 0 ? 0 : culprit); v.style[r++] = HZ_MENU_HINT; }
+        if (says[limit].who) {
+            snprintf(words, sizeof words, "%s %d%%", hz_t(says[limit].who), culprit < 0 ? 0 : culprit);
+            hz_cells(v.text[r], 28, words);
+            v.style[r++] = HZ_MENU_HINT;
+        }
         v.rows = r;
         mutexLock(&s_lock); s_view = v; mutexUnlock(&s_lock);
         static unsigned logged;

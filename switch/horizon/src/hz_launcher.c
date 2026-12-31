@@ -1,4 +1,5 @@
-/* The menu before the game starts (Switch 2 port, 2026-12-30). Portuguese, drawn by hz_ui.c into the console's
+/* The menu before the game starts (Switch 2 port, 2026-12-30). Written in Portuguese, shown in the player's language
+ * (hz_lang.h), drawn by hz_ui.c into the console's
  * screen (hz_console.h); HZ_LAUNCHER=text, or a screen that cannot be drawn on, gives the plain text menu.
  *
  * Everything it sets is an env.txt line, so the file, this menu and the in-game one (L+R+ZL+ZR) always agree. A choice
@@ -14,6 +15,7 @@
  * HZ_OPT's are applied under env.txt (a line there wins), in the constructor that reads it: a few are read before main(),
  * so a level changed in the menu is complete from the next start on. */
 #include <hz_console.h>
+#include <hz_lang.h>
 #include <hz_launcher.h>
 #include <hz_loading.h>
 #include <hz_menu.h>
@@ -67,6 +69,7 @@ static const choice c_mode[] = {{"Desempenho", "desempenho"}, {"Avançado", "ava
 static const choice c_other[] = {{"Seus ajustes", "livre"}, {"Equilibrado (teste)", "equilibrado"}, {"Qualidade (teste)", "qualidade"}};
 static const choice c_dock[] = {{"Só com L+R", "0"}, {"Ligar sozinho (padrão)", "1"}};
 static const choice c_hz[] = {{"60 Hz (padrão)", "60"}, {"120 Hz com VRR (teste)", "120"}};
+static const choice c_lang[] = {{"Automático", "auto"}, {"Português", "pt"}, {"English", "en"}, {"Русский", "ru"}, {"中文", "zh"}, {"Français", "fr"}};
 #define C(x) x, (int)(sizeof x / sizeof x[0])
 
 /* The picture modes: Desempenho is the one the first section offers; the other two are chosen in Avançado. A mode writes these keys,
@@ -99,10 +102,11 @@ enum { MODE_KEYS = sizeof s_modes / sizeof s_modes[0] };
  * with more than HZ_UI_ROWS rows scrolls. */
 static const item s_items[] = {
     {"GRÁFICOS", NULL, NULL, 0, 0, NULL},
-    {"Modo gráfico", "HZ_MODE", C(c_mode), 0, "Desempenho já vem pronto: 720p, até 60 fps. Avançado usa a aba Avançado"},
+    {"Modo gráfico", "HZ_MODE", C(c_mode), 0, NULL},
     {"Overlay", "HZ_FPS_HUD", C(c_hud), 3, "Simples: só fps. Médio: fps, tempo do quadro e tempo de jogo. Completo: tudo"},
     {"Modo D", "HZ_DOCK_AUTO", C(c_dock), 1, "A placa de vídeo no ritmo do dock. Mais fps e mais gasto de bateria", 1},
     {"JOGO", NULL, NULL, 0, 0, NULL, 0},
+    {"Idioma do menu", "HZ_LANG", C(c_lang), 0, "Automático segue o idioma do console. Vale para os menus do port"},
     {"Dublagem", "PS3_VOICE_LANG", C(c_voice), 0, "O idioma das vozes e das cutscenes"},
     {"Legendas e menus", "PS3_TEXT_LANG", C(c_voice), 0, "Pode ser diferente da dublagem"},
     {"Pular cutscenes com +", "PS3_MOVIE_SKIP", C(c_onoff), 1, "Segure + por um segundo durante um vídeo"},
@@ -306,35 +310,96 @@ static int store(void)
     return hz_launcher_env_write(ENV_FILE, p, n);
 }
 static const char *value_of(int i) { return s_pick[i] < 0 ? s_other[i] : s_items[i].choices[s_pick[i]].label; }
-static const char *hint_of(int i)
+static const char *value_in(int lang, int i) { return s_pick[i] < 0 ? s_other[i] : hz_t_in(lang, value_of(i)); }
+static const char *hint_of(int lang, int i)
 {
-    static const char *const modes[MODES] = {"Já vem pronto: 720p, até 60 fps, menos carros e pedestres", "1080p, 40 fps, com a tela em 120 Hz e VRR",
+    static const char *const modes[MODES] = {"Já vem pronto. É o mais leve e o mais testado", "1080p, 40 fps, com a tela em 120 Hz e VRR",
         "1080p, 30 fps, com mais detalhes ao longe e sombras suaves"};
-    static char free_[128];
+    static char free_[192];
     const int m = row_of("HZ_MODE"), other = row_of("HZ_MODE_OTHER"), mode = mode_now();
-    if (i == m && mode) { snprintf(free_, sizeof free_, "Vale o que está na aba Avançado: %s", value_of(other)); return free_; }
-    return i == m || (i == other && mode > 0) ? modes[mode] : s_items[i].hint;
+    if (i == m && mode) { snprintf(free_, sizeof free_, hz_t_in(lang, "Vale o que está na aba Avançado: %s"), value_in(lang, other)); return free_; }
+    return hz_t_in(lang, i == m || (i == other && mode > 0) ? modes[mode] : s_items[i].hint);
 }
+static void language(void)   /* the row's choice counts at once */
+{
+    const int i = row_of("HZ_LANG");
+    static int was = -2;
+    if (was == s_pick[i]) return;
+    was = s_pick[i];
+    hz_lang_set(was < 0 ? s_other[i] : c_lang[was].value);
+}
+
+/* ---- what a picture mode is, in words ---- */
+/* The value a key will have when the game starts: its row's, else the mode's, else what env.txt holds ("" = the port's default). */
+static const char *will_be(const char *key)
+{
+    const int i = row_of(key), mode = mode_now();
+    if (i >= 0) return s_pick[i] < 0 ? s_other[i] : s_items[i].choices[s_pick[i]].value ? s_items[i].choices[s_pick[i]].value : "";
+    for (int k = 0; k < MODE_KEYS && mode != FREE; ++k) if (!strcmp(s_modes[k].key, key)) return s_modes[k].value[mode];
+    const char *e = getenv(key);
+    return e ? e : "";
+}
+static double number_of(const char *key, double without) { const char *v = will_be(key); return *v ? atof(v) : without; }
+static void about_mode(hz_ui_about *a)
+{
+    static const char *const best[MODES] = {"Melhor para jogar no dia a dia: a imagem mais fluida.",
+        "Melhor para quem quer imagem nítida e movimento liso. Ainda em teste.", "Melhor para admirar a cidade, sem pressa. Ainda em teste."};
+    const int mode = mode_now(), lines = (int)(number_of("PS3RECOMP_RENDER_SCALE", 1) * 720 + .5), shown = atoi(will_be("HZ_OUTPUT")) == 1080 ? 1080 : 720;
+    const double cull = number_of("HZ_DETAIL_CULL", 0), far_ = number_of("HZ_DETAIL_LOD", -1), step = number_of("HZ_DETAIL_STEP", 0);
+    const int people = (int)(number_of("HZ_PED_DENSITY", 1) * 100 + .5), cars = (int)(number_of("HZ_TRAFFIC", 1) * 100 + .5);
+    const char *const cap = will_be("PS3RECOMP_FPS_CAP"), *const aa = will_be("PS3RECOMP_AA");
+    memset(a, 0, sizeof *a);
+    a->title = hz_t(mode == FREE ? "Seus ajustes" : mode ? c_other[mode].label : c_mode[0].label);
+    a->best = hz_t(mode == FREE ? "O que você escolheu na aba Avançado ou no menu do jogo." : best[mode]);
+#define FACT(name_, ...) do { a->fact[a->count].name = hz_t(name_); snprintf(a->fact[a->count++].value, sizeof a->fact[0].value, __VA_ARGS__); } while (0)
+    if (lines == shown) FACT("Resolução", hz_t("%dp"), lines);
+    else FACT("Resolução", hz_t("%dp, na tela %sp"), lines, shown == 1080 ? "1080" : "720");
+    FACT("Sombras", "%s", hz_t(atoi(will_be("HZ_DETAIL_SHADOWS")) >= 0 && *will_be("HZ_DETAIL_SHADOWS") ? "reduzidas" : atoi(will_be("PS3RECOMP_SOFT_SHADOWS")) > 0 ? "completas e suaves" : "completas"));
+    if (atoi(cap) > 0) FACT("Quadros", hz_t("até %s fps"), cap); else FACT("Quadros", "%s", hz_t("sem limite"));
+    FACT("Ao longe", "%s", hz_t(step > 0 ? "objetos mais simples" : cull >= .07 ? "objetos pequenos somem" : cull > 0 || far_ > 0 ? "quase tudo visível" : "detalhe total"));
+    FACT("Tela", "%s", hz_t(atoi(will_be("HZ_SCREEN_HZ")) == 120 ? "120 Hz com VRR" : "60 Hz"));
+    if (people == 100 && cars == 100) FACT("Pessoas e carros", "%s", hz_t("todos")); else FACT("Pessoas e carros", hz_t("%d%% e %d%%"), people, cars);
+    if (!strcmp(aa, "off") || !*aa) FACT("Contornos", "%s", hz_t("sem suavização")); else FACT("Contornos", hz_t("suavizados (%s)"), !strcmp(aa, "smaa") ? "SMAA" : "FXAA");
+    FACT("Bateria", "%s", hz_t(atoi(will_be("HZ_DOCK_AUTO")) ? "gasta mais rápido" : "gasto normal"));
+#undef FACT
+    for (int i = 0; i < a->count; ++i) {
+        const int w = hz_ui_small_width(a->fact[i].name) + 18;
+        if (w > a->indent) a->indent = w;
+    }
+}
+
 static void draw_text(int sel, int left, const char *note)
 {
-    char label[64], value[64], hint[128];   /* the console's letters have no accents */
-    out("\x1b[2;1H\x1b[36;1m   inFAMOUS 2 - Switch 2   versao " INF2_VERSAO "\x1b[0m\x1b[K\n\n");
+    char label[96], value[96], hint[256];   /* the console's letters have no accents, and are Latin only */
+    const int lang = hz_lang() == HZ_RU || hz_lang() == HZ_ZH ? HZ_EN : hz_lang();
+#define SAY(to, text) hz_ui_plain(to, sizeof to, hz_t_in(lang, text))
+    SAY(label, "versão");
+    out("\x1b[2;1H\x1b[36;1m   inFAMOUS 2 - Switch 2   %s " INF2_VERSAO "\x1b[0m\x1b[K\n\n", label);
     for (int i = 0; i < N; ++i) {
         const item *it = &s_items[i];
         if (hidden(i)) continue;
-        if (!it->key) { out("\x1b[33;1m   %s\x1b[0m\x1b[K\n", it->label); continue; }
-        hz_ui_plain(label, sizeof label, it->label);
-        hz_ui_plain(value, sizeof value, value_of(i));
+        SAY(label, it->label);
+        if (!it->key) { out("\x1b[33;1m   %s\x1b[0m\x1b[K\n", label); continue; }
+        hz_ui_plain(value, sizeof value, value_in(lang, i));
         out("%s   %s %-26s < %-20s >\x1b[0m\x1b[K\n", i == sel ? "\x1b[7m" : "", i == sel ? ">" : " ", label, value);
     }
-    out("\x1b[K\n%s   %s INICIAR O JOGO\x1b[0m\x1b[K\n", sel == ROW_START ? "\x1b[7m" : "", sel == ROW_START ? ">" : " ");
-    out("%s   %s Restaurar o padrao\x1b[0m\x1b[K\n", sel == ROW_RESET ? "\x1b[7m" : "", sel == ROW_RESET ? ">" : " ");
-    out("%s   %s Sair para o hbmenu\x1b[0m\x1b[K\n\x1b[K\n", sel == ROW_QUIT ? "\x1b[7m" : "", sel == ROW_QUIT ? ">" : " ");
-    hz_ui_plain(hint, sizeof hint, note ? note : sel < N && hint_of(sel) ? hint_of(sel) : "");
-    out("   %s\x1b[K\n\x1b[K\n", hint);
-    out("   Cima/Baixo: escolher   Esquerda/Direita: mudar   L/R: abas   A: confirmar   +: iniciar\x1b[K\n");
-    if (left > 0) out("   O jogo comeca sozinho em %d s. Aperte qualquer botao para ficar aqui.\x1b[K\n", left);
-    else out("\x1b[K\n");
+    static const struct { int row; const char *what; } button[] = {{ROW_START, "INICIAR O JOGO"}, {ROW_RESET, "Restaurar o padrão"}, {ROW_QUIT, "Sair para o hbmenu"}};
+    out("\x1b[K\n");
+    for (int i = 0; i < 3; ++i) {
+        SAY(label, button[i].what);
+        out("%s   %s %s\x1b[0m\x1b[K\n", sel == button[i].row ? "\x1b[7m" : "", sel == button[i].row ? ">" : " ", label);
+    }
+    hz_ui_plain(hint, sizeof hint, note ? hz_t_in(lang, note) : sel < N ? hint_of(lang, sel) : "");
+    out("\x1b[K\n   %s\x1b[K\n\x1b[K\n", hint);
+    SAY(hint, "Cima/Baixo: escolher   Esquerda/Direita: mudar   L/R: abas   A: confirmar   +: iniciar");
+    out("   %s\x1b[K\n", hint);
+    if (left > 0) {
+        snprintf(value, sizeof value, hz_t_in(lang, "começa sozinho em %d s"), left);
+        hz_ui_plain(label, sizeof label, value);
+        SAY(hint, "Aperte qualquer botão para ficar aqui.");
+        out("   %s. %s\x1b[K\n", label, hint);
+    } else out("\x1b[K\n");
+#undef SAY
 }
 /* ---- the touch screen ---- */
 /* 1280x720, like the picture. The range belongs to the game hbmenu took the place of (a Switch 2 one may have asked for
@@ -400,14 +465,14 @@ static int draw_picture(int sel, int left, float left_part, const char *note, un
     uint32_t stride, *pixels = hz_console_pixels(&stride);
     if (!pixels) return 0;
     hz_ui_view v = {.version = INF2_VERSAO, .row = -1, .action = sel >= N ? sel - N : HZ_UI_NONE, .left = left, .left_part = left_part,
-                    .ms = ms, .notice = note != NULL, .hint = note ? note : sel < N ? hint_of(sel) : about[sel - N]};
+                    .ms = ms, .notice = note != NULL, .hint = note ? hz_t(note) : sel < N ? hint_of(hz_lang(), sel) : hz_t(about[sel - N])};
     int tab = -1, head = 0;
     for (int i = 0; i <= sel && i < N; ++i) if (!s_items[i].key) ++tab;
     if (sel < N) s_shown_tab = tab;
     v.tab = s_shown_tab;
     tab = -1;
     for (int i = 0; i < N; ++i)
-        if (!s_items[i].key && ++tab < HZ_UI_TABS) { v.tabs[tab] = s_items[i].label; if (tab == s_shown_tab) head = i + 1; }
+        if (!s_items[i].key && ++tab < HZ_UI_TABS) { v.tabs[tab] = hz_t(s_items[i].label); if (tab == s_shown_tab) head = i + 1; }
     static int tab_was;
     if (tab_was != s_shown_tab) { tab_was = s_shown_tab; s_top = 0; }
     while (head + v.total < N && s_items[head + v.total].key && !hidden(head + v.total)) ++v.total;
@@ -417,9 +482,10 @@ static int draw_picture(int sel, int left, float left_part, const char *note, un
     head += s_top;
     for (int i = head; i < N && s_items[i].key && !hidden(i) && v.nrows < HZ_UI_ROWS; ++i) {
         if (i == sel) v.row = v.nrows;
-        v.rows[v.nrows++] = (hz_ui_row){s_items[i].label, value_of(i), s_items[i].count, s_pick[i]};
+        v.rows[v.nrows++] = (hz_ui_row){hz_t(s_items[i].label), value_in(hz_lang(), i), s_items[i].count, s_pick[i]};
     }
     s_head = head; s_shown_rows = v.nrows;
+    if (!s_shown_tab) about_mode(&v.about);   /* the pictures' section, the first: its few rows leave room */
     hz_ui_draw(pixels, stride, &v);
     return 1;
 }
@@ -451,6 +517,7 @@ int hz_launcher_run(int wait)
     PadState pad;
     padInitializeAny(&pad);
     load();
+    language();
     if (picture) touch_open();
     int tx = 0, ty = 0, finger_was = 0, first_touch = 1;
     hz_ui_hit on = {0};   /* what the finger came down on */
@@ -510,6 +577,7 @@ int hz_launcher_run(int wait)
         if (pressed & HidNpadButton_Plus) start = 1;
         const int left = touched ? 0 : seconds - (int)((now - begin) / freq);
         if (!touched && left <= 0) start = 1;
+        language();
         if (sound != (picture && sound_wanted())) {   /* the storm's sound, with its picture */
             sound = !sound;
             if (sound) hz_storm_sound_on((unsigned)((now - begin) / (freq / 1000))); else hz_storm_sound_off();
@@ -531,9 +599,14 @@ int hz_launcher_run(int wait)
     if ((touched || s_apply) && seconds > 0) {
         const int ok = store();
         fprintf(stderr, "[launcher] settings %s\n", ok ? "saved to env.txt" : "NOT saved (env.txt cannot be written)");
-        static const char warning[] = "Aviso: nao consegui gravar; as escolhas valem so para esta vez.\n";
-        if (!ok && !hz_loading_hold(warning, sizeof warning - 1)) out("%s", warning);
-        if (!ok) hz_loading_note("Não consegui gravar: as escolhas valem só para esta vez");
+        static const char failed[] = "Não consegui gravar: as escolhas valem só para esta vez";
+        if (!ok) {   /* on the text screen too, which has only Latin letters */
+            char plain[128];
+            hz_ui_plain(plain, sizeof plain - 1, hz_t_in(hz_lang() == HZ_RU || hz_lang() == HZ_ZH ? HZ_EN : hz_lang(), failed));
+            strcat(plain, "\n");
+            if (!hz_loading_hold(plain, strlen(plain))) out("%s", plain);
+        }
+        if (!ok) hz_loading_note(hz_t(failed));
     } else if (touched || s_apply) store();
     for (int i = 0; i < N; ++i)
         if (s_items[i].key) { const char *v = getenv(s_items[i].key); fprintf(stderr, "[launcher] %s=%s\n", s_items[i].key, v ? v : "(default)"); }

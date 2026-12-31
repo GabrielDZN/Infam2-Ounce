@@ -10,6 +10,7 @@
  * The rate outlives the process, so it is put back on every orderly way out (hz_quit.c, atexit). */
 #include "hz2_dock.h"
 #include "hz2_clocks.h"
+#include <hz_lang.h>
 #include <hz_launcher.h>
 #include <hz_perf.h>
 #include <switch.h>
@@ -25,7 +26,7 @@ static int s_wanted, s_running;
 static int s_rests;                 /* it went off by itself, over the battery or the heat, and is to come back when that is over */
 static Mutex s_lock;                /* the rates, s_info and s_text (all zero = unlocked) */
 static hz2_dock_info s_info = {.charging = -1};
-static char s_text[48];
+static char s_text[160];           /* in the player's language */
 static u64 s_text_until;
 static TsSession s_heat;
 static int s_heat_open;
@@ -50,13 +51,14 @@ static Result rate_set(int m, u32 hz)
     clkrstCloseSession(&s);
     return rc;
 }
-static void say(const char *text)
+static void say_as_it_is(const char *text)
 {
     mutexLock(&s_lock);
     snprintf(s_text, sizeof s_text, "%s", text);
     s_text_until = now_ns() + 5000000000ull;
     mutexUnlock(&s_lock);
 }
+static void say(const char *text) { say_as_it_is(hz_t(text)); }
 
 /* 1 = both are at the dock's rate (or were above it) */
 static int raise(void)
@@ -140,7 +142,7 @@ static void keeper(void *unused)
     (void)unused;
     if (R_FAILED(clkrstInitialize())) {
         mutexLock(&s_lock); s_info.state = HZ2_DOCK_REFUSED; mutexUnlock(&s_lock);
-        give_up(" MODO D: O CONSOLE RECUSOU");
+        give_up("MODO D: O CONSOLE RECUSOU");
         for (;;) svcSleepThread(1000000000ll);
     }
     s_heat_open = R_SUCCEEDED(tsInitialize()) && R_SUCCEEDED(tsOpenSession(&s_heat, TsDeviceCode_LocationExternal));
@@ -151,8 +153,8 @@ static void keeper(void *unused)
         int want = __atomic_load_n(&s_wanted, __ATOMIC_ACQUIRE);
         if (want && (!on || turn % FULL_LOOK == 0)) {
             look(on ? HZ2_DOCK_ON : HZ2_DOCK_ASKING);
-            if (s_info.charging == 0 && s_info.battery < LOW * 1000u) { rest(" MODO D DESLIGADO: BATERIA BAIXA", " BATERIA BAIXA: DESEMPENHO REDUZIDO"); want = 0; }
-            else if (s_info.celsius >= HOT) { rest(" MODO D DESLIGADO: CONSOLE QUENTE", " CONSOLE QUENTE: DESEMPENHO REDUZIDO"); want = 0; }
+            if (s_info.charging == 0 && s_info.battery < LOW * 1000u) { rest("MODO D DESLIGADO: BATERIA BAIXA", "BATERIA BAIXA: DESEMPENHO REDUZIDO"); want = 0; }
+            else if (s_info.celsius >= HOT) { rest("MODO D DESLIGADO: CONSOLE QUENTE", "CONSOLE QUENTE: DESEMPENHO REDUZIDO"); want = 0; }
         }
         if (s_rests && !want && !on && turn % (4 * FULL_LOOK) == 0) {
             look(HZ2_DOCK_OFF);
@@ -165,12 +167,12 @@ static void keeper(void *unused)
         const int docked = appletGetOperationMode() == AppletOperationMode_Console;
         const int may = want && !docked;
         if (!want || !docked) told = 0;
-        else if (!told) { told = 1; if (hz_dev()) say(" MODO D: JA ESTA NO DOCK"); }
+        else if (!told) { told = 1; if (hz_dev()) say("MODO D: JÁ ESTÁ NO DOCK"); }
         if (may && (!on || turn % FULL_LOOK == 0)) {   /* again now and then: sleep and the HOME menu may have lowered it */
             const int ok = raise();
             if (!on && !ok) {
                 lower();
-                give_up(" MODO D: O CONSOLE RECUSOU");
+                give_up("MODO D: O CONSOLE RECUSOU");
                 look(HZ2_DOCK_REFUSED); log_info("refused");
                 continue;
             }
@@ -178,15 +180,15 @@ static void keeper(void *unused)
                 on = 1;
                 svcSleepThread(300000000ll);   /* the firmware settles before the CPU is timed */
                 look(HZ2_DOCK_ON); log_info("on");
-                char text[48];
-                snprintf(text, sizeof text, " MODO D LIGADO: GPU %u, CPU %u MHZ", s_info.gpu_mhz, s_info.cpu_mhz);
-                if (hz_dev()) say(text);
+                char text[160];
+                snprintf(text, sizeof text, hz_t("MODO D LIGADO: GPU %u, CPU %u MHZ"), s_info.gpu_mhz, s_info.cpu_mhz);
+                if (hz_dev()) say_as_it_is(text);
             }
         } else if (!may && on) {
             on = 0;
             if (docked) { mutexLock(&s_lock); memset(s_hand_hz, 0, sizeof s_hand_hz); mutexUnlock(&s_lock); }   /* the system's own rates now */
             else lower();
-            if (!want && now_ns() >= s_text_until && hz_dev()) say(" MODO D DESLIGADO");
+            if (!want && now_ns() >= s_text_until && hz_dev()) say("MODO D DESLIGADO");
             look(want ? HZ2_DOCK_ASKING : HZ2_DOCK_OFF); log_info("off");
         } else if (!want && !on && s_info.state != HZ2_DOCK_REFUSED && s_info.state != HZ2_DOCK_OFF) look(HZ2_DOCK_OFF);
         if (on && turn % SAY_LOOKS == 0) log_info("still on");
@@ -206,7 +208,7 @@ void hz2_dock_toggle(void)
     const int on = !__atomic_load_n(&s_wanted, __ATOMIC_ACQUIRE);
     if (on) { mutexLock(&s_lock); s_info.state = HZ2_DOCK_ASKING; mutexUnlock(&s_lock); }
     s_rests = 0;
-    if (hz_dev()) say(on ? " MODO D: LIGANDO..." : " MODO D: DESLIGANDO...");
+    if (hz_dev()) say(on ? "MODO D: LIGANDO..." : "MODO D: DESLIGANDO...");
     if (!on) s_text_until = 0;
     __atomic_store_n(&s_wanted, on, __ATOMIC_RELEASE);
 }

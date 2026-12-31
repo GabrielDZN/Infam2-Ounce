@@ -1,12 +1,14 @@
 /* The start menu's picture (hz_ui.h): a night city under a storm, drawn by code. */
 #include <hz_storm.h>
+#include <hz_lang.h>
 #include <hz_ui.h>
 #include <math.h>
 #include <stdlib.h>
+#include <stdio.h>
 #include <string.h>
 
-typedef struct { unsigned short letter, offset; unsigned char w, h; signed char left, top; unsigned char advance; } glyph;
-typedef struct { const unsigned char *bits; const glyph *glyphs; int count; } face;
+typedef struct { unsigned letter, offset; unsigned char w, h; signed char left, top; unsigned char advance; } glyph;
+typedef struct face { const unsigned char *bits; const glyph *glyphs; int count; const struct face *rest; } face;   /* rest: where the letters are that it has not (Chinese) */
 #include "hz_ui_font.inc"
 
 enum { W = HZ_UI_W, H = HZ_UI_H };
@@ -117,26 +119,32 @@ static unsigned next_letter(const char **s)   /* UTF-8, up to three bytes */
     *s = (const char *)p;
     return c;
 }
-static const glyph *find(const face *f, unsigned c)
+static const glyph *find(const face **f, unsigned c)   /* and in which face it is */
 {
-    for (int i = 0; i < f->count; ++i) if (f->glyphs[i].letter == c) return &f->glyphs[i];
+    for (const face *k = *f; k; k = k->rest)
+        for (int low = 0, high = k->count - 1; low <= high;) {
+            const int i = (low + high) / 2;
+            if (k->glyphs[i].letter == c) { *f = k; return &k->glyphs[i]; }
+            if (k->glyphs[i].letter < c) low = i + 1; else high = i - 1;
+        }
     return c == '?' ? NULL : find(f, '?');
 }
 static int text_width(const face *f, const char *s)
 {
     int w = 0;
-    while (*s) { const glyph *g = find(f, next_letter(&s)); if (g) w += g->advance; }
+    while (*s) { const face *k = f; const glyph *g = find(&k, next_letter(&s)); if (g) w += g->advance; }
     return w;
 }
 static int text(const face *f, int x, int y, const char *s, uint32_t c, float a)   /* y = the base line; returns the end */
 {
     while (*s) {
-        const glyph *g = find(f, next_letter(&s));
+        const face *k = f;
+        const glyph *g = find(&k, next_letter(&s));
         if (!g) continue;
         const int row = (g->w + 1) / 2;
         for (int j = 0; j < g->h; ++j)
             for (int i = 0; i < g->w; ++i) {
-                const unsigned b = f->bits[g->offset + j * row + i / 2];
+                const unsigned b = k->bits[g->offset + (unsigned)(j * row + i / 2)];
                 const unsigned v = i & 1 ? b & 15 : b >> 4;
                 if (v) blend(x + g->left + i, y + g->top + j, c, a * (float)v / 15);
             }
@@ -146,12 +154,14 @@ static int text(const face *f, int x, int y, const char *s, uint32_t c, float a)
 }
 static void text_center(const face *f, int x, int y, const char *s, uint32_t c, float a) { text(f, x - text_width(f, s) / 2, y, s, c, a); }
 
+int hz_ui_small_width(const char *s) { return text_width(&font_small, s); }
 void hz_ui_plain(char *out, size_t size, const char *utf8)
 {
     static const char latin[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYTsaaaaaaaceeeeiiiidnooooo/ouuuuyty";   /* U+00C0..U+00FF */
     size_t n = 0;
     while (*utf8 && n + 1 < size) {
         const unsigned c = next_letter(&utf8);
+        if (c == 0x153 && n + 2 < size) { out[n++] = 'o'; out[n++] = 'e'; continue; }
         out[n++] = c < 128 ? (char)c : c >= 0xC0 && c <= 0xFF ? latin[c - 0xC0] : ' ';
     }
     if (size) out[n] = 0;
@@ -518,6 +528,25 @@ static void setting(const hz_ui_row *r, int y, int on, float pulse)
             fill(mid - r->count * 7 + i * 14 + 1, y + ROW_H - 11, 12, 4, 2, i == r->pick ? s_accent : WHITE, i == r->pick ? 1 : .25f);
 }
 
+/* What the picture mode is, under the rows: its name, its facts in two columns and what it is best for. */
+static void about(const hz_ui_about *a, int y)
+{
+    enum { X = MAIN_X + 22, WIDTH = MAIN_W - 44, HALF = WIDTH / 2, HEAD = 40, FOOT = 40 };
+    const int bottom = HINT_Y - 26, rows = (a->count + 1) / 2, room = rows ? (bottom - y - HEAD - FOOT) / rows : 0, step = room > 34 ? 34 : room;
+    if (step < 24) return;
+    const int high = HEAD + rows * step + FOOT;
+    fill(X, y, WIDTH, high, 10, tone(RGB(30, 60, 130)), .34f);
+    frame(X, y, WIDTH, high, 10, s_accent, .30f);
+    fill(X, y + 12, 4, 22, 2, s_accent, 1);
+    text(&font_bold, X + 16, y + 33, a->title, WHITE, 1);
+    for (int i = 0; i < a->count; ++i) {
+        const int x = X + 16 + i % 2 * (HALF - 6), base = y + HEAD + i / 2 * step + step / 2 + 9;
+        text(&font_small, x, base, a->fact[i].name, tone(RGB(140, 168, 216)), 1);
+        text(&font_small, x + a->indent, base, a->fact[i].value, WHITE, 1);
+    }
+    text(&font_small, X + 16, y + high - 13, a->best, s_accent, 1);
+}
+
 static void small_button(int y, const char *what, int on, float pulse)
 {
     if (on) {
@@ -536,15 +565,10 @@ static void start_button(const hz_ui_view *v, float pulse)
                                           : (paint){RGB(74, 62, 40), RGB(48, 38, 30), .95f, .95f, 1, 0});
     if (!on) frame(RAIL_X, y, RAIL_W, START_H, 14, YELLOW, .7f);
     const uint32_t ink = on ? RGB(34, 20, 4) : YELLOW;
-    text_center(&font_bold, mid, y + (v->left > 0 ? 45 : 61), "INICIAR O JOGO", ink, 1);
+    text_center(&font_bold, mid, y + (v->left > 0 ? 45 : 61), hz_t("INICIAR O JOGO"), ink, 1);
     if (v->left > 0) {
-        char line_[40] = "começa sozinho em ";
-        size_t n = strlen(line_);
-        const int s = v->left > 999 ? 999 : v->left;
-        if (s >= 100) line_[n++] = (char)('0' + s / 100);
-        if (s >= 10) line_[n++] = (char)('0' + s / 10 % 10);
-        line_[n++] = (char)('0' + s % 10);
-        memcpy(line_ + n, " s", 3);
+        char line_[80];
+        snprintf(line_, sizeof line_, hz_t("começa sozinho em %d s"), v->left > 999 ? 999 : v->left);
         text_center(&font_small, mid, y + 72, line_, ink, 1);
         fill(RAIL_X + 22, y + 85, RAIL_W - 44, 6, 3, ink, .22f);
         const int w = (int)((float)(RAIL_W - 44) * clamp01(v->left_part));
@@ -562,8 +586,8 @@ void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v)
     int x = text(&font_title, RAIL_X, 70, "inFAMOUS 2", WHITE, 1);
     fill(x + 18, 40, 3, 32, 1, s_accent, 1);
     text(&font_body, x + 34, 66, "Switch 2", s_accent, 1);
-    char version[40] = "versão ";
-    strncat(version, v->version, sizeof version - strlen(version) - 1);
+    char version[48];
+    snprintf(version, sizeof version, "%s %s", hz_t("versão"), v->version);
     const int vw = text_width(&font_small, version);
     fill(W - 44 - vw - 32, 38, vw + 32, 36, 18, NIGHT, .72f);
     frame(W - 44 - vw - 32, 38, vw + 32, 36, 18, s_accent, .5f);
@@ -578,8 +602,8 @@ void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v)
         if (here) arrow(RAIL_X + RAIL_W - 20, y + TAB_H / 2, 1, 0, 6, s_accent, on ? 1 : .6f);
     }
     start_button(v, pulse);
-    small_button(RESET_Y, "Restaurar o padrão", v->action == HZ_UI_RESET, pulse);
-    small_button(QUIT_Y, "Sair para o hbmenu", v->action == HZ_UI_QUIT, pulse);
+    small_button(RESET_Y, hz_t("Restaurar o padrão"), v->action == HZ_UI_RESET, pulse);
+    small_button(QUIT_Y, hz_t("Sair para o hbmenu"), v->action == HZ_UI_QUIT, pulse);
 
     text(&font_bold, MAIN_X + 34, TOP + 42, v->tabs[v->tab] ? v->tabs[v->tab] : "", s_accent, 1);
     box(MAIN_X + 34, TOP + 54, MAIN_W - 68, 2, 0, (paint){s_accent, tone(RGB(70, 90, 200)), .9f, 0, 0, 0});
@@ -590,20 +614,22 @@ void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v)
         fill(MAIN_X + MAIN_W - 9, ROW_Y + 4 + full * v->top / v->total, 5, h, 2.5f, s_accent, 1);
     }
 
+    if (v->about.title) about(&v->about, ROW_Y + v->nrows * ROW_H + 14);
+
     const uint32_t mark = v->notice ? YELLOW : s_accent;
     fill(MAIN_X + 22, HINT_Y + 17, 28, 28, 14, mark, 1);
     fill(MAIN_X + 34, HINT_Y + 28, 4, 11, 1, NIGHT, 1);
     fill(MAIN_X + 34, HINT_Y + 22, 4, 4, 2, NIGHT, 1);
     text(&font_small, MAIN_X + 66, HINT_Y + 39, v->hint ? v->hint : "", v->notice ? YELLOW : WHITE, 1);
 
-    x = key_sign(RAIL_X, "|", "Escolher");
-    x = key_sign(x, "-", "Mudar");
-    x = key_sign(x, "A", "Confirmar");
+    x = key_sign(RAIL_X, "|", hz_t("Escolher"));
+    x = key_sign(x, "-", hz_t("Mudar"));
+    x = key_sign(x, "A", hz_t("Confirmar"));
     x = key_sign(x, "L", NULL);
-    x = key_sign(x, "R", "Abas");
-    key_sign(x, "+", "Iniciar");
+    x = key_sign(x, "R", hz_t("Abas"));
+    key_sign(x, "+", hz_t("Iniciar"));
     if (v->left > 0) {
-        static const char *const stay = "Toque ou aperte um botão para ficar aqui";
+        const char *const stay = hz_t("Toque ou aperte um botão para ficar aqui");
         text(&font_small, W - 44 - text_width(&font_small, stay), FOOT_Y, stay, YELLOW, 1);
     }
 }
@@ -727,7 +753,7 @@ int hz_ui_loading(uint32_t *pixels, uint32_t stride, const hz_ui_boot *v)
             spark(hx, hy, BAR_X + 10, BAR_Y + BAR_H / 2, 9, (unsigned)frame_no + 500, s_accent, 1);
             if (frame_no % 3) spark(hx, hy, BAR_X + 26, BAR_Y + (frame_no % 2 ? 4 : BAR_H - 4), 12, (unsigned)frame_no + 900, s_accent, .6f);
         }
-        text(&font_bold, BAR_X + 14, BAR_Y - 16, "CARREGANDO", WHITE, here);
+        text(&font_bold, BAR_X + 14, BAR_Y - 16, hz_t("CARREGANDO"), WHITE, here);
         if (v->note) text(&font_small, BAR_X + 14, BAR_Y + BAR_H + 30, v->note, YELLOW, here);
     }
     hz_ui_strike(pixels, stride, v->since);

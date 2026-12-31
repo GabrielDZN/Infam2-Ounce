@@ -1,6 +1,7 @@
 #pragma once
 /* The start menu's picture (hz_ui.c), drawn by the CPU into a 1280x720 buffer of 0x00BBGGRR values. Plain C, no console
- * calls: it also builds on a PC, to look at the menu without the console. All text is UTF-8 (Portuguese letters). */
+ * calls: it also builds on a PC, to look at the menu without the console. All text is UTF-8, in the
+ * player's language (hz_lang.h). */
 #include <stddef.h>
 #include <stdint.h>
 
@@ -8,6 +9,12 @@ enum { HZ_UI_W = 1280, HZ_UI_H = 720, HZ_UI_TABS = 3, HZ_UI_ROWS = 8, HZ_UI_ROW_
 enum { HZ_UI_NONE = -1, HZ_UI_START, HZ_UI_RESET, HZ_UI_QUIT };
 
 typedef struct { const char *label, *value; int count, pick; } hz_ui_row;   /* pick: which of the `count` choices, or -1 */
+typedef struct {   /* what the picture mode is, in the player's language already; title NULL = not shown */
+    const char *title, *best;
+    int count, indent;              /* indent: where the values start, from their names */
+    struct { const char *name; char value[64]; } fact[8];
+} hz_ui_about;
+int hz_ui_small_width(const char *text);   /* in the letters of those facts */
 typedef struct {
     const char *version;
     const char *tabs[HZ_UI_TABS];
@@ -17,6 +24,7 @@ typedef struct {
     int top, total;                 /* of the section's `total` rows, `top` are above the ones shown */
     int action;                     /* the selected one of HZ_UI_START.., or HZ_UI_NONE */
     const char *hint;
+    hz_ui_about about;              /* under the rows, when they leave room */
     int notice;                     /* the hint is an answer to something just done */
     int left;                       /* seconds to the automatic start; 0 = it waits */
     float left_part;                /* the same as a share of the whole wait, 1..0 */

@@ -2,6 +2,7 @@
 #include <hz_build.h>
 #include <hz_input_probe.h>
 #include <hz_fps_hud.h>
+#include <hz_lang.h>
 #include <hz_menu.h>
 #include <hz_perf.h>
 
@@ -174,14 +175,30 @@ static const char hud_fragment[] =
     "  float solid = (line.a.y & 0x1000000u) == 0u ? 1.0 : bar > 0 && p.x >= bx && p.x < bx + bw && p.y >= 4 && p.y < h - 4 ? 0.88 : st >= 6u ? 0.85 : 0.68;" \
     "  color = vec4(mix(bg, c, ink), mix(solid, 1.0, ink));" \
     "}"
-static const char menu_fragment[] =
-    MENU_HEAD_GLSL MENU_FONT_GLSL "\n" MENU_LINE_GLSL
-    "      if (g > 0u) {"
-    "        uvec4 k = glyph(g * 5u + uint(y / 5)); uint r = uint(y % 5);"
-    "        uint bits = r == 4u ? (k.x >> 24) | (k.y >> 24) << 8 | (k.z >> 24) << 16 : pick(k, r);"
-    "        ink = float((bits >> uint((x % 12) * 2)) & 3u) / 3.0;"
-    "      }"
-    MENU_END_GLSL;
+#define MENU_SMOOTH_GLSL(font) \
+    MENU_HEAD_GLSL font "\n" MENU_LINE_GLSL \
+    "      if (g > 0u) {" \
+    "        uvec4 k = glyph(g * 5u + uint(y / 5)); uint r = uint(y % 5);" \
+    "        uint bits = r == 4u ? (k.x >> 24) | (k.y >> 24) << 8 | (k.z >> 24) << 16 : pick(k, r);" \
+    "        ink = float((bits >> uint((x % 12) * 2)) & 3u) / 3.0;" \
+    "      }" \
+    MENU_END_GLSL
+static const char menu_fragment[] = MENU_SMOOTH_GLSL(MENU_FONT_LATIN_GLSL);
+static const char menu_fragment_russian[] = MENU_SMOOTH_GLSL(MENU_FONT_RUSSIAN_GLSL);
+/* Half a Chinese character, over a line already drawn: there are too many of them for a shader, so each draw brings its own
+ * pixels in the push constants (menu_wide), and its colour, line and cell in the last three words. */
+static const char menu_fragment_wide[] =
+    MENU_HEAD_GLSL
+    "uint pick(uvec4 v, uint k) { return k == 0u ? v.x : k == 1u ? v.y : k == 2u ? v.z : v.w; }"
+    "void main() {"
+    "  uint look = line.b.z, at = line.b.w;"
+    "  ivec2 p = (ivec2(gl_FragCoord.xy) - ivec2(int(line.b.y & 0xffffu), int(line.b.y >> 16))) * 2 / int(look >> 28);"
+    "  int x = p.x - 8 - 12 * int(at & 255u), y = p.y - (int(at >> 8) - 22) / 2;"
+    "  if (x < 0 || x > 11 || y < 0 || y > 21) discard;"
+    "  uint i = uint(y * 12 + x), w = i >> 4;"
+    "  uint bits = w < 4u ? pick(line.l0, w) : w < 8u ? pick(line.l1, w - 4u) : w < 12u ? pick(line.l2, w - 8u) : w < 16u ? pick(line.a, w - 12u) : line.b.x;"
+    "  color = vec4(vec3(uvec3(look >> 16, look >> 8, look) & 255u) / 255.0, float((bits >> ((i & 15u) * 2u)) & 3u) / 3.0);"
+    "}";
 static const char menu_fragment_plain[] =
     MENU_HEAD_GLSL MENU_PLAIN_GLSL MENU_LINE_GLSL
     "      int gx = (x % 12) / 2, gy = y / 2 - 2;"
@@ -202,6 +219,8 @@ static struct {
     VkPipeline pipeline;
     VkPipelineLayout menu_layout;
     VkPipeline menu_pipeline;
+    VkPipeline wide_pipeline;   /* menu_fragment_wide, when the language is Chinese */
+    int alphabet;               /* MENU_LATIN...: which row of menu_letter goes with the shader */
     int menu_plain;             /* menu_fragment_plain: capitals without accents */
     hz_menu_view menu, meter;
     VkImageView views[8];
@@ -218,6 +237,7 @@ static void vk_fps_hud_drop(void)
     }
     if (fps_hud.pipeline) pvkDestroyPipeline(s_vk.device, fps_hud.pipeline, NULL);
     if (fps_hud.menu_pipeline) pvkDestroyPipeline(s_vk.device, fps_hud.menu_pipeline, NULL);
+    if (fps_hud.wide_pipeline) pvkDestroyPipeline(s_vk.device, fps_hud.wide_pipeline, NULL);
     if (fps_hud.menu_layout) pvkDestroyPipelineLayout(s_vk.device, fps_hud.menu_layout, NULL);
     if (fps_hud.layout) pvkDestroyPipelineLayout(s_vk.device, fps_hud.layout, NULL);
     if (fps_hud.pass) pvkDestroyRenderPass(s_vk.device, fps_hud.pass, NULL);
@@ -267,9 +287,11 @@ static VkExtent2D vk_fps_hud_init(VkFormat format, VkExtent2D extent, VkImageUsa
         if (pvkCreatePipelineLayout(s_vk.device, &ml, NULL, &fps_hud.menu_layout) == VK_SUCCESS) {
             mvs = vk_pass_module(kVkPassVS, RSX_SHADER_STAGE_VERTEX, "menu vertex");
             const char *font = getenv("HZ_MENU_FONT");      /* plain = the spare at once */
+            const int lang = hz_lang();
+            fps_hud.alphabet = lang == HZ_RU ? MENU_RUSSIAN : lang == HZ_ZH ? MENU_CHINESE : MENU_LATIN;
             for (int plain = font && !strcmp(font, "plain"); mvs && plain < 2 && !fps_hud.menu_pipeline; ++plain) {
                 s_pass_blend = 1;
-                mfs = vk_pass_module(plain ? menu_fragment_plain : menu_fragment, RSX_SHADER_STAGE_FRAGMENT, "menu fragment");
+                mfs = vk_pass_module(plain ? menu_fragment_plain : fps_hud.alphabet == MENU_RUSSIAN ? menu_fragment_russian : menu_fragment, RSX_SHADER_STAGE_FRAGMENT, "menu fragment");
                 if (!mfs || vk_fullscreen_pipeline(mvs, mfs, fps_hud.menu_layout, fps_hud.pass, 1, &fps_hud.menu_pipeline) != VK_SUCCESS) {
                     fps_hud.menu_pipeline = VK_NULL_HANDLE;
                     VK_LOG("graphics menu: the %s letters' pipeline failed\n", plain ? "plain" : "smooth");
@@ -277,6 +299,19 @@ static VkExtent2D vk_fps_hud_init(VkFormat format, VkExtent2D extent, VkImageUsa
                 s_pass_blend = 0;
                 if (mfs) pvkDestroyShaderModule(s_vk.device, mfs, NULL);
                 fps_hud.menu_plain = plain;
+            }
+            if (fps_hud.alphabet == MENU_CHINESE && fps_hud.menu_pipeline && !fps_hud.menu_plain) {
+                s_pass_blend = 1;
+                mfs = vk_pass_module(menu_fragment_wide, RSX_SHADER_STAGE_FRAGMENT, "menu Chinese fragment");
+                if (!mfs || vk_fullscreen_pipeline(mvs, mfs, fps_hud.menu_layout, fps_hud.pass, 1, &fps_hud.wide_pipeline) != VK_SUCCESS)
+                    fps_hud.wide_pipeline = VK_NULL_HANDLE;
+                s_pass_blend = 0;
+                if (mfs) pvkDestroyShaderModule(s_vk.device, mfs, NULL);
+            }
+            if (fps_hud.alphabet != MENU_LATIN && (fps_hud.menu_plain || !fps_hud.menu_pipeline || (fps_hud.alphabet == MENU_CHINESE && !fps_hud.wide_pipeline))) {
+                VK_LOG("graphics menu: no letters for its language, so it is in English\n");
+                hz_lang_latin();   /* the Chinese shader has the Latin letters; the plain one too */
+                fps_hud.alphabet = MENU_LATIN;
             }
         }
         if (mvs) pvkDestroyShaderModule(s_vk.device, mvs, NULL);
@@ -313,7 +348,7 @@ static void vk_menu_draw(VkCommandBuffer cmd, u32 scale, const vk_menu_strip *t)
     uint32_t pc[20] = {0};
     const u32 x = t->x * scale / 2, y = t->y * scale / 2, w = t->w * scale / 2, h = (t->y + t->h) * scale / 2 - y;
     for (u32 i = 0; t->text && i < HZ_MENU_COLS && t->text[i]; ++i)
-        pc[i / 4] |= (fps_hud.menu_plain ? menu_plain_letter((unsigned char)t->text[i]) : menu_letter[(unsigned char)t->text[i]]) << (8 * (i % 4));
+        pc[i / 4] |= (fps_hud.menu_plain ? menu_plain_letter((unsigned char)t->text[i]) : menu_letter[fps_hud.alphabet][(unsigned char)t->text[i]]) << (8 * (i % 4));
     pc[12] = x | y << 16;
     pc[13] = t->style | t->edge << 4 | t->value_at << 8 | t->bar << 16 | (t->see_through ? 1u << 24 : 0u) | scale << 28;
     pc[14] = t->w | t->h << 16;
@@ -324,6 +359,31 @@ static void vk_menu_draw(VkCommandBuffer cmd, u32 scale, const vk_menu_strip *t)
     pvkCmdSetScissor(cmd, 0, 1, &sc);
     pvkCmdPushConstants(cmd, fps_hud.menu_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
     pvkCmdDraw(cmd, 3, 1, 0, 0);
+}
+/* The Chinese characters of a line already drawn, a draw for each half. */
+static void vk_menu_draw_wide(VkCommandBuffer cmd, u32 scale, const vk_menu_strip *t)
+{
+    static const uint32_t ink[][2] = {{0xD6E0F2, 0x8CD1FF}, {0x54D6FF, 0x8CD1FF}, {0xFFFFFF, 0xFFFFFF}, {0xFFEDB3, 0xFFD640},   /* the text's and the value's colour */
+                                      {0xFFFFFF, 0x54D6FF}, {0xA8B8D6, 0x8CD1FF}, {0xFFFFFF, 0x8CD1FF}, {0xFFFFFF, 0x8CD1FF}};   /* by style, as MENU_LINE_GLSL */
+    const u32 x = t->x * scale / 2, y = t->y * scale / 2, w = t->w * scale / 2, h = (t->y + t->h) * scale / 2 - y;
+    for (u32 i = 0; t->text && t->style < 8 && i + 1 < HZ_MENU_COLS && t->text[i]; ++i) {
+        const unsigned a = (unsigned char)t->text[i], b = (unsigned char)t->text[i + 1], n = (a & 63) << 6 | (b & 63);
+        if (a < 0x80 || a >= 0xC0 || b < 0xC0 || 2 * n + 1 >= sizeof menu_wide / sizeof menu_wide[0]) continue;
+        for (u32 half = 0; half < 2; ++half) {
+            const u32 cell = i + half, left = (8 + 12 * cell) * scale / 2;
+            uint32_t pc[20];
+            memcpy(pc, menu_wide[2 * n + half], sizeof menu_wide[0]);
+            pc[17] = x | y << 16;
+            pc[18] = ink[t->style][t->value_at && cell >= t->value_at] | scale << 28;
+            pc[19] = cell | t->h << 8;
+            if (left >= w) break;
+            VkRect2D sc = {{(int32_t)(x + left), (int32_t)y}, {6 * scale + 1 < w - left ? 6 * scale + 1 : w - left, h}};
+            pvkCmdSetScissor(cmd, 0, 1, &sc);
+            pvkCmdPushConstants(cmd, fps_hud.menu_layout, VK_SHADER_STAGE_FRAGMENT_BIT, 0, sizeof pc, pc);
+            pvkCmdDraw(cmd, 3, 1, 0, 0);
+        }
+        ++i;
+    }
 }
 /* A text panel, one draw per line. */
 static void vk_menu_panel(VkCommandBuffer cmd, VkExtent2D ext, const hz_menu_view *m)
@@ -346,6 +406,7 @@ static void vk_menu_panel(VkCommandBuffer cmd, VkExtent2D ext, const hz_menu_vie
     const u32 x0 = m->place == HZ_MENU_TOP_RIGHT ? sw - width : meter ? 0u : (sw - width) / 2u;
     u32 y = meter ? 0u : m->place == HZ_MENU_BOTTOM ? sh - height - 20u : (sh - height) / 2u;
     const u32 y0 = y;
+    vk_menu_strip lines[HZ_MENU_ROWS];
     pvkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, fps_hud.menu_pipeline);
     for (int r = 0; r < rows; ++r) {
         const u32 at = m->bar_at < cols ? m->bar_at : 0u;
@@ -353,6 +414,7 @@ static void vk_menu_panel(VkCommandBuffer cmd, VkExtent2D ext, const hz_menu_vie
                            .value_at = m->value_at[r], .bar = m->bar[r], .bar_x = SIDE + at * CELL, .bar_w = (cols - at) * CELL,
                            .see_through = meter, .text = m->text[r]};
         vk_menu_draw(cmd, scale, &t);
+        lines[r] = t;
         y += row_h[r];
     }
     if (m->scroll_size && m->scroll_at + m->scroll_size <= 100) {
@@ -360,6 +422,12 @@ static void vk_menu_panel(VkCommandBuffer cmd, VkExtent2D ext, const hz_menu_vie
         vk_menu_draw(cmd, scale, &t);
         t.y += list_h * m->scroll_at / 100; t.h = list_h * m->scroll_size / 100; t.style = 8;
         if (t.h) vk_menu_draw(cmd, scale, &t);
+    }
+    if (fps_hud.wide_pipeline) {
+        const VkViewport all = {0, 0, (float)ext.width, (float)ext.height, 0, 1};
+        pvkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, fps_hud.wide_pipeline);
+        pvkCmdSetViewport(cmd, 0, 1, &all);
+        for (int r = 0; r < rows; ++r) vk_menu_draw_wide(cmd, scale, &lines[r]);
     }
 }
 
