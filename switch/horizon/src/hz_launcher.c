@@ -497,17 +497,28 @@ static int draw_picture(int sel, int left, float left_part, const char *note, un
     return 1;
 }
 
-/* A bolt strikes the menu and it is gone: 0.4 s, in which the sound fades out too. 0 = the screen cannot be drawn on. */
+/* The storm in the hands, as strong as the game's vibration is set and never more than a murmur (0, 0 = still). */
+static void hands(float roll, float tick)
+{
+    const int strength = s_pick[row_of("PS3_RUMBLE_STRENGTH")];   /* 0 = off */
+    const float by = !strength ? 0 : strength < 0 ? 1 : .5f + .25f * (float)strength;
+    hz_rumble_feel(roll * by, 62.0f, tick * by, 180.0f);
+}
+/* Bolts strike the start button and the menu dissolves behind them, with their thunder: 0.56 s. 0 = the screen cannot be drawn on. */
 static int strike(int sel, const char *note, unsigned ms)
 {
     const char *e = getenv("HZ_LOADING");
     if (e && !strcmp(e, "0")) return 0;
+    uint32_t stride, *pixels;
+    if (!draw_picture(sel, 0, 0, note, ms) || !(pixels = hz_console_pixels(&stride))) return 0;
+    hz_ui_hold(pixels, stride);
+    hz_storm_sound_volley();
     hz_loading_start(ms);
-    for (unsigned since; (since = hz_loading_since()) < HZ_UI_STRIKE;) {
-        uint32_t stride, *pixels;
-        if (since >= HZ_UI_VANISH) { if (!hz_loading_draw()) return 0; }
-        else if (!draw_picture(sel, 0, 0, note, ms + since) || !(pixels = hz_console_pixels(&stride))) return 0;
-        else hz_ui_strike(pixels, stride, since);
+    for (unsigned since; (since = hz_loading_since()) < HZ_STORM_VOLLEY_MS;) {
+        float roll, tick;
+        hz_storm_volley_touch(since, &roll, &tick);
+        hands(roll, tick);
+        if (!hz_loading_draw()) return 0;
         consoleUpdate(NULL);
         svcSleepThread(5000000ll);
     }
@@ -590,12 +601,10 @@ int hz_launcher_run(int wait)
             sound = !sound;
             if (sound) hz_storm_sound_on((unsigned)((now - begin) / (freq / 1000))); else hz_storm_sound_off();
         }
-        if (picture) {   /* the storm in the hands, as strong as the game's vibration is set and never more than a murmur */
+        if (picture) {
             float roll = 0, tick = 0;
-            const int strength = s_pick[row_of("PS3_RUMBLE_STRENGTH")];   /* 0 = off */
-            if (sound && strength) hz_storm_touch((unsigned)((now - begin) / (freq / 1000)), &roll, &tick);
-            const float by = strength < 0 ? 1 : .5f + .25f * (float)strength;
-            hz_rumble_feel(roll * by, 62.0f, tick * by, 180.0f);
+            if (sound) hz_storm_touch((unsigned)((now - begin) / (freq / 1000)), &roll, &tick);
+            hands(roll, tick);
         }
         if (picture) {   /* at once when something changed, else 30 times a second */
             if (!pressed && left == left_was && now - drawn_at < freq / 30) { svcSleepThread(5000000ll); continue; }
@@ -606,9 +615,9 @@ int hz_launcher_run(int wait)
         if (!picture) draw_text(sel, left, note);
         consoleUpdate(NULL);
     }
-    hz_storm_sound_off();   /* it fades out while the rest is put away */
-    hz_rumble_feel(0, 62.0f, 0, 180.0f);
     const int loading = picture && start && !quit && strike(sel, note, (unsigned)((armGetSystemTick() - begin) / (freq / 1000)));
+    hz_storm_sound_off();   /* it fades out while the rest is put away */
+    hands(0, 0);
     if (!loading) { hz_loading_end(); hz_ui_close(); }
     if (!start || quit) { hz_storm_sound_close(); return 0; }   /* "Sair", or HOME > Close while the menu was open */
     if (!loading) out("\x1b[2J\x1b[1;1H");
