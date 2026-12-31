@@ -433,9 +433,11 @@ static int bsp(J* j, uint32_t P, F4 mn, F4 mx, uint32_t n)
 #define BC11_SHADOW_FLAG_BITS  0x3Fu
 #define BC11_SHADOW_FLAG_VALUE 0x02u
 static unsigned long long s_shadow_jobs, s_shadow_items, s_shadow_ratio_culled, s_shadow_culled, s_flag_jobs[64], s_flag_items[64];
+extern uint32_t hz_shadow_cull_bits __attribute__((weak));   /* the console's; absent in the host tests */
 static uint32_t shadow_ratio_bits(void)   /* threshold^2 as float bits; 0 = off */
 {
     static uint32_t bits, done, logged;
+    if (&hz_shadow_cull_bits) return __atomic_load_n(&hz_shadow_cull_bits, __ATOMIC_RELAXED);   /* live: hz_entry.c hz_detail_patch */
     if (__builtin_expect(__atomic_load_n(&done, __ATOMIC_ACQUIRE), 1)) return __atomic_load_n(&bits, __ATOMIC_RELAXED);
     const char* e = getenv("HZ_SHADOW_SIZE_CULL"); const char* m = getenv("PS3RECOMP_NATIVE_BC11");
     const double t = e && *e ? atof(e) : 0.0;

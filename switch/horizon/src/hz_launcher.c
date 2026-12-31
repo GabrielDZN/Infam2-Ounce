@@ -50,6 +50,7 @@ static const choice c_rumble[] = {{"Desligada", "0"}, {"Fraca", "50"}, {"Normal"
 static const choice c_opt[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}};
 static const choice c_main[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (padrão)", "2"}};
 static const choice c_draws[] = {{"1 núcleo (como antes)", "0"}, {"2 núcleos (padrão)", "1"}};
+static const choice c_lists[] = {{"Refazer (como antes)", "0"}, {"Aproveitar (padrão)", "1"}};
 static const choice c_trim[] = {{"Desligado", "0"}, {"Ligado", "1"}};
 static const choice c_peds[] = {{"100%", NULL}, {"75%", "0.75"}, {"50%", "0.5"}, {"25%", "0.25"}};
 static const choice c_cars[] = {{"100%", NULL}, {"50%", "0.5"}, {"Sem carros", "0"}};
@@ -76,17 +77,18 @@ static const item s_items[] = {
     {"Otimizações da 286", "HZ_OPT", C(c_opt), 1, "Comece por Seguras. Se mudar, feche e abra o jogo de novo"},
     {"Funções refeitas (v0.7)", "HZ_MAIN", C(c_main), 2, "Alivia a tarefa principal"},
     {"Tarefa dos desenhos", "HZ_DRAW_THREADS", C(c_draws), 1, "Passa parte do preparo da imagem para um núcleo mais livre"},
+    {"Listas de desenho", "HZ_READY_LISTS", C(c_lists), 1, "Aproveita os desenhos que os outros núcleos já deixaram prontos"},
     {"Corte de triângulos", "PS3RECOMP_MESH_TRIM", C(c_trim), 0, "Ligado quebra o rosto do Cole ao longe"},
     {"Pedestres", "HZ_PED_DENSITY", C(c_peds), 0, "Menos gente na rua, mais fps"},
     {"Trânsito", "HZ_TRAFFIC", C(c_cars), 0, "Menos carros, mais fps"},
     {"Redução de detalhes", "HZ_DETAIL_STEP", C(c_detail), 2, "Mais redução, mais fps e objetos mais simples ao longe"},
-    {"Texturas na memória", "PS3RECOMP_ENG_TEXCACHE", C(c_tex), 1, "Mais RAM em uso, menos recarga de texturas"},
     {"IMAGEM", NULL, NULL, 0, 0, NULL},
     {"Sombras do sol", "HZ_DETAIL_SHADOWS", C(c_shadow), 0, "Completas: a luz no rosto do Cole pode melhorar, mas custa fps"},
     {"Resolução interna", "PS3RECOMP_RENDER_SCALE", C(c_scale), 1, "Menor = mais fps e menos nitidez. Acima de 720p ainda é teste"},
     {"Saída na tela", "HZ_OUTPUT", C(c_output), 0, "Em 1080p, o FSR amplia a resolução interna. Pesa na placa de vídeo"},
     {"Suavização", "PS3RECOMP_AA", C(c_aa), 1, "SMAA é melhor e um pouco mais pesada"},
     {"Nitidez", "PS3RECOMP_SHARPEN", C(c_sharp), 0, "Realça os contornos"},
+    {"Texturas na memória", "PS3RECOMP_ENG_TEXCACHE", C(c_tex), 1, "Mais RAM em uso, menos recarga de texturas"},
     {"Medidor na tela", "HZ_FPS_HUD", C(c_hud), 2, "Completo mostra fps, núcleos, GPU, RAM e o que está gargalando"},
 };
 enum { N = sizeof s_items / sizeof s_items[0], ROW_START = N, ROW_RESET, ROW_QUIT, ROWS };
@@ -153,6 +155,10 @@ void hz_launcher_early(void)
         setenv("PS3RECOMP_VK_BT", "0", 1);
         setenv("PS3RECOMP_VK_PRESENT_ASYNC", "0", 1);
     }
+    /* HZ_READY_LISTS: the draw lists job 204 left ready, used by the draw task when they match the guest's memory word for word
+     * (rsx_job204_handoff.c), and with them the grouped sun shadows (PS3_SHADOW_LIST, level 2 of HZ_OPT). */
+    setenv("HZ_READY_LISTS", "1", 0);
+    setenv("PS3_RSX_JOB204_UNBOUND", atoi(getenv("HZ_READY_LISTS")) ? "1" : "0", 1);
     setenv("HZ_PROFILE_CHAINS", "1", 0);   /* the 60 s log's profile says which part of the game called what */
 }
 

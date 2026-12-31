@@ -6,6 +6,12 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
+## 0.1.2 (31/12/2026)
+- A tarefa dos desenhos aproveita as listas que os outros núcleos já deixam prontas (antes eram refeitas do zero), e com elas
+  o agrupamento das sombras volta a funcionar. "Listas de desenho" no menu inicial liga e desliga.
+- No menu do jogo: "Sumir objetos pequenos" e "Sombra só dos maiores", que mudam na hora.
+- O medidor mostra quantos desenhos cada quadro tem.
+
 ## 0.1.1 (31/12/2026)
 - Modo D: segurar só L+R por 3 s deixa a placa de vídeo na velocidade do dock, no portátil e com o carregador.
 - "Saída na tela" em 1080p, ampliada pelo FSR 1 (teste).

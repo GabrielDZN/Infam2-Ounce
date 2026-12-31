@@ -24,8 +24,10 @@ static void offer(const uint32_t* words, uint32_t n_words, int handover)
     s_words_offered[s_offers++ & 7] = n_words;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+    const int unbound = argc > 1 && argv[1][0] == 'u';   /* nobody binds the list: PS3_RSX_JOB204_UNBOUND=1 */
+    if (unbound) { setenv("PS3_RSX_JOB204_UNBOUND", "1", 1); setenv("PS3_RSX_JOB204_TABLE", "1", 1); }
     static uint32_t words[6];
     words[0] = __builtin_bswap32(0x00040100u);
     words[1] = 1;
@@ -37,12 +39,18 @@ int main(void)
     block.used = sizeof words;
     setenv("PS3_RSX_JOB204_HANDOFF", "1", 1);
     if (!rsx_job204_register(&block, 1, 0)) { puts("register failed"); return 1; }
-    rsx_job204_bind_call(0x20000, 0x10000, 0x10000);
+    if (!unbound) rsx_job204_bind_call(0x20000, 0x10000, 0x10000);
     rsx_job204_replay replay;
     int used = 0;
     for (int i = 0; i < 300; i++)
         used += rsx_job204_call(0x20000, 0x10000, 0x10000, 0, 100000, mirror, words, burst, i & 1 ? offer : NULL, &replay);
     printf("hand-over offers: used %d offers %d bad %d words %u %u\n", used, s_offers, s_bad,
            s_words_offered[0], s_words_offered[1]);
+    if (unbound) {   /* the guest rewrote the list after it was made ready: not used */
+        words[1] ^= 0x01000000u;
+        const int stale = rsx_job204_call(0x20000, 0x10000, 0x10000, 0, 100000, mirror, words, burst, NULL, &replay);
+        printf("unbound: rewritten list used %d\n", stale);
+        if (stale) return 1;
+    }
     return !(used == 44 && s_offers == 44 && !s_bad && s_words_offered[0] == 6 && s_words_offered[1] == 4);
 }

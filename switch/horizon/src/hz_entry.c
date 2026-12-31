@@ -315,6 +315,20 @@ static double hz_detail_setting(const char *name, const char *old_name, double l
     const double v = hz_env_double(old_name, -1);
     return v >= low && v <= high ? v : -1;
 }
+/* HZ_SHADOW_SIZE_CULL as the natives want it (threshold^2 as float bits, 0 = off), read again about once a second. The two
+ * compare modes keep the job's own ratio. */
+uint32_t hz_shadow_cull_bits;
+static void hz_shadow_cull_update(void)
+{
+    const double t = hz_env_double("HZ_SHADOW_SIZE_CULL", 0);
+    uint32_t bits = 0;
+    if (t >= 0.001 && t <= 0.5 && hz_env_double("PS3RECOMP_NATIVE_BC11", 0) != 2 && hz_env_double("PS3RECOMP_NATIVE_J207", 0) != 2) {
+        const float k = (float)(t * t);
+        memcpy(&bits, &k, sizeof bits);
+    }
+    if (__atomic_exchange_n(&hz_shadow_cull_bits, bits, __ATOMIC_RELAXED) != bits)
+        fprintf(stderr, "[hz] shadow views drop objects under %.3f of their distance (HZ_SHADOW_SIZE_CULL; 0 = none)\n", bits ? t : 0.0);
+}
 static void hz_detail_patch(void)
 {
     static int saved, checks, auto_extra, auto_good;
@@ -333,6 +347,7 @@ static void hz_detail_patch(void)
         checks = 0;
     }
     if (checks++ % 20 == 0) {
+        hz_shadow_cull_update();
         const unsigned halves = hz_detail_half_steps(getenv("HZ_DETAIL_STEP"));
         const int base = (int)(halves / 2);
         /* HZ_DETAIL_AUTO: pictures a second since the last check */

@@ -20,6 +20,7 @@
 enum { BINS = 512 };   /* frame times in 0.5 ms steps, the last one = 255.5 ms and more */
 static volatile uint32_t s_bin[BINS];
 static volatile uint64_t s_gpu_ns, s_gpu_frames;
+static volatile unsigned s_draws;   /* the last finished frame's */
 static volatile unsigned s_cpu_mhz, s_gpu_mhz;
 static volatile int s_reset;
 static Mutex s_lock;
@@ -31,6 +32,7 @@ void hz_perf_clocks_get(unsigned *cpu, unsigned *gpu) { *cpu = s_cpu_mhz; *gpu =
 void hz_perf_gpu_us(double us, unsigned draws)
 {
     hz_capture_gpu(us, draws);
+    s_draws = draws;
     if (!(us > 0 && us < 1e6)) return;
     __atomic_add_fetch(&s_gpu_ns, (uint64_t)(us * 1000.0), __ATOMIC_RELAXED);
     __atomic_add_fetch(&s_gpu_frames, 1, __ATOMIC_RELAXED);
@@ -153,6 +155,8 @@ static void *perf_thread(void *unused)
         const u64 taken = all > spare ? all - spare : 0;
         if (all) { v.bar[r] = bar((int)(taken * 100 / all)); snprintf(v.text[r++], sizeof v.text[0], "RAM      %3d%%", (int)(taken * 100 / all)); }
         snprintf(v.text[r], sizeof v.text[r], "%.1f ms  %u MHz  %.1f GB", gpu_ms, s_cpu_mhz, (double)taken / 1073741824.0);
+        v.style[r++] = HZ_MENU_HINT;
+        snprintf(v.text[r], sizeof v.text[r], "%u desenhos", s_draws);
         v.style[r++] = HZ_MENU_HINT;
 #ifdef __SWITCH2__
         hz2_dock_info dock;

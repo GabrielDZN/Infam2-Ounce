@@ -169,6 +169,8 @@ def main():
         done = subprocess.run([str(offer)], capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS)
         print("     " + done.stdout.strip())
         check(done.returncode == 0, "hand-over replay offers headers with the block's remaining words")
+        done = subprocess.run([str(offer), "u"], capture_output=True, text=True, timeout=RUN_TIMEOUT_SECONDS)
+        check(done.returncode == 0, "a list nobody bound is used while its words match, and refused once rewritten")
     print("failed:", failed)
     return 1 if failed else 0
 

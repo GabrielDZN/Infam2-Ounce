@@ -669,11 +669,27 @@ typedef struct {
     void* memory;
 } call_site;
 
+/* PS3_RSX_JOB204_UNBOUND=1: a list nobody bound may be used as well. rsx_job204_bind_call belongs in the game's own job 204
+ * drain, in translated code that the public tree does not patch, so there no list was ever bound and each one was prepared
+ * for nothing (518,885 of them in a 5 minute run on the console, 2026-12-31). The bind only names the caller early: what
+ * makes a list safe to use is below, its words compared with the guest's memory at the CALL itself. */
+static bool unbound_allowed(void)
+{
+    static atomic_int allowed = -1;
+    int is = atomic_load_explicit(&allowed, memory_order_relaxed);
+    if (is < 0) {
+        const char* e = getenv("PS3_RSX_JOB204_UNBOUND");
+        is = e && *e == '1';
+        atomic_store_explicit(&allowed, is, memory_order_relaxed);
+    }
+    return is;
+}
+
 static list_verdict check_list(const list_body* list, uint32_t bound_caller, const call_site* site,
                                uint32_t* last_ring_offset)
 {
-    if (!bound_caller) return MISS_NEVER_BOUND;
-    if (!site->caller_ea || bound_caller != site->caller_ea || list->blocks[0].ea != site->ea ||
+    if (!bound_caller && !unbound_allowed()) return MISS_NEVER_BOUND;
+    if ((bound_caller && (!site->caller_ea || bound_caller != site->caller_ea)) || list->blocks[0].ea != site->ea ||
         list->blocks[0].io != site->io) return MISS_OTHER_CALLER;
     /* Leave room for the original walk's outer-loop checks at block boundaries. */
     if (site->budget < list->steps + 2 * list->block_count) return MISS_REFUSED;
