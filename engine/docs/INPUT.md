@@ -60,7 +60,9 @@ powers, so aim sits on the right mouse button and the powers under the left hand
   key or mouse button (`libs/video/rsx_button_icons.c`). That covers the text prompts (the
   font's button atlas) and the game's eight separate button pictures: the context-action
   diamond next to something to use (Triangle / Square / Circle / Cross) and the powers
-  menu's tabs (R1, R2, L1, Cross, Square, Triangle, D-pad down).
+  menu's tabs (R1, R2, L1, Cross, Square, Triangle, D-pad down). On the Switch build automatic
+  shows a Switch pad's labels, by position: Cross B, Circle A, Square Y, Triangle X, L1/R1 L/R,
+  L2/R2 ZL/ZR, START +, SELECT - (`PS3_BUTTON_ICONS=switch` picks them anywhere).
 
 ## Sticks and triggers
 

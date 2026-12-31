@@ -262,7 +262,8 @@
         { "label": "Automatic", "set": { "PS3_BUTTON_ICONS": "auto" } },
         { "label": "PlayStation", "set": { "PS3_BUTTON_ICONS": "playstation" } },
         { "label": "Xbox", "set": { "PS3_BUTTON_ICONS": "xbox" } },
-        { "label": "Keyboard and mouse", "set": { "PS3_BUTTON_ICONS": "keyboard" } }
+        { "label": "Keyboard and mouse", "set": { "PS3_BUTTON_ICONS": "keyboard" } },
+        { "label": "Nintendo Switch", "set": { "PS3_BUTTON_ICONS": "switch" } }
       ],
       "defaults": { "PS3_BUTTON_ICONS": "auto" }
     },
