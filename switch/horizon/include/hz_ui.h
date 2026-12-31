@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-enum { HZ_UI_W = 1280, HZ_UI_H = 720, HZ_UI_TABS = 3, HZ_UI_ROWS = 8 };
+enum { HZ_UI_W = 1280, HZ_UI_H = 720, HZ_UI_TABS = 3, HZ_UI_ROWS = 8, HZ_UI_ROW_H = 48 };
 enum { HZ_UI_NONE = -1, HZ_UI_START, HZ_UI_RESET, HZ_UI_QUIT };
 
 typedef struct { const char *label, *value; int count, pick; } hz_ui_row;   /* pick: which of the `count` choices, or -1 */
@@ -14,6 +14,7 @@ typedef struct {
     int tab;                        /* the section shown */
     hz_ui_row rows[HZ_UI_ROWS];
     int nrows, row;                 /* row: the selected one, or -1 */
+    int top, total;                 /* of the section's `total` rows, `top` are above the ones shown */
     int action;                     /* the selected one of HZ_UI_START.., or HZ_UI_NONE */
     const char *hint;
     int notice;                     /* the hint is an answer to something just done */

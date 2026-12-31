@@ -6,12 +6,15 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
-## 0.1.5
+## 0.1.5 (31/12/2026)
+- Menu inicial em três abas: Gráficos (modo Desempenho pronto, Modo D, overlay), Jogo e Avançado (outros modos e todos os ajustes, com rolagem por botão ou dedo).
+- Desempenho é o padrão: 720p, até 60 fps, Modo D ligando sozinho, pedestres 75%, trânsito 50%.
 - Overlay em três tamanhos: Simples (só fps), Médio (fps, tempo do quadro, pior quadro e tempo de jogo) e Completo.
-- O overlay deixa o jogo aparecer por trás.
-- Cronômetro da jogatina no Médio e no Completo. Repouso e menu HOME não contam.
+- O overlay deixa o jogo aparecer por trás. Cronômetro da jogatina no Médio e no Completo.
+- Tela preta ao iniciar: se a placa de vídeo recusar a abertura, o port fecha tudo e tenta de novo, até 6 vezes, e o log diz o motivo.
+- Traz também tudo da 0.1.4, que não chegou a ser montada.
 
-## 0.1.4 (31/12/2026)
+## 0.1.4 (31/12/2026, não montada: entrou na 0.1.5)
 - "Modo gráfico" no menu inicial: Desempenho (720p, 60 fps), Equilibrado (1080p, 40 fps, 120 Hz com VRR), Qualidade (1080p, 30 fps).
 - "Tela": 60 Hz ou 120 Hz com VRR.
 - "Modo D" pode ligar sozinho. Funciona na bateria e desliga abaixo de 20% ou com o console quente.

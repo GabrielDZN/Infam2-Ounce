@@ -12073,6 +12073,53 @@ static void vk_mdi_setup_after_const_gpu(void)
 }
 #endif
 
+#ifdef __SWITCH__
+/* The driver opens the GPU inside the first vkEnumeratePhysicalDevices, in a 64 MiB heap span that must be plain memory. A page the
+ * system has not let go of yet (the start menu's screen, its sound) is enough for VK_ERROR_INITIALIZATION_FAILED (-3), and then
+ * every later call says -3 too: 0.1.3 came up with no picture that way, twice in two starts. So a refusal is put away with the
+ * driver's own call for that, on this same thread, and tried again a little later in another piece of the heap. What the driver
+ * says about it goes to the log. */
+uint32_t nvkmd_nvgpu_native_release_default_platform(void) __attribute__((weak));   /* OunceVK, nvkmd_nvgpu_discovery.h: 0 = all closed */
+static VKAPI_ATTR VkBool32 VKAPI_CALL vk_switch_driver_says(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT type,
+                                                            const VkDebugUtilsMessengerCallbackDataEXT* data, void* user)
+{
+    (void)severity; (void)type; (void)user;
+    if (data && data->pMessage) VK_LOG("the driver says: %s\n", data->pMessage);
+    return VK_FALSE;
+}
+static void vk_switch_open_gpu(int debug_utils)
+{
+    enum { TRIES = 6 };
+    const size_t span = 65u << 20;
+    void* aside[TRIES] = {0};                /* holds the refused span's place, so the next try gets another */
+    VkDebugUtilsMessengerEXT messenger = VK_NULL_HANDLE;
+    const PFN_vkCreateDebugUtilsMessengerEXT create = debug_utils ?
+        (PFN_vkCreateDebugUtilsMessengerEXT)pvkGetInstanceProcAddr(s_vk.instance, "vkCreateDebugUtilsMessengerEXT") : NULL;
+    const PFN_vkDestroyDebugUtilsMessengerEXT destroy = debug_utils ?
+        (PFN_vkDestroyDebugUtilsMessengerEXT)pvkGetInstanceProcAddr(s_vk.instance, "vkDestroyDebugUtilsMessengerEXT") : NULL;
+    const VkDebugUtilsMessengerCreateInfoEXT mi = {
+        .sType = VK_STRUCTURE_TYPE_DEBUG_UTILS_MESSENGER_CREATE_INFO_EXT,
+        .messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT,
+        .messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT,
+        .pfnUserCallback = vk_switch_driver_says };
+    if (create && destroy && create(s_vk.instance, &mi, NULL, &messenger) != VK_SUCCESS) messenger = VK_NULL_HANDLE;
+    for (int n = 1; n <= TRIES; n++) {
+        u32 count = 0;
+        const VkResult r = pvkEnumeratePhysicalDevices(s_vk.instance, &count, NULL);
+        if (r == VK_SUCCESS) { VK_LOG("the GPU opened at try %d\n", n); break; }
+        VK_LOG("the GPU did not open: try %d of %d, VkResult %d\n", n, (int)TRIES, (int)r);
+        if (n == TRIES || !nvkmd_nvgpu_native_release_default_platform) break;
+        const uint32_t left = nvkmd_nvgpu_native_release_default_platform();
+        if (left) { VK_LOG("the driver could not close what it had opened (0x%x): no other try\n", (unsigned)left); break; }
+        aside[n] = aligned_alloc(65536, span);
+        const struct timespec pause = { 0, 100000000L * n };
+        nanosleep(&pause, NULL);
+    }
+    for (int n = 0; n < TRIES; n++) free(aside[n]);
+    if (messenger) destroy(s_vk.instance, messenger, NULL);
+}
+#endif
+
 /* ---------------------------------------------------------------------------
  * Public entry points
  * -------------------------------------------------------------------------*/
@@ -12110,14 +12157,24 @@ static int vk_init_all(u32 width, u32 height, const char* title)
     if (s_vk.windowed)
         for (u32 k = 0; k < s_vk.inst_ext_count && niext < 16u; k++) iexts[niext++] = s_vk.inst_exts[k];
     int props2 = 0;
+#ifdef __SWITCH__
+    int debug_utils = 0;
+#endif
     { u32 n = 0;
       if (pvkEnumerateInstanceExtensionProperties(NULL, &n, NULL) == VK_SUCCESS && n) {
           VkExtensionProperties* e = (VkExtensionProperties*)malloc(n * sizeof *e);
           if (e && pvkEnumerateInstanceExtensionProperties(NULL, &n, e) == VK_SUCCESS)
-              for (u32 k = 0; k < n && !props2; k++)
-                  props2 = !strcmp(e[k].extensionName, VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+              for (u32 k = 0; k < n; k++) {
+                  props2 |= !strcmp(e[k].extensionName, VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME);
+#ifdef __SWITCH__
+                  debug_utils |= !strcmp(e[k].extensionName, VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
+#endif
+              }
           free(e);
       } }
+#ifdef __SWITCH__
+    if (niext < 16u && debug_utils) iexts[niext++] = VK_EXT_DEBUG_UTILS_EXTENSION_NAME; else debug_utils = 0;
+#endif
     for (u32 k = 0; k < niext && props2 == 1; k++)
         if (!strcmp(iexts[k], VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME)) props2 = 2;   /* already asked for */
     if (props2 == 1) iexts[niext++] = VK_KHR_GET_PHYSICAL_DEVICE_PROPERTIES_2_EXTENSION_NAME;
@@ -12135,6 +12192,9 @@ static int vk_init_all(u32 width, u32 height, const char* title)
         props2 = 0;
         ci.enabledExtensionCount = 0;
         ci.ppEnabledExtensionNames = NULL;
+#ifdef __SWITCH__
+        debug_utils = 0;
+#endif
         ir = pvkCreateInstance(&ci, NULL, &s_vk.instance);
     }
     if (ir != VK_SUCCESS) { VK_LOG("vkCreateInstance failed (VkResult %d)\n", (int)ir); return -1; }
@@ -12151,6 +12211,9 @@ static int vk_init_all(u32 width, u32 height, const char* title)
             vk_window_drop(why);
         }
     }
+#ifdef __SWITCH__
+    vk_switch_open_gpu(debug_utils);
+#endif
     if (vk_pick_device()) {
         if (!s_vk.windowed) return -1;
         vk_window_drop("no device can present to the window");

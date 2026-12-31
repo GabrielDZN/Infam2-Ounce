@@ -293,7 +293,7 @@ static void panel(int x, int y, int w, int h)
     box(x, y, w, h, 14, (paint){RGB(110, 170, 240), RGB(70, 90, 160), .5f, .16f, 1, 1.5f});
 }
 
-enum { RAIL_X = 44, RAIL_W = 286, MAIN_X = 354, MAIN_W = 882, TOP = 112, TAB_H = 58, ROW_Y = 176, ROW_H = 48,
+enum { RAIL_X = 44, RAIL_W = 286, MAIN_X = 354, MAIN_W = 882, TOP = 112, TAB_H = 58, ROW_Y = 176, ROW_H = HZ_UI_ROW_H,
        HINT_Y = 580, HINT_H = 62, FOOT_Y = 686, START_Y = 402, START_H = 104, RESET_Y = START_Y + START_H + 14, QUIT_Y = RESET_Y + 67,
        SMALL_H = 55, VALUE_X = MAIN_X + 470, VALUE_W = 380 };
 
@@ -469,9 +469,9 @@ static void storm(const scene *s, unsigned ms, unsigned from, unsigned panels_le
 
 static void section_icon(int tab, int x, int y, uint32_t c)   /* centred on x, y */
 {
-    if (tab == 0) {          /* a play sign */
+    if (tab == 1) {          /* a play sign */
         for (int i = 0; i < 16; ++i) line((float)(x - 6 + i), (float)y - (float)(16 - i) * .6f, (float)(x - 6 + i), (float)y + (float)(16 - i) * .6f, 1, c, 1);
-    } else if (tab == 1) {   /* a spark */
+    } else if (tab == 2) {   /* a spark */
         line((float)x + 4, (float)y - 11, (float)x - 5, (float)y + 1, 3.4f, c, 1);
         line((float)x - 5, (float)y + 1, (float)x + 5, (float)y - 1, 3.4f, c, 1);
         line((float)x + 5, (float)y - 1, (float)x - 4, (float)y + 11, 3.4f, c, 1);
@@ -584,6 +584,11 @@ void hz_ui_draw(uint32_t *pixels, uint32_t stride, const hz_ui_view *v)
     text(&font_bold, MAIN_X + 34, TOP + 42, v->tabs[v->tab] ? v->tabs[v->tab] : "", s_accent, 1);
     box(MAIN_X + 34, TOP + 54, MAIN_W - 68, 2, 0, (paint){s_accent, tone(RGB(70, 90, 200)), .9f, 0, 0, 0});
     for (int i = 0; i < v->nrows; ++i) setting(&v->rows[i], ROW_Y + i * ROW_H, i == v->row, pulse);
+    if (v->total > v->nrows && v->nrows > 0) {   /* there is more: where in the section this is */
+        const int full = v->nrows * ROW_H - 8, h = full * v->nrows / v->total;
+        fill(MAIN_X + MAIN_W - 9, ROW_Y + 4, 5, full, 2.5f, WHITE, .16f);
+        fill(MAIN_X + MAIN_W - 9, ROW_Y + 4 + full * v->top / v->total, 5, h, 2.5f, s_accent, 1);
+    }
 
     const uint32_t mark = v->notice ? YELLOW : s_accent;
     fill(MAIN_X + 22, HINT_Y + 17, 28, 28, 14, mark, 1);

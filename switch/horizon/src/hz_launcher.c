@@ -47,35 +47,39 @@ static const choice c_voice[] = {{"Do console", NULL}, {"Português (Brasil)", "
 static const choice c_cap[] = {{"30", "30"}, {"40", "40"}, {"60", "60"}, {"Sem limite", "0"}};
 static const choice c_onoff[] = {{"Desligado", "0"}, {"Ligado", "1"}};
 static const choice c_rumble[] = {{"Desligada", "0"}, {"Fraca", "50"}, {"Normal", "100"}, {"Forte", "150"}};
-static const choice c_opt[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}};
+static const choice c_opt[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (padrão)", "2"}};
 static const choice c_main[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (padrão)", "2"}};
 static const choice c_draws[] = {{"1 núcleo (como antes)", "0"}, {"2 núcleos (padrão)", "1"}};
 static const choice c_jobs[] = {{"3 núcleos (como antes)", "3"}, {"4 núcleos (padrão)", "4"}, {"5 núcleos (teste)", "5"}};
 static const choice c_trim[] = {{"Desligado", "0"}, {"Ligado", "1"}};
-static const choice c_peds[] = {{"100%", NULL}, {"75%", "0.75"}, {"50%", "0.5"}, {"25%", "0.25"}};
-static const choice c_cars[] = {{"100%", NULL}, {"50%", "0.5"}, {"Sem carros", "0"}};
-static const choice c_detail[] = {{"Nenhuma", "0"}, {"Leve", "2"}, {"Média (padrão)", "3"}, {"Alta", "5"}, {"Muito alta", "8"}};
-static const choice c_shadow[] = {{"1 nível (padrão)", "1"}, {"2 níveis", "2"}, {"Completas", "-1"}};
+static const choice c_peds[] = {{"100%", "1"}, {"75%", "0.75"}, {"50%", "0.5"}, {"25%", "0.25"}};
+static const choice c_cars[] = {{"100%", "1"}, {"50%", "0.5"}, {"Sem carros", "0"}};
+static const choice c_detail[] = {{"Nenhuma (padrão)", "0"}, {"Leve", "2"}, {"Média", "3"}, {"Alta", "5"}, {"Muito alta", "8"}};
+static const choice c_shadow[] = {{"1 nível", "1"}, {"2 níveis", "2"}, {"Completas (padrão)", "-1"}};
 static const choice c_scale[] = {{"540p (teste)", "0.75"}, {"720p", "1.0"}, {"900p", "1.25"}, {"1080p", "1.5"}};
 static const choice c_output[] = {{"720p (padrão)", "720"}, {"1080p, com FSR (teste)", "1080"}};
 static const choice c_aa[] = {{"Desligada", "off"}, {"FXAA", "fxaa"}, {"SMAA", "smaa"}};
 static const choice c_sharp[] = {{"Desligada", "0"}, {"Leve", "0.30"}, {"Forte", "0.60"}};
 static const choice c_tex[] = {{"2048", "2048"}, {"4096 (padrão)", "4096"}};
 static const choice c_hud[] = {{"Desligado", "desligado"}, {"Simples", "simples"}, {"Médio", "medio"}, {"Completo", "completo"}};
-static const choice c_mode[] = {{"Livre (seus ajustes)", "livre"}, {"Desempenho", "desempenho"}, {"Equilibrado", "equilibrado"}, {"Qualidade", "qualidade"}};
-static const choice c_dock[] = {{"Só com L+R (padrão)", "0"}, {"Ligar sozinho", "1"}};
+static const choice c_mode[] = {{"Desempenho", "desempenho"}, {"Avançado", "avancado"}};
+static const choice c_other[] = {{"Seus ajustes", "livre"}, {"Equilibrado (teste)", "equilibrado"}, {"Qualidade (teste)", "qualidade"}};
+static const choice c_dock[] = {{"Só com L+R", "0"}, {"Ligar sozinho (padrão)", "1"}};
 static const choice c_hz[] = {{"60 Hz (padrão)", "60"}, {"120 Hz com VRR (teste)", "120"}};
 #define C(x) x, (int)(sizeof x / sizeof x[0])
 
-/* What "Modo gráfico" writes, one column for each mode in c_mode's order after "Livre". Choosing a mode changes the rows below that
- * have one of these keys; changing one of those by hand, here or in the game, makes it "Livre" again. */
-enum { MODES = 3 };
+/* The picture modes: Desempenho is the one the first section offers; the other two are chosen in Avançado. A mode writes these keys,
+ * one column each, and moves the rows below that have one of them; changing one of those by hand, here or in the game, leaves the
+ * modes ("Avançado", "Seus ajustes"). The 0.1.3 configuration of 31/12/2026 is Desempenho. */
+enum { FREE = -1, MODES = 3 };
 static const struct { const char *key, *value[MODES]; } s_modes[] = {
+    {"HZ_OPT",                 {"2",    "2",    "2"}},
     {"PS3RECOMP_FPS_CAP",      {"60",   "40",   "30"}},
     {"PS3RECOMP_RENDER_SCALE", {"1.0",  "1.5",  "1.5"}},
     {"HZ_OUTPUT",              {"720",  "1080", "1080"}},
     {"HZ_SCREEN_HZ",           {"60",   "120",  "60"}},
-    {"HZ_DOCK_AUTO",           {"1",    "1",    "1"}},
+    {"HZ_PED_DENSITY",         {"0.75", "0.75", "1"}},
+    {"HZ_TRAFFIC",             {"0.5",  "0.5",  "1"}},
     {"PS3RECOMP_AA",           {"fxaa", "fxaa", "smaa"}},
     {"PS3RECOMP_SHARPEN",      {"0.30", "0.30", "0.30"}},
     {"PS3RECOMP_SOFT_SHADOWS", {"0",    "0",    "1"}},
@@ -83,41 +87,44 @@ static const struct { const char *key, *value[MODES]; } s_modes[] = {
     {"HZ_DETAIL_SHADOWS",      {"-1",   "-1",   "-1"}},
     {"HZ_DETAIL_LOD",          {"0.95", "0.95", "-1"}},
     {"HZ_DETAIL_CULL",         {"0.10", "0.10", "0.04"}},
-    {"HZ_CULL_NEAR",           {"15",   "15",   "30"}},
+    {"HZ_CULL_NEAR",           {"30",   "30",   "30"}},
     {"HZ_SHADOW_SIZE_CULL",    {"0.10", "0.10", "0"}},
+    {"HZ_FAR_PEOPLE",          {"sempre", "sempre", "leve"}},
     {"HZ_DETAIL_AUTO",         {"1",    "1",    "1"}},
 };
 enum { MODE_KEYS = sizeof s_modes / sizeof s_modes[0] };
 
-/* To take an option away, delete its line. At most HZ_UI_TABS sections, each with a title line and an icon in hz_ui.c. */
+/* To take an option away, delete its line. At most HZ_UI_TABS sections, each with a title line and an icon in hz_ui.c; a section
+ * with more than HZ_UI_ROWS rows scrolls. */
 static const item s_items[] = {
+    {"GRÁFICOS", NULL, NULL, 0, 0, NULL},
+    {"Modo gráfico", "HZ_MODE", C(c_mode), 0, "Desempenho já vem pronto: 720p, até 60 fps. Avançado usa a aba Avançado"},
+    {"Modo D", "HZ_DOCK_AUTO", C(c_dock), 1, "A placa de vídeo no ritmo do dock. Mais fps e mais gasto de bateria"},
+    {"Overlay", "HZ_FPS_HUD", C(c_hud), 3, "Simples: só fps. Médio: fps, tempo do quadro e tempo de jogo. Completo: tudo"},
     {"JOGO", NULL, NULL, 0, 0, NULL},
-    {"Modo gráfico", "HZ_MODE", C(c_mode), 0, "Escolha um modo, ou deixe em Livre e ajuste tudo do seu jeito"},
-    {"Modo D", "HZ_DOCK_AUTO", C(c_dock), 0, "A placa de vídeo no ritmo do dock. Mais fps e mais gasto de bateria"},
     {"Dublagem", "PS3_VOICE_LANG", C(c_voice), 0, "O idioma das vozes e das cutscenes"},
     {"Legendas e menus", "PS3_TEXT_LANG", C(c_voice), 0, "Pode ser diferente da dublagem"},
-    {"Limite de fps", "PS3RECOMP_FPS_CAP", C(c_cap), 0, "30 é o ritmo original; sem limite serve para medir"},
     {"Pular cutscenes com +", "PS3_MOVIE_SKIP", C(c_onoff), 1, "Segure + por um segundo durante um vídeo"},
     {"Vibração", "PS3_RUMBLE_STRENGTH", C(c_rumble), 2, "Força da vibração dos controles"},
     {"Som do menu", "HZ_MENU_SOUND", C(c_onoff), 1, "Chuva e trovões baixinhos aqui no menu inicial"},
-    {"DESEMPENHO", NULL, NULL, 0, 0, NULL},
-    {"Otimizações da 286", "HZ_OPT", C(c_opt), 1, "Comece por Seguras. Se mudar, feche e abra o jogo de novo"},
-    {"Funções refeitas (v0.7)", "HZ_MAIN", C(c_main), 2, "Alivia a tarefa principal"},
-    {"Tarefa dos desenhos", "HZ_DRAW_THREADS", C(c_draws), 1, "Passa parte do preparo da imagem para um núcleo mais livre"},
-    {"Tarefas auxiliares", "HZ_JOB_THREADS", C(c_jobs), 1, "Mais núcleos ajudando: a tarefa principal espera menos"},
-    {"Corte de triângulos", "PS3RECOMP_MESH_TRIM", C(c_trim), 0, "Ligado quebra o rosto do Cole ao longe"},
-    {"Pedestres", "HZ_PED_DENSITY", C(c_peds), 0, "Menos gente na rua, mais fps"},
-    {"Trânsito", "HZ_TRAFFIC", C(c_cars), 0, "Menos carros, mais fps"},
-    {"Redução de detalhes", "HZ_DETAIL_STEP", C(c_detail), 2, "Mais redução, mais fps e objetos mais simples ao longe"},
-    {"IMAGEM", NULL, NULL, 0, 0, NULL},
-    {"Sombras do sol", "HZ_DETAIL_SHADOWS", C(c_shadow), 0, "Completas: a luz no rosto do Cole pode melhorar, mas custa fps"},
+    {"AVANÇADO", NULL, NULL, 0, 0, NULL},
+    {"Outros modos", "HZ_MODE_OTHER", C(c_other), 0, "Mudar qualquer coisa nesta aba troca o modo gráfico para Avançado"},
+    {"Limite de fps", "PS3RECOMP_FPS_CAP", C(c_cap), 2, "30 é o ritmo original; sem limite serve para medir"},
     {"Resolução interna", "PS3RECOMP_RENDER_SCALE", C(c_scale), 1, "Menor = mais fps e menos nitidez. Acima de 720p ainda é teste"},
     {"Saída na tela", "HZ_OUTPUT", C(c_output), 0, "Em 1080p, o FSR amplia a resolução interna. Pesa na placa de vídeo"},
     {"Tela", "HZ_SCREEN_HZ", C(c_hz), 0, "Com 120 Hz, 40 fps ficam lisos. No dock, depende da sua TV"},
     {"Suavização", "PS3RECOMP_AA", C(c_aa), 1, "SMAA é melhor e um pouco mais pesada"},
-    {"Nitidez", "PS3RECOMP_SHARPEN", C(c_sharp), 0, "Realça os contornos"},
+    {"Nitidez", "PS3RECOMP_SHARPEN", C(c_sharp), 1, "Realça os contornos"},
+    {"Sombras do sol", "HZ_DETAIL_SHADOWS", C(c_shadow), 2, "Completas deixam a luz no rosto do Cole certa, mas custam fps"},
+    {"Redução de detalhes", "HZ_DETAIL_STEP", C(c_detail), 0, "Mais redução, mais fps e objetos mais simples ao longe"},
+    {"Pedestres", "HZ_PED_DENSITY", C(c_peds), 1, "Menos gente na rua, mais fps"},
+    {"Trânsito", "HZ_TRAFFIC", C(c_cars), 1, "Menos carros, mais fps"},
     {"Texturas na memória", "PS3RECOMP_ENG_TEXCACHE", C(c_tex), 1, "Mais RAM em uso, menos recarga de texturas"},
-    {"Overlay", "HZ_FPS_HUD", C(c_hud), 3, "Simples: só fps. Médio: fps, tempo do quadro e tempo de jogo. Completo: tudo"},
+    {"Corte de triângulos", "PS3RECOMP_MESH_TRIM", C(c_trim), 0, "Ligado quebra o rosto do Cole ao longe"},
+    {"Otimizações da 286", "HZ_OPT", C(c_opt), 2, "Se mudar, feche e abra o jogo de novo"},
+    {"Funções refeitas (v0.7)", "HZ_MAIN", C(c_main), 2, "Alivia a tarefa principal"},
+    {"Tarefa dos desenhos", "HZ_DRAW_THREADS", C(c_draws), 1, "Passa parte do preparo da imagem para um núcleo mais livre"},
+    {"Tarefas auxiliares", "HZ_JOB_THREADS", C(c_jobs), 1, "Mais núcleos ajudando: a tarefa principal espera menos"},
 };
 enum { N = sizeof s_items / sizeof s_items[0], ROW_START = N, ROW_RESET, ROW_QUIT, ROWS };
 
@@ -163,7 +170,7 @@ static int s_first_start = -1;   /* the file had no HZ_MAIN line: made by a buil
 void hz_launcher_early(void)
 {
     const char *e = getenv("HZ_OPT");
-    const int level = e && *e ? atoi(e) : 1;
+    const int level = e && *e ? atoi(e) : 2;
     if (level >= 1) for (size_t i = 0; i < sizeof s_opt_safe / sizeof s_opt_safe[0]; ++i) setenv(s_opt_safe[i].key, s_opt_safe[i].value, 0);
     if (level >= 2) for (size_t i = 0; i < sizeof s_opt_all / sizeof s_opt_all[0]; ++i) setenv(s_opt_all[i].key, s_opt_all[i].value, 0);
     /* HZ_MAIN=1c and 2c run every rewritten function twice, to compare: far too slow to play, so the menu no longer has them
@@ -227,6 +234,21 @@ static int row_of(const char *key)
     for (int i = 0; i < N; ++i) if (s_items[i].key && !strcmp(s_items[i].key, key)) return i;
     return -1;
 }
+static int s_apply;   /* env.txt has no mode yet (a new card, or a build before 0.1.5): it gets Desempenho, also when nobody touches the menu */
+static int mode_now(void)   /* the column of s_modes, or FREE */
+{
+    const int m = s_pick[row_of("HZ_MODE")], other = s_pick[row_of("HZ_MODE_OTHER")];
+    return !m ? 0 : other > 0 ? other : FREE;
+}
+static void mode_rows(void)   /* the rows that have one of the mode's keys show what it writes */
+{
+    const int mode = mode_now();
+    for (int k = 0; k < MODE_KEYS && mode != FREE; ++k) {
+        const int i = row_of(s_modes[k].key);
+        for (int c = 0; i >= 0 && c < s_items[i].count; ++c)
+            if (s_items[i].choices[c].value && same(s_items[i].choices[c].value, s_modes[k].value[mode])) s_pick[i] = c;
+    }
+}
 static void load(void)
 {
     const int first = s_first_start > 0;   /* the triangle cut goes to its new default */
@@ -240,23 +262,25 @@ static void load(void)
         for (int c = 0; c < it->count; ++c)
             if (it->choices[c].value && same(it->choices[c].value, v)) { s_pick[i] = c; break; }
     }
-    const int m = row_of("HZ_MODE");
-    for (int k = 0; k < MODE_KEYS && s_pick[m] > 0; ++k) {   /* something was changed since, in the game's own menu */
+    const int m = row_of("HZ_MODE"), other = row_of("HZ_MODE_OTHER");
+    const char *named = getenv("HZ_MODE");
+    s_apply = !named || !*named;
+    if (s_apply) { mode_rows(); return; }
+    if (s_pick[m] < 0) s_pick[m] = 1;
+    if (s_pick[other] < 0) s_pick[other] = 0;
+    const int mode = mode_now();
+    for (int k = 0; k < MODE_KEYS && mode != FREE; ++k) {   /* something was changed since, in the game's own menu or by hand in env.txt */
         const char *v = getenv(s_modes[k].key);
-        if (!v || !same(s_modes[k].value[s_pick[m] - 1], v)) s_pick[m] = 0;
+        if (!v || !same(s_modes[k].value[mode], v)) { s_pick[m] = 1; s_pick[other] = 0; break; }
     }
-    if (s_pick[m] < 0) s_pick[m] = 0;
 }
-static void changed(int row)   /* a row was changed by hand: the mode's rows follow the mode, and the mode follows them */
+static void changed(int row)   /* by hand: the mode's rows follow the mode, and the mode follows them */
 {
-    const int m = row_of("HZ_MODE");
-    for (int k = 0; k < MODE_KEYS; ++k) {
-        const int i = row_of(s_modes[k].key);
-        if (row != m) { if (i == row) s_pick[m] = 0; continue; }
-        if (i < 0 || s_pick[m] < 1) continue;
-        for (int c = 0; c < s_items[i].count; ++c)
-            if (s_items[i].choices[c].value && same(s_items[i].choices[c].value, s_modes[k].value[s_pick[m] - 1])) s_pick[i] = c;
-    }
+    const int m = row_of("HZ_MODE"), other = row_of("HZ_MODE_OTHER");
+    if (row == other) s_pick[m] = 1;
+    if (row == m || row == other) { mode_rows(); return; }
+    for (int k = 0; k < MODE_KEYS; ++k)
+        if (row == row_of(s_modes[k].key)) { s_pick[m] = 1; s_pick[other] = 0; }
 }
 static int store(void)
 {
@@ -269,11 +293,11 @@ static int store(void)
         if (v) setenv(it->key, v, 1); else unsetenv(it->key);
         p[n++] = (hz_pair){it->key, v};
     }
-    const int mode = s_pick[row_of("HZ_MODE")];
-    for (int k = 0; k < MODE_KEYS && mode > 0; ++k) {   /* what only the game's own menu shows */
+    const int mode = mode_now();
+    for (int k = 0; k < MODE_KEYS && mode != FREE; ++k) {   /* what only the game's own menu shows */
         if (row_of(s_modes[k].key) >= 0) continue;
-        p[n++] = (hz_pair){s_modes[k].key, s_modes[k].value[mode - 1]};
-        setenv(s_modes[k].key, s_modes[k].value[mode - 1], 1);
+        p[n++] = (hz_pair){s_modes[k].key, s_modes[k].value[mode]};
+        setenv(s_modes[k].key, s_modes[k].value[mode], 1);
     }
     hz_launcher_early();   /* the level just chosen, for this run too */
     return hz_launcher_env_write(ENV_FILE, p, n);
@@ -281,9 +305,12 @@ static int store(void)
 static const char *value_of(int i) { return s_pick[i] < 0 ? s_other[i] : s_items[i].choices[s_pick[i]].label; }
 static const char *hint_of(int i)
 {
-    static const char *const modes[MODES] = {"720p, até 60 fps. O mais leve", "1080p, 40 fps, com a tela em 120 Hz e VRR",
+    static const char *const modes[MODES] = {"Já vem pronto: 720p, até 60 fps, menos carros e pedestres", "1080p, 40 fps, com a tela em 120 Hz e VRR",
         "1080p, 30 fps, com mais detalhes ao longe e sombras suaves"};
-    return i == row_of("HZ_MODE") && s_pick[i] > 0 ? modes[s_pick[i] - 1] : s_items[i].hint;
+    static char free_[128];
+    const int m = row_of("HZ_MODE"), other = row_of("HZ_MODE_OTHER"), mode = mode_now();
+    if (i == m && mode) { snprintf(free_, sizeof free_, "Vale o que está na aba Avançado: %s", value_of(other)); return free_; }
+    return i == m || (i == other && mode > 0) ? modes[mode] : s_items[i].hint;
 }
 static void draw_text(int sel, int left, const char *note)
 {
@@ -329,6 +356,7 @@ static int finger_at(int *x, int *y)   /* 1 = one is down, there; else x and y s
 }
 static int s_shown_tab;            /* the section on the screen: the one the cursor is in or was in last */
 static int s_head, s_shown_rows;   /* the rows on the screen: the first one's place in s_items, and how many */
+static int s_top;                  /* how many of the section's rows are above them */
 static int first_of(int tab)       /* the first row of a section */
 {
     for (int i = 0; i < N; ++i) if (!s_items[i].key && !tab--) return i + 1 < N ? i + 1 : i;
@@ -343,6 +371,17 @@ static int next_tab(int sel, int by)   /* L and R: the first row of the section 
     return first_of(s_shown_tab = (here + tabs + by) % tabs);
 }
 
+/* A finger moved over the rows by `rows` since it came down, when `top` rows were above: the row the cursor is on now. */
+static int drag_to(int sel, int top, int rows)
+{
+    const int first = first_of(s_shown_tab);
+    int total = 0;
+    while (first + total < N && s_items[first + total].key) ++total;
+    s_top = top + rows > total - HZ_UI_ROWS ? total - HZ_UI_ROWS : top + rows;
+    if (s_top < 0) s_top = 0;
+    const int low = first + s_top, high = low + HZ_UI_ROWS - 1;
+    return sel < low ? low : sel > high ? high : sel;
+}
 static int sound_wanted(void)
 {
     for (int i = 0; i < N; ++i) if (s_items[i].key && !strcmp(s_items[i].key, "HZ_MENU_SOUND")) return s_pick[i] != 0;
@@ -365,7 +404,13 @@ static int draw_picture(int sel, int left, float left_part, const char *note, un
     tab = -1;
     for (int i = 0; i < N; ++i)
         if (!s_items[i].key && ++tab < HZ_UI_TABS) { v.tabs[tab] = s_items[i].label; if (tab == s_shown_tab) head = i + 1; }
-    if (sel < N && sel - head >= HZ_UI_ROWS) head = sel - HZ_UI_ROWS + 1;
+    static int tab_was;
+    if (tab_was != s_shown_tab) { tab_was = s_shown_tab; s_top = 0; }
+    while (head + v.total < N && s_items[head + v.total].key) ++v.total;
+    if (sel < N && s_top > sel - head) s_top = sel - head;
+    if (sel < N && s_top < sel - head - HZ_UI_ROWS + 1) s_top = sel - head - HZ_UI_ROWS + 1;
+    v.top = s_top;
+    head += s_top;
     for (int i = head; i < N && s_items[i].key && v.nrows < HZ_UI_ROWS; ++i) {
         if (i == sel) v.row = v.nrows;
         v.rows[v.nrows++] = (hz_ui_row){s_items[i].label, value_of(i), s_items[i].count, s_pick[i]};
@@ -405,6 +450,7 @@ int hz_launcher_run(int wait)
     if (picture) touch_open();
     int tx = 0, ty = 0, finger_was = 0, first_touch = 1;
     hz_ui_hit on = {0};   /* what the finger came down on */
+    int down_y = 0, down_top = 0, dragged = 0;
     int sel = ROW_START, touched = seconds <= 0, start = 0, armed = 0, quit = 0, left_was = -1, sound = 0;
     const char *note = NULL;
     const u64 begin = armGetSystemTick(), freq = armGetSystemTickFreq();
@@ -424,15 +470,19 @@ int hz_launcher_run(int wait)
             touched = 1;
             if (finger) {
                 if (first_touch) { first_touch = 0; fprintf(stderr, "[launcher] first touch at %d, %d%s\n", tx, ty, s_touch_big ? " (from 1920x1080)" : ""); }
-                on = at; note = NULL;
+                on = at; note = NULL; down_y = ty; down_top = s_top; dragged = 0;
                 if (at.kind == HZ_UI_HIT_TAB) sel = first_of(at.index);
                 else if (at.kind == HZ_UI_HIT_ROW) sel = s_head + at.index;
                 else if (at.kind == HZ_UI_HIT_ACTION) sel = N + at.index;
-            } else if (at.kind == on.kind && at.index == on.index && at.side == on.side) {
+            } else if (!dragged && at.kind == on.kind && at.index == on.index && at.side == on.side) {
                 if (at.kind == HZ_UI_HIT_ROW) step_by = at.side;
                 else if (at.kind == HZ_UI_HIT_ACTION) tap = 1;
             }
             left_was = -1;   /* drawn at once */
+        } else if (finger && on.kind == HZ_UI_HIT_ROW && sel < N) {   /* held and moved: the rows go with it */
+            const int rows = (down_y - ty) / (HZ_UI_ROW_H * 2 / 3), top_was = s_top;
+            if (rows || dragged) { dragged = 1; sel = drag_to(sel, down_top, rows); }
+            if (s_top != top_was) left_was = -1;
         }
         if (pressed) { touched = 1; note = NULL; repeat_at = now + freq * 2 / 5; }
         else if (armed && (held & (up | down | l | r)) && now >= repeat_at) { pressed = held & (up | down | l | r); repeat_at = now + freq / 10; }
@@ -449,6 +499,7 @@ int hz_launcher_run(int wait)
             changed(sel);
         } else if (sel == ROW_RESET && (pressed & HidNpadButton_A)) {
             for (int i = 0; i < N; ++i) s_pick[i] = s_items[i].def;
+            mode_rows();
             note = "Tudo no padrão. Escolha INICIAR para gravar.";
         } else if (sel == ROW_QUIT && (pressed & HidNpadButton_A)) quit = 1;
         else if (sel == ROW_START && (pressed & HidNpadButton_A)) start = 1;
@@ -473,13 +524,13 @@ int hz_launcher_run(int wait)
     if (!loading) { hz_loading_end(); hz_ui_close(); }
     if (!start || quit) { hz_storm_sound_close(); return 0; }   /* "Sair", or HOME > Close while the menu was open */
     if (!loading) out("\x1b[2J\x1b[1;1H");
-    if (touched && seconds > 0) {
+    if ((touched || s_apply) && seconds > 0) {
         const int ok = store();
         fprintf(stderr, "[launcher] settings %s\n", ok ? "saved to env.txt" : "NOT saved (env.txt cannot be written)");
         static const char warning[] = "Aviso: nao consegui gravar; as escolhas valem so para esta vez.\n";
         if (!ok && !hz_loading_hold(warning, sizeof warning - 1)) out("%s", warning);
         if (!ok) hz_loading_note("Não consegui gravar: as escolhas valem só para esta vez");
-    } else if (touched) store();
+    } else if (touched || s_apply) store();
     for (int i = 0; i < N; ++i)
         if (s_items[i].key) { const char *v = getenv(s_items[i].key); fprintf(stderr, "[launcher] %s=%s\n", s_items[i].key, v ? v : "(default)"); }
     if (!loading) consoleUpdate(NULL);
