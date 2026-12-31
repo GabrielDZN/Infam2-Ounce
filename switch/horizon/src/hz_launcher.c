@@ -71,7 +71,7 @@ static const choice c_mode[] = {{"Desempenho", "desempenho"}, {"Avançado", "ava
 static const choice c_other[] = {{"Seus ajustes", "livre"}, {"Equilibrado (teste)", "equilibrado"}, {"Qualidade (teste)", "qualidade"}};
 static const choice c_dock[] = {{"Só com L+R", "0"}, {"Ligar sozinho (padrão)", "1"}};
 static const choice c_hz[] = {{"60 Hz (padrão)", "60"}, {"120 Hz com VRR (teste)", "120"}};
-static const choice c_lang[] = {{"Automático", "auto"}, {"Português", "pt"}, {"English", "en"}, {"Русский", "ru"}, {"中文", "zh"}, {"Français", "fr"}};
+static const choice c_lang[] = {{"Automático", "auto"}, {"Português", "pt"}, {"English", "en"}, {"Русский", "ru"}, {"中文", "zh"}, {"Français", "fr"}, {"Español", "es"}};
 #define C(x) x, (int)(sizeof x / sizeof x[0])
 
 /* The picture modes: Desempenho is the one the first section offers; the other two are chosen in Avançado. A mode writes these keys,

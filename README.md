@@ -165,7 +165,7 @@ Linux, or no app? [docs/BUILDING.md](docs/BUILDING.md) has every step by hand.
 
 ![The menu inside the game](docs/shots/game-menu.jpg)
 
-The menus follow the console's language: English, Portuguese, Russian, Simplified Chinese and French. *(New, not tested on the console yet.)*
+The menus follow the console's language: English, Portuguese, Spanish, French, Russian and Simplified Chinese. *(New, not tested on the console yet.)*
 To leave, use **Quit game** in that menu, or HOME. Your saves are in `switch/infamous2-port/game` on the card, and an update leaves them alone.
 
 ### D mode and your console
@@ -240,7 +240,7 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [x] Start menu, in-game menu, cutscene skip, rumble, clean exit
 
 **Being tested now**
-- [ ] Menu in five languages, overlay sizes, session diary, crash report
+- [ ] Menu in six languages, overlay sizes, session diary, crash report
 - [ ] Balanced (40 fps at 120 Hz with VRR) and Quality
 - [ ] Fix for the black screen at the start
 - [ ] Battery life with D mode, and time left in the overlay

@@ -166,7 +166,7 @@ Linux, ou prefere sem aplicativo? O [docs/BUILDING.md](docs/BUILDING.md) (em ing
 
 ![O menu dentro do jogo](docs/shots/game-menu.jpg)
 
-Os menus seguem o idioma do console: português, inglês, russo, chinês simplificado e francês. *(Novidade, ainda não testada no console.)*
+Os menus seguem o idioma do console: português, inglês, espanhol, francês, russo e chinês simplificado. *(Novidade, ainda não testada no console.)*
 Para fechar, use **Sair do jogo** nesse menu, ou o HOME. Seus saves ficam em `switch/infamous2-port/game`, no cartão, e uma atualização não
 mexe neles.
 
@@ -242,7 +242,7 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [x] Menu inicial, menu dentro do jogo, pular cutscenes, vibração e saída limpa
 
 **Em teste agora**
-- [ ] Menu em cinco idiomas, tamanhos do overlay, diário da partida e relato de queda
+- [ ] Menu em seis idiomas, tamanhos do overlay, diário da partida e relato de queda
 - [ ] Equilibrado (40 fps em 120 Hz com VRR) e Qualidade
 - [ ] Conserto da tela preta ao iniciar
 - [ ] Duração da bateria com o modo D, e tempo restante no overlay

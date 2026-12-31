@@ -21,20 +21,20 @@ from PIL import Image, ImageDraw, ImageFont
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC = ROOT / "switch/horizon/src"
-ACCENTS = "ÀÁÂÃÇÈÉÊËÍÎÏÓÔÕÙÚÛÜàáâãçèéêëíîïóôõùúûüœ"
+ACCENTS = "¡¿ÀÁÂÃÇÈÉÊËÍÎÏÑÓÔÕÙÚÛÜàáâãçèéêëíîïñóôõùúûüœ"
 CYRILLIC = "".join(map(chr, range(0x410, 0x450))) + "Ёё"
 ASCII = "".join(map(chr, range(32, 127)))
 STRING = r'"((?:[^"\\]|\\.)*)"'
 
 
 def table(name):
-    """hz_lang.c's table: [[Portuguese, English, Russian, Chinese, French], ...]"""
+    """hz_lang.c's table: [[Portuguese, English, Russian, Chinese, French, Spanish], ...]"""
     text = (SRC / "hz_lang.c").read_text()
     body = re.search(r"static const line %s\[\] = \{\n(.*?)\n\};" % name, text, re.S).group(1)
     rows = [re.findall(STRING, m) for m in re.findall(r"\{\{(.*?)\}\}", body, re.S)]
-    bad = [r for r in rows if len(r) != 5]
+    bad = [r for r in rows if len(r) != 6]
     if bad:
-        sys.exit("not five texts: %s" % bad[0])
+        sys.exit("not six texts: %s" % bad[0])
     return rows
 
 
@@ -185,7 +185,7 @@ def ingame(fonts):
         if name == "LATIN":
             for i in range(0xA0, 256):
                 row[i] = index.get(chr(i)) or index.get(chr(i).translate(plain)) or 0
-            for a, b in (("Ä", "Ã"), ("Ñ", "N"), ("ä", "ã"), ("ñ", "n"), ("Ò", "Ó"), ("ò", "ó"), ("Ì", "Í"), ("ì", "í"), ("ö", "õ"), ("Ö", "Õ")):
+            for a, b in (("Ä", "Ã"), ("ä", "ã"), ("Ò", "Ó"), ("ò", "ó"), ("Ì", "Í"), ("ì", "í"), ("ö", "õ"), ("Ö", "Õ")):
                 row[ord(a)] = index[b]
             row[0x9C] = index["œ"]
         elif name == "RUSSIAN":

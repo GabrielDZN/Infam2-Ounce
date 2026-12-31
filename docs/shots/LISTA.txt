@@ -38,7 +38,7 @@ A CONFIRMAR NO CONSOLE (a pagina ja avisa que nao foi testado; mudar o texto dep
 [ ] Modo D sem carregador, desligando com pouca bateria ou calor e voltando depois
 [ ] Dock com TV: abre e joga?
 [ ] Overlay nos tres tamanhos e o tempo de jogo certo
-[ ] Menus nos cinco idiomas, seguindo o idioma do console (e se "Performance", "Balanced", "Quality", "Advanced" e "Quit game" sao os
+[ ] Menus nos seis idiomas, seguindo o idioma do console (e se "Performance", "Balanced", "Quality", "Advanced" e "Quit game" sao os
     nomes usados no menu em ingles)
 [ ] Diario: os arquivos partida-, resumo- e queda- aparecem no cartao
 [ ] Aviso depois de uma queda e o codigo para o celular

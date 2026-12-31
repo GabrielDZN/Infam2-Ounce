@@ -319,7 +319,7 @@ def window():
     def show_status(key=None, *a, fg=INK):
         S["status"] = (key, a, fg)
         status.configure(text=tr(key, *a) if key else "", fg=fg)
-        root.after_idle(lambda: root.winfo_reqheight() > root.winfo_height() > 1 and fit())      # a long one takes two lines
+        root.after(60, lambda: root.winfo_reqheight() > root.winfo_height() > 1 and fit())      # a long one takes two lines
 
     def show_hints():
         kind = S["needs"]

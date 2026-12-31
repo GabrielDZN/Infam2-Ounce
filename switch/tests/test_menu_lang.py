@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""The menus' five languages (switch/horizon/src/hz_lang.c): every text there, with the same numbers in it, letters for all of
+"""The menus' six languages (switch/horizon/src/hz_lang.c): every text there, with the same numbers in it, letters for all of
 them in the checked-in fonts, and nothing wider than its place, in the start menu (pixels) and in the game (cells)."""
 import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SRC = ROOT / "switch/horizon/src"
-LANGS = ("pt", "en", "ru", "zh", "fr")
+LANGS = ("pt", "en", "ru", "zh", "fr", "es")
 STRING = r'"((?:[^"\\]|\\.)*)"'
 bad = []
 
@@ -23,8 +23,8 @@ def table(name):
 game, start = table("s_game"), table("s_start")
 texts = {r[0]: r for r in game + start}
 for r in game + start:
-    if len(r) != 5:
-        bad.append("not five texts: %r" % r)
+    if len(r) != len(LANGS):
+        bad.append("not %d texts" % len(LANGS) + ": %r" % r)
     want = re.findall(r"%[^ ]*?[a-zA-Z%]", r[0])
     if "%Y" in want:      # a date: its parts in each language's order
         continue
@@ -73,7 +73,7 @@ def width(face, text, where):
 
 
 def fits(face, pt, most, where, fill=lambda t: t):
-    for lang, t in zip(LANGS, texts.get(pt, [pt] * 5)):
+    for lang, t in zip(LANGS, texts.get(pt, [pt] * len(LANGS))):
         w = width(face, fill(t), where)
         if w > most:
             bad.append("%s, %s: %d pixels of %d: %r" % (where, lang, w, most, t))
@@ -112,14 +112,14 @@ facts = [["%dp", "%dp, na tela %sp"], ["completas", "completas e suaves", "reduz
          ["60 Hz", "120 Hz com VRR"], ["%d%% e %d%%", "todos"], ["sem suavização", "suavizados (%s)"], ["gasta mais rápido", "gasto normal"]]
 names = ["Resolução", "Sombras", "Quadros", "Ao longe", "Tela", "Pessoas e carros", "Contornos", "Bateria"]
 sample = lambda t: t.replace("%%", "%").replace("%dp", "1440p").replace("%sp", "1080p").replace("%s", "FXAA").replace("%d", "100")
-for l in range(5):
+for l in range(len(LANGS)):
     indent = max(width("small", texts[n][l], "a fact") for n in names) + 18
     for n, values in zip(names, facts):
         for v in values:
             w = width("small", sample(texts[v][l]), "a fact")
             if indent + w > 405:
                 bad.append("a fact, %s: %d pixels of 405: %s %s" % (LANGS[l], indent + w, texts[n][l], sample(texts[v][l])))
-for l in range(5):   # the foot: what the keys do, and to its right how to stay
+for l in range(len(LANGS)):   # the foot: what the keys do, and to its right how to stay
     foot = sum(30 + 9 + 30 + width("small", texts[t][l], "the foot") for t in ("Escolher", "Mudar", "Confirmar", "Abas", "Iniciar")) + 35
     if 44 + foot > 1236 - width("small", texts["Toque ou aperte um botão para ficar aqui"][l], "the foot"):
         bad.append("the foot, %s: its two halves meet" % LANGS[l])
@@ -127,7 +127,7 @@ for l in range(5):   # the foot: what the keys do, and to its right how to stay
 # ---- in the game
 cells = read("hz_menu_cells.inc")
 have = {n: {int(c) for c in re.findall(r"\d+", re.search(r"cells_%s\[\] = \{(.*?)\};" % n, cells, re.S).group(1))} for n in ("ru", "zh")}
-LATIN = set(range(0xC0, 0x100)) | {0x153}
+LATIN = set(range(0xC0, 0x100)) | {0x153, 0xA1, 0xBF}
 
 
 def wide(lang, text, where):
@@ -186,7 +186,7 @@ for m in re.finditer(r'\{%s, (?:0|"\w+"), (K_\w+)(.*?)\},\n' % STRING, re.search
             at_most(unit, 8, "a unit")
     for l, lang in enumerate(LANGS):
         v = max(wide(lang, in_game[x][l] if x in in_game else x, "a value") for x in values)
-        n = 2 + wide(lang, in_game.get(label, [label] * 5)[l], "a setting") + 1 + v + 4 + 1
+        n = 2 + wide(lang, in_game.get(label, [label] * len(LANGS))[l], "a setting") + 1 + v + 4 + 1
         if n > 46:
             bad.append("a setting, %s: %d cells of 46: %s" % (lang, n, in_game[label][l]))
     at_most(label, 40, "a setting")
