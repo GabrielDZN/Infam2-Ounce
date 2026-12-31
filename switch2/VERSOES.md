@@ -6,7 +6,17 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
-## 0.1.5 (31/12/2026)
+## 0.1.6 (31/12/2026)
+- Diário da partida: uma linha por segundo, do começo ao fim, e um resumo a cada 5 minutos. Fechar pelo HOME não perde nada.
+- Aviso de queda: se a última partida não terminou bem, a próxima abertura diz o que houve e mostra um código para o celular, que leva ao GitHub. Nada é enviado sozinho.
+- Menus, overlay e avisos em cinco idiomas (português, inglês, russo, chinês e francês), seguindo o idioma do console.
+- Um quadro na aba Gráficos explica o que cada modo faz.
+- L3 + R3 salva uma imagem direto da placa de vídeo, sem perda.
+- Modo D sempre ligado, com descanso sozinho com pouca bateria ou calor. As ferramentas de teste só aparecem com o arquivo dev.txt no cartão.
+- Menu inicial: chuva em gotas em vez de chiado, trovões mais presentes, vibração leve com os raios, e raios que caem no botão ao iniciar.
+- Aplicativo do PC (switch2/app) para montar o jogo a partir de qualquer cópia, com busca de versão nova.
+
+## 0.1.5 (31/12/2026, montada, ainda não testada no console)
 - Menu inicial em três abas: Gráficos (modo Desempenho pronto, Modo D, overlay), Jogo e Avançado (outros modos e todos os ajustes, com rolagem por botão ou dedo).
 - Desempenho é o padrão: 720p, até 60 fps, Modo D ligando sozinho, pedestres 75%, trânsito 50%.
 - Overlay em três tamanhos: Simples (só fps), Médio (fps, tempo do quadro, pior quadro e tempo de jogo) e Completo.
