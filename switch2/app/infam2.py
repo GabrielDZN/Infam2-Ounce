@@ -28,11 +28,12 @@ import time                                                           # noqa: E4
 import urllib.parse                                                   # noqa: E402
 import webbrowser                                                     # noqa: E402
 
+import atualiza                                                       # noqa: E402
 import motor                                                          # noqa: E402
 import registros                                                      # noqa: E402
 from textos import LANGS, system_language, t                          # noqa: E402
 
-REPO = "https://github.com/GabrielDZN/Infam2-Ounce"
+REPO = "https://github.com/" + atualiza.REPO
 DOCKER_PAGE = "https://www.docker.com/products/docker-desktop/"
 MEMORY = os.path.join(motor.WORK, "app.json")
 NIGHT, PANEL, FIELD, LINE, INK, SOFT, CYAN, YELLOW, RED, GREEN = "#0b0f20", "#121935", "#0a0e1d", "#2a3868", "#eef3ff", "#93a3cc", "#58d3ff", "#ffc23d", "#ff7d6b", "#4fd0a0"
@@ -85,7 +86,7 @@ def window():
             kept = json.load(f)
     except (OSError, ValueError):
         kept = {}
-    S = {"lang": kept.get("lang") or system_language(), "busy": False, "stop": False, "status": None, "needs": "", "look": 0, "pc": None}
+    S = {"lang": kept.get("lang") or system_language(), "busy": False, "stop": False, "status": None, "needs": "", "look": 0, "pc": None, "page": None, "home": "", "card": True, "new": None}
     V = {n: tk.StringVar(value=kept.get(n, "")) for n in ("game", "update", "key", "dest")}
     q, words = queue.Queue(), []                      # words: (widget, key), said again when the language changes
 
@@ -130,11 +131,86 @@ def window():
 
     body = tk.Frame(root, bg=NIGHT)
     body.pack(fill="both", expand=True, padx=px(20), pady=px(12))
-    label(body, "intro", "bold").pack(anchor="w")
+    fresh = tk.Frame(body, bg="#0f2a3a", highlightthickness=1, highlightbackground=CYAN)
+    fresh_says = tk.Label(fresh, bg=fresh["bg"], fg=INK, font=F["bold"], anchor="w")
+    fresh_says.pack(side="left", padx=px(10), pady=px(6))
+    button(fresh, "news", lambda: steps("news")).pack(side="right", padx=px(8), pady=px(6))
+    intro = label(body, "intro", "bold")
+    intro.pack(anchor="w")
     note = tk.Frame(body, bg="#1b1a16", highlightthickness=1, highlightbackground=YELLOW)
     note.pack(fill="x", pady=(px(8), px(10)))
     warn = label(note, "warn", fg="#ffe3a3")
     warn.pack(anchor="w", padx=px(10), pady=px(7), fill="x")
+
+    sheet = tk.Frame(body, bg=PANEL, highlightthickness=1, highlightbackground=LINE)      # shown in the place of the form
+
+    def steps(kind=None):
+        """help, news or next: a page of its own; None: back to the form"""
+        for w in sheet.winfo_children():
+            w.destroy()
+        words[:] = [x for x in words if x[0].winfo_exists()]
+        S["page"] = kind
+        if not kind:
+            sheet.pack_forget()
+            grid.pack(fill="x", after=note)
+            pc.pack(fill="x", pady=(px(2), px(10)), after=grid)
+            fit()
+            return
+        grid.pack_forget()
+        pc.pack_forget()
+        sheet.pack(fill="both", expand=True, after=note, pady=(0, px(10)))
+        new = S.get("new")
+        label(sheet, style_="big", fg=GREEN if kind == "next" else CYAN, text=tr("new", new["version"]) if kind == "news" else tr("next" if kind == "next" else "help")).pack(
+            anchor="w", padx=px(14), pady=(px(10), px(4)))
+        if kind == "news":
+            box = tk.Text(sheet, height=15, wrap="word", bg=FIELD, fg=INK, relief="flat", font=F["body"], highlightthickness=1, highlightbackground=LINE, padx=px(10), pady=px(8))
+            box.insert("1.0", new["notes"])
+            box.configure(state="disabled")
+            box.pack(fill="both", expand=True, padx=px(14))
+        else:
+            lines = tr("help_text").split("|") if kind == "help" else tr("next_card" if S["card"] else "next_folder").split("|") + tr("next_play").split("|")
+            for n, x in enumerate(lines, 1):
+                r = tk.Frame(sheet, bg=PANEL)
+                r.pack(fill="x", padx=px(14), pady=px(3))
+                tk.Label(r, text=str(n), bg=CYAN, fg=NIGHT, font=F["bold"], width=2).pack(side="left", anchor="n", padx=(0, px(10)), pady=px(2))
+                tk.Label(r, text=x, bg=PANEL, fg=INK, font=F["body"], anchor="w", justify="left", wraplength=px(820)).pack(side="left", fill="x")
+            if kind == "next":
+                label(sheet, "next_trouble", fg=YELLOW, wraplength=px(860)).pack(anchor="w", padx=px(14), pady=(px(6), 0))
+        low = tk.Frame(sheet, bg=PANEL)
+        low.pack(fill="x", padx=px(14), pady=px(10))
+        if kind == "news":
+            button(low, "get_new", lambda: renew(), True).pack(side="right")
+        if kind == "next":
+            button(low, "open_folder", lambda: show_folder(S["home"])).pack(side="right")
+        if kind == "help":
+            button(low, "get_docker", lambda: webbrowser.open(DOCKER_PAGE)).pack(side="right")
+        button(low, "later" if kind == "news" else "back", lambda: steps()).pack(side="left")
+        for w, key in words:
+            if w.winfo_exists() and str(w).startswith(str(sheet)):
+                w.configure(text=tr(key))
+        fit()
+
+    def show_folder(p):
+        if os.name == "nt":
+            os.startfile(p)
+        else:
+            subprocess.Popen(["xdg-open", p])
+
+    def renew():
+        """the new version, on the player's click; then this program ends and the new one opens"""
+        if S["busy"]:
+            return
+        S.update(busy=True, stop=False)
+        steps()
+        go.configure(text=tr("stop"))
+        show_status("updating")
+
+        def work():
+            try:
+                q.put(("renewed", atualiza.fetch(S["new"], motor.WORK, On())))
+            except Exception as e:                    # noqa: BLE001
+                q.put(("end", "update_failed", (str(e),), RED))
+        threading.Thread(target=work, daemon=True).start()
 
     # -- what to choose
     grid = tk.Frame(body, bg=NIGHT)
@@ -201,6 +277,7 @@ def window():
             fit()
     button(foot, "logs", lambda: send_logs()).pack(side="left")
     button(foot, "details", details).pack(side="left", padx=px(8))
+    button(foot, "help", lambda: steps(None if S["page"] == "help" else "help")).pack(side="left")
     go = button(foot, "start", lambda: start(), True)
     go.pack(side="right")
 
@@ -241,6 +318,10 @@ def window():
         show_pc()
         if S.get("copy"):
             hints["game"].configure(text=tr(*S["copy"][0]), fg=S["copy"][1])
+        if S["new"]:
+            fresh_says.configure(text=tr("new", S["new"]["version"]))
+        if S["page"]:
+            steps(S["page"])
         if S["status"] and S["status"][0]:
             show_status(S["status"][0], *S["status"][1], fg=S["status"][2])
         remember()
@@ -302,6 +383,7 @@ def window():
         if S.get("copy") and S["copy"][1] == RED:
             return
         S.update(busy=True, stop=False)
+        steps()
         remember()
         go.configure(text=tr("stop"))
         show_status("first")
@@ -368,8 +450,24 @@ def window():
                     S["busy"] = False
                     go.configure(text=tr("start"))
                     show_status(m[1], *m[2], fg=m[3])
-                    line.configure(text=tr("done_how") if m[1] == "done" else "")
+                    line.configure(text="")
+                    if m[1] == "done":
+                        S["home"] = V["dest"].get().strip()
+                        S["card"] = os.path.dirname(os.path.abspath(S["home"])) == os.path.abspath(S["home"])      # a drive's root
+                        steps("next")
                     check()
+                elif m[0] == "new" and m[1]:
+                    S["new"] = m[1]
+                    fresh_says.configure(text=tr("new", m[1]["version"]))
+                    fresh.pack(fill="x", pady=(0, px(8)), before=intro)
+                    fit()
+                elif m[0] == "renewed":
+                    app = [sys.executable] if motor.FROZEN else [sys.executable, os.path.join(motor.ROOT, "switch2", "app", "infam2.py")]
+                    tool = [os.path.join(m[1], "infam2-tools.exe")] if motor.FROZEN and os.name == "nt" else [os.path.join(m[1], "infam2-tools")] if motor.FROZEN else [sys.executable]
+                    subprocess.Popen([*tool, "-I", os.path.join(m[1], "switch2", "app", "atualiza.py"), motor.ROOT, m[1], str(os.getpid()), *app], cwd=m[1], **motor.NO_WINDOW)
+                    remember()
+                    root.destroy()
+                    return
                 elif m[0] == "logs":
                     if messagebox.askyesno("Infam2-Ounce", ("" if m[2] else tr("logs_none") + "\n\n") + tr("logs_done", m[1]), parent=root):
                         if os.name == "nt":
@@ -377,7 +475,7 @@ def window():
                         webbrowser.open(REPO + "/issues/new?" + urllib.parse.urlencode({"title": f"[{motor.version()}] ", "body": f"Version {motor.version()}\n\n(.zip)\n"}))
         except queue.Empty:
             pass
-        root.after(80, tick)
+        S["next"] = root.after(80, tick)
 
     def leave():
         if S["busy"] and not messagebox.askyesno("Infam2-Ounce", tr("quit"), parent=root):
@@ -399,6 +497,19 @@ def window():
     speak(S["lang"])
     check()
     look()
+    said = os.path.join(motor.WORK, "update.txt")          # what the change to this version came to
+    if os.path.isfile(said):
+        with open(said, encoding="utf-8") as f:
+            how = f.read()
+        os.remove(said)
+        show_status(*(("updated",) if how == "ok" else ("update_failed", how[6:])), fg=GREEN if how == "ok" else RED)
+
+    def ask():
+        try:
+            q.put(("new", atualiza.newest(motor.version())))
+        except Exception:                              # noqa: BLE001 (no internet, or no page: nothing to say)
+            pass
+    threading.Thread(target=ask, daemon=True).start()
     tick()
     return root
 

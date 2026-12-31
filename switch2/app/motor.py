@@ -350,6 +350,13 @@ def place(on, log, ready, dest, base, share):
     return home
 
 
+def awake(yes):
+    """Windows does not go to sleep in the middle of a build"""
+    if os.name == "nt":
+        import ctypes
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if yes else 0x80000000)
+
+
 def everything(on, source, update, key, dest):
     """the Start button; returns where the game was put"""
     source, dest = os.path.abspath(source), os.path.abspath(dest)      # the tools run in the port's own folder
@@ -361,6 +368,7 @@ def everything(on, source, update, key, dest):
         log.line(f"{k}: {state} {value}")
         if k == "pc_space" and state == "bad":
             raise Fail("no_space", value)
+    awake(True)
     try:
         ready = prepare(on, log, source, update, key, 0, .08)
         start_docker(on)
@@ -372,4 +380,5 @@ def everything(on, source, update, key, dest):
         log.line(f"STOPPED: {type(e).__name__} {getattr(e, 'key', '')} {getattr(e, 'more', e)}")
         raise
     finally:
+        awake(False)
         log.f.close()

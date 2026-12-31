@@ -224,7 +224,7 @@ Not this one. For that, see [4evry1's port](https://github.com/4evry1/infamous2-
 [SamiEnazi's](https://github.com/SamiEnazi/infamous2-port).
 
 **How do I update?**<br>
-Unpack the new version over the old folder, start the app and press Start. Saves and settings stay.
+The app looks for a new version every time it opens and shows what changed. Click **Update now**, then **Start**. Saves and settings stay.
 
 **How do I remove it?**<br>
 Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the card, and the app's folder from the PC. Copy your saves out first.

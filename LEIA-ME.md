@@ -226,7 +226,7 @@ Este não. Para ele, veja o [port do 4evry1](https://github.com/4evry1/infamous2
 [do SamiEnazi](https://github.com/SamiEnazi/infamous2-port).
 
 **Como atualizo?**<br>
-Extraia a versão nova por cima da pasta antiga, abra o aplicativo e clique em Começar. Saves e ajustes ficam.
+O aplicativo procura uma versão nova toda vez que abre e mostra o que mudou. Clique em **Atualizar agora** e depois em **Começar**. Saves e ajustes ficam.
 
 **Como removo?**<br>
 Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e a pasta do aplicativo no PC. Copie seus saves antes.
