@@ -1,8 +1,9 @@
 PRINTS PARA A PAGINA DO GITHUB
 ==============================
-Use o botao de captura do Switch 2, no portatil. Salve cada print com o nome da lista (em .jpg, deitada, 1280x720 ou 1920x1080)
-e coloque nesta pasta, por cima do quadro azul de espera. Nao corte a imagem: o overlay no canto e a prova.
-Se o botao de captura nao funcionar com o jogo aberto, me avise antes de tirar foto da tela.
+Dentro do jogo, segure so ZL + ZR por 1 segundo: o port salva a imagem direto da placa de video, sem perda, com o overlay junto.
+Elas ficam no cartao em switch/infamous2-port/prints, com a data e o modo no nome, e o 4-JUNTAR-LOGS.cmd as traz para o PC.
+Nao precisa renomear nem converter: tire na ordem da lista que eu organizo. Nao corte a imagem, o overlay no canto e a prova.
+Para o menu inicial (9) e o menu do jogo (10), use o botao de captura do proprio Switch 2.
 
 O overlay muda no menu do jogo (L + R + ZL + ZR), em "Overlay". Espere uns 5 segundos parado antes de cada print, para o fps assentar.
 
