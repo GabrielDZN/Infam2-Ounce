@@ -2812,7 +2812,7 @@ extern "C" int ppu_native_memset(ppu_context* ctx)
  * uses (tools/ppu_fastpath.py). Neither file = nothing registers and these do nothing. */
 #include "../../include/ps3emu/ppu_hooks.h"
 extern "C" { volatile uint8_t g_ppu_patch[256]; }
-enum { PPU_HOOK_MAX = 64 };
+enum { PPU_HOOK_MAX = 1024 };   /* (64 until the main thread's natives: cheats/hooks.txt and switch/hooks-*.txt list some 340) */
 static struct { uint32_t addr; ppu_hook_fn volatile* slot; } s_ppu_hooks[PPU_HOOK_MAX];
 static int s_ppu_hook_n;
 static uint8_t s_ppu_patch_lifted[256];
@@ -4765,6 +4765,9 @@ extern "C" uint64_t ppu_guest_call_ct(uint32_t code, uint32_t toc,
 extern "C" uint32_t lv2_prx_boot_liblv2(void);   /* runtime/syscalls/lv2_prx.c */
 
 extern "C" int spu_jobreplay_main(void);   /* runtime/spu/spu_jobrec.c */
+#ifdef __SWITCH2__
+extern "C" void inf2_main_natives_install(void) __attribute__((weak));   /* natives/main/main_thread.cpp */
+#endif
 extern "C" void wws_runner_install(void);  /* libs/spurs/wws_runner.c: the native WWS job runner (PS3_WWS_NATIVE) */
 
 extern "C" int ppu_run(uint32_t entry_opd, uint32_t stack_top)
@@ -4785,6 +4788,9 @@ extern "C" int ppu_run(uint32_t entry_opd, uint32_t stack_top)
     ppu_scan_native_init();
     ppu_sweep_wait_init();   /* hz-0.146: the MAIN entity-sweep wait gate (ppu_sweep_wait.h, PS3_MAIN_SWEEP_WAIT) */
     wws_runner_install();    /* wws: PS3_WWS_NATIVE=1|2|<modules>, native job runner (libs/spurs/wws_runner.c; default off) */
+#ifdef __SWITCH2__
+    if (inf2_main_natives_install) inf2_main_natives_install();   /* natives/main: the main thread's functions rewritten (HZ_MAIN=1|2; default off) */
+#endif
     /* Line-buffer stdout: HLE logs mix printf (stdout) with probe fprintf
      * (stderr); with a redirected block-buffered stdout, printf lines sat in
      * the buffer for minutes and were LOST when the run was killed -- which

@@ -28,3 +28,9 @@ All three files are ports of [ThiagoFraga761/infamous2-pc](https://github.com/Th
 contributors) to this game version, with hand-written AVX2 paths added; his MIT notice is at the top of
 each file. `spu/simde-0.8.2/` holds the 68 headers of [SIMDe](https://github.com/simd-everywhere/simde)
 0.8.2 that the Edge kernels include (MIT, `spu/simde-0.8.2/COPYING`).
+
+## natives/main
+
+The game's main-thread functions rewritten as plain C++ by the PC port (SamiEnazi/infamous2-port v0.7.0-v0.7.7, MIT), taken over
+as they are but for `main_thread.cpp`'s `__SWITCH__` parts. `switch/` holds what the console needs: the x86 vector names on
+SIMDe, the engine calls it lacks, and the list of rows that may run (`switch_rows.h`, `HZ_MAIN`, off by default).

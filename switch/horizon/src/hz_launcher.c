@@ -6,7 +6,9 @@
  *
  * HZ_OPT=<0|1|2>: the optimisations of the Switch 1 checkpoint 286, most of which are off unless asked for:
  * 0 = none, 1 = the CPU natives that check themselves, 2 = everything of its test profile that this port can use.
- * They are applied under env.txt (a line there wins), in the constructor that reads it: a few are read before main(),
+ * HZ_MAIN=<0|1|2>[c]: the main thread's functions rewritten by the PC port v0.7.0 (natives/main/switch/switch_rows.h);
+ * c = each call also runs the game's version and is compared with it (slow; the table goes to stderr.log).
+ * HZ_OPT's are applied under env.txt (a line there wins), in the constructor that reads it: a few are read before main(),
  * so a level changed in the menu is complete from the next start on. */
 #include <hz_launcher.h>
 #include <hz_menu.h>
@@ -38,11 +40,13 @@ static const choice c_cap[] = {{"30", "30"}, {"40", "40"}, {"60", "60"}, {"Sem l
 static const choice c_onoff[] = {{"Desligado", "0"}, {"Ligado", "1"}};
 static const choice c_rumble[] = {{"Desligada", "0"}, {"Fraca", "50"}, {"Normal", "100"}, {"Forte", "150"}};
 static const choice c_opt[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}};
+static const choice c_main[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}, {"Seguras + conferir", "1c"}, {"Todas + conferir", "2c"}};
+static const choice c_trim[] = {{"Desligado", "0"}, {"Ligado", "1"}};
 static const choice c_peds[] = {{"100%", NULL}, {"75%", "0.75"}, {"50%", "0.5"}, {"25%", "0.25"}};
 static const choice c_cars[] = {{"100%", NULL}, {"50%", "0.5"}, {"Sem carros", "0"}};
 static const choice c_detail[] = {{"Nenhuma", "0"}, {"Leve", "2"}, {"Media (padrao)", "3"}, {"Alta", "5"}, {"Muito alta", "8"}};
 static const choice c_shadow[] = {{"1 nivel (padrao)", "1"}, {"2 niveis", "2"}, {"Completas", "-1"}};
-static const choice c_scale[] = {{"720p", "1.0"}, {"900p", "1.25"}, {"1080p", "1.5"}};
+static const choice c_scale[] = {{"540p (teste)", "0.75"}, {"720p", "1.0"}, {"900p", "1.25"}, {"1080p", "1.5"}};
 static const choice c_aa[] = {{"Desligada", "off"}, {"FXAA", "fxaa"}, {"SMAA", "smaa"}};
 static const choice c_sharp[] = {{"Desligada", "0"}, {"Leve", "0.30"}, {"Forte", "0.60"}};
 static const choice c_tex[] = {{"2048", "2048"}, {"4096 (padrao)", "4096"}};
@@ -58,13 +62,15 @@ static const item s_items[] = {
     {"Vibracao", "PS3_RUMBLE_STRENGTH", C(c_rumble), 2, "Forca da vibracao dos controles"},
     {"DESEMPENHO", NULL, NULL, 0, 0, NULL},
     {"Otimizacoes da 286", "HZ_OPT", C(c_opt), 1, "Comece por Seguras. Se mudar, feche e abra o jogo de novo"},
+    {"Funcoes refeitas (v0.7)", "HZ_MAIN", C(c_main), 0, "Alivia a tarefa principal. Conferir e lento: so para achar erros"},
+    {"Corte de triangulos", "PS3RECOMP_MESH_TRIM", C(c_trim), 0, "Ligado quebra o rosto do Cole ao longe"},
     {"Pedestres", "HZ_PED_DENSITY", C(c_peds), 0, "Menos gente na rua, mais fps"},
     {"Transito", "HZ_TRAFFIC", C(c_cars), 0, "Menos carros, mais fps"},
     {"Reducao de detalhes", "HZ_DETAIL_STEP", C(c_detail), 2, "Mais reducao, mais fps e objetos mais simples ao longe"},
     {"Texturas na memoria", "PS3RECOMP_ENG_TEXCACHE", C(c_tex), 1, "Mais RAM em uso, menos recarga de texturas"},
     {"IMAGEM", NULL, NULL, 0, 0, NULL},
     {"Sombras do sol", "HZ_DETAIL_SHADOWS", C(c_shadow), 0, "Completas pode melhorar a luz no rosto do Cole; custa fps"},
-    {"Resolucao interna", "PS3RECOMP_RENDER_SCALE", C(c_scale), 0, "Acima de 720p ainda e teste"},
+    {"Resolucao interna", "PS3RECOMP_RENDER_SCALE", C(c_scale), 1, "Menor = mais fps e menos nitidez. Acima de 720p ainda e teste"},
     {"Suavizacao", "PS3RECOMP_AA", C(c_aa), 1, "SMAA e melhor e um pouco mais pesada"},
     {"Nitidez", "PS3RECOMP_SHARPEN", C(c_sharp), 0, "Realca os contornos"},
     {"Medidor na tela", "HZ_FPS_HUD", C(c_hud), 2, "Completo mostra fps, media, CPU, GPU e RAM"},
@@ -141,11 +147,12 @@ static int same(const char *a, const char *b)
 }
 static void load(void)
 {
+    const int first = !getenv("HZ_MAIN");   /* the first start of a build with that row: the triangle cut goes to its new default */
     for (int i = 0; i < N; ++i) {
         const item *it = &s_items[i];
         const char *v = it->key ? getenv(it->key) : NULL;
         s_pick[i] = it->def;
-        if (!v || !*v) continue;
+        if (!v || !*v || (first && it->key && !strcmp(it->key, "PS3RECOMP_MESH_TRIM"))) continue;
         s_pick[i] = -1;
         snprintf(s_other[i], sizeof s_other[i], "%s", v);
         for (int c = 0; c < it->count; ++c)

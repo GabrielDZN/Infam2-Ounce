@@ -57,6 +57,34 @@ if [ -n "$LSFG" ]; then
     echo "== frame generation linked ($LSFG)"
 fi
 echo "== Horizon layer compiled:$(echo $objs | wc -w) objects"
+# The main thread's functions rewritten by the PC port (natives/main; HZ_MAIN, off by default). They read guest memory through
+# the lift's ppu_recomp.h, so they are built with the very command ninja uses for ppu_loader.cpp, which includes it too.
+N="$R/natives/main"; NO="$B/main-objs"
+mkdir -p "$NO"
+nobj="$(ninja -C "$B" -t targets all 2>/dev/null | sed -n 's/^\(.*ppu_loader\.cpp\.[a-z]*\): CXX_COMPILER.*/\1/p' | head -1)"
+[ -n "$nobj" ] || { echo "== FAILED: no ppu_loader.cpp object in the build tree (natives/main needs its flags)"; exit 1; }
+ncmd="$(ninja -C "$B" -t commands "$nobj" | tail -1)"
+# without its input, output and dependency file
+ncmd="$(printf '%s\n' "$ncmd" | sed -E 's# -M[TF] [^ ]+##g; s# -MD##g; s# -o [^ ]+##g; s# -c [^ ]+##g')"
+printf '%s\n' "$ncmd" | grep -q 'clang' || { echo "== FAILED: natives/main: unexpected compile command: $ncmd"; exit 1; }
+nflags="-std=gnu++20 -O2 -w -ffp-contract=off -I$N/switch -I$R/natives/spu/simde-0.8.2 -I$N -I$E/include -I$E/runtime/ppu -I$E/libs/game"
+stamp="$(printf '%s %s\n' "$ncmd" "$nflags" | cat - $(ls "$N"/*.h "$N"/switch/*.h "$E"/libs/game/*.h "$E"/include/ps3emu/pc_*.h "$E"/include/ps3emu/ps3_pcr.h "$R"/work/port-switch2/recompiled/ppu_recomp.h) | sha256sum | cut -c1-32)" \
+    || { echo "== FAILED: natives/main: a header is missing"; exit 1; }
+[ "$(cat "$NO/stamp" 2>/dev/null)" = "$stamp" ] || rm -f "$NO"/*.o
+printf '%s\n' "$stamp" > "$NO/stamp"
+for src in "$N"/*.cpp "$N"/switch/*.cpp; do
+    obj="$NO/$(basename "$src" .cpp).o"
+    [ -s "$obj" ] && [ "$obj" -nt "$src" ] || printf '%s\n' "$src"
+done > "$NO/todo"
+export ncmd nflags NO B
+xargs -r -P "${JOBS:-3}" -I{} bash -c 'o="$NO/$(basename "{}" .cpp).o"; cd "$B" && eval "$ncmd $nflags -c {} -o $o.new" > "$o.log" 2>&1 && mv -f "$o.new" "$o" || { rm -f "$o"; echo "{}" >> "$NO/failed"; }' < "$NO/todo"
+if [ -s "$NO/failed" ]; then
+    f="$(head -1 "$NO/failed")"; rm -f "$NO/failed"; cp "$NO/$(basename "$f" .cpp).o.log" "$R/work/logs/natives-main.log" 2>/dev/null
+    head -20 "$NO/$(basename "$f" .cpp).o.log"; echo "== FAILED: $f (see work/logs/natives-main.log)"; exit 1
+fi
+rm -f "$NO/failed"
+objs="$objs $(ls "$NO"/*.o)"
+echo "== main thread natives: $(ls "$NO"/*.o | wc -l) objects ($(wc -l < "$NO/todo") compiled now)"
 # OunceVK carries its own posix_memalign, which collides with the Horizon layer's (hz_misc.c): a private copy with it
 # weakened lets the layer's version serve the engine and the driver (as the Switch 1 build did with Mesa's).
 VK="$O/libouncevk_hz.a"
