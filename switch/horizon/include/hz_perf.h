@@ -1,5 +1,6 @@
 #pragma once
-/* The performance meter (hz_perf.c), HZ_FPS_HUD=2: frame rate now, its mean and its slowest 1 % since the last changed
+/* The performance meter (hz_perf.c), HZ_FPS_HUD. Simple: frames a second. Medium: also the frame time and how long this
+ * session is. Full: frame rate now, its mean and its slowest 1 % since the last changed
  * setting, each core's load, the GPU's, memory. Its own thread samples once a second. */
 #include <stdint.h>
 #include <hz_menu.h>

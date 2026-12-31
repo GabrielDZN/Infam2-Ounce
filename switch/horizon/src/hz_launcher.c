@@ -61,7 +61,7 @@ static const choice c_output[] = {{"720p (padrão)", "720"}, {"1080p, com FSR (t
 static const choice c_aa[] = {{"Desligada", "off"}, {"FXAA", "fxaa"}, {"SMAA", "smaa"}};
 static const choice c_sharp[] = {{"Desligada", "0"}, {"Leve", "0.30"}, {"Forte", "0.60"}};
 static const choice c_tex[] = {{"2048", "2048"}, {"4096 (padrão)", "4096"}};
-static const choice c_hud[] = {{"Desligado", "0"}, {"Só fps", "1"}, {"Completo", "2"}};
+static const choice c_hud[] = {{"Desligado", "desligado"}, {"Simples", "simples"}, {"Médio", "medio"}, {"Completo", "completo"}};
 static const choice c_mode[] = {{"Livre (seus ajustes)", "livre"}, {"Desempenho", "desempenho"}, {"Equilibrado", "equilibrado"}, {"Qualidade", "qualidade"}};
 static const choice c_dock[] = {{"Só com L+R (padrão)", "0"}, {"Ligar sozinho", "1"}};
 static const choice c_hz[] = {{"60 Hz (padrão)", "60"}, {"120 Hz com VRR (teste)", "120"}};
@@ -117,7 +117,7 @@ static const item s_items[] = {
     {"Suavização", "PS3RECOMP_AA", C(c_aa), 1, "SMAA é melhor e um pouco mais pesada"},
     {"Nitidez", "PS3RECOMP_SHARPEN", C(c_sharp), 0, "Realça os contornos"},
     {"Texturas na memória", "PS3RECOMP_ENG_TEXCACHE", C(c_tex), 1, "Mais RAM em uso, menos recarga de texturas"},
-    {"Medidor na tela", "HZ_FPS_HUD", C(c_hud), 2, "Completo mostra fps, núcleos, GPU, RAM e o que está gargalando"},
+    {"Overlay", "HZ_FPS_HUD", C(c_hud), 3, "Simples: só fps. Médio: fps, tempo do quadro e tempo de jogo. Completo: tudo"},
 };
 enum { N = sizeof s_items / sizeof s_items[0], ROW_START = N, ROW_RESET, ROW_QUIT, ROWS };
 
@@ -192,6 +192,11 @@ void hz_launcher_early(void)
     setenv("HZ_JOB_THREADS", "4", 0);
     const int jobs = atoi(getenv("HZ_JOB_THREADS"));
     if (jobs >= 3 && jobs <= 5) setenv("PS3_WWS_NATIVE_THREADS", (char[2]){(char)('0' + jobs), 0}, 1);
+    {   /* until 0.1.4 the overlay's setting was a number */
+        const char *h = getenv("HZ_FPS_HUD");
+        static const char *const was[] = {"desligado", "simples", "completo"};
+        if (h && h[0] >= '0' && h[0] <= '2' && !h[1]) setenv("HZ_FPS_HUD", was[h[0] - '0'], 1);
+    }
     setenv("HZ_PROFILE_CHAINS", "1", 0);   /* the 60 s log's profile says which part of the game called what */
 }
 

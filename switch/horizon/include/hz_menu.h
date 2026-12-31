@@ -32,5 +32,6 @@ int hz_menu_copy(hz_menu_view *view);
 void hz_menu_latin(char *out, size_t size, const char *utf8);
 /* Nonzero while the menu is on screen: frame generation holds off. */
 int hz_menu_visible(void);
-/* The counter in an upper corner (HZ_FPS_HUD; the meter's side: HZ_HUD_SIDE): 0 = none, 1 = the FPS text, 2 = the performance meter (hz_perf.h). */
+/* The meter in an upper corner (hz_perf.c; HZ_HUD_SIDE: which one). HZ_FPS_HUD = desligado|simples|medio|completo, in this order. */
+enum { HZ_HUD_OFF, HZ_HUD_SIMPLE, HZ_HUD_MEDIUM, HZ_HUD_FULL };
 int hz_menu_hud_on(void);

@@ -167,10 +167,12 @@ static const char hud_fragment[] =
     "    if (cell < 48u) {" \
     "      uint g = (pick(cell < 16u ? line.l0 : cell < 32u ? line.l1 : line.l2, (cell / 4u) % 4u) >> ((cell % 4u) * 8u)) & 255u;" \
     "      if (split > 0 && int(cell) >= split) c = val;"
+/* bit 24 of a.y: the meter, which lets the game show through its background; letters stay solid and bars nearly so */
 #define MENU_END_GLSL \
     "    }" \
     "  }" \
-    "  color = vec4(mix(bg, c, ink), 1.0);" \
+    "  float solid = (line.a.y & 0x1000000u) == 0u ? 1.0 : bar > 0 && p.x >= bx && p.x < bx + bw && p.y >= 4 && p.y < h - 4 ? 0.88 : st >= 6u ? 0.85 : 0.68;" \
+    "  color = vec4(mix(bg, c, ink), mix(solid, 1.0, ink));" \
     "}"
 static const char menu_fragment[] =
     MENU_HEAD_GLSL MENU_FONT_GLSL "\n" MENU_LINE_GLSL
@@ -193,6 +195,7 @@ static VkShaderModule vk_pass_module(const char*, int, const char*);
 static VkResult vk_fullscreen_pipeline(VkShaderModule, VkShaderModule, VkPipelineLayout,
                                        VkRenderPass, u32, VkPipeline*);
 static VkFramebuffer vk_pass_framebuffer(VkRenderPass, const VkImageView*, u32, u32, u32);
+static int s_pass_blend;        /* vk_fullscreen_pipeline: the pass goes over the picture by its alpha */
 static struct {
     VkRenderPass pass;
     VkPipelineLayout layout;
@@ -224,7 +227,7 @@ static void vk_fps_hud_drop(void)
 static VkExtent2D vk_fps_hud_init(VkFormat format, VkExtent2D extent, VkImageUsageFlags usage)
 {
     const char *setting = getenv("HZ_FPS_HUD");
-    const int hud_hidden = setting && !strcmp(setting, "0");
+    const int hud_hidden = setting && !strcmp(setting, "desligado");
     if (!(usage & VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT) ||
         extent.width < hud_rect.extent.width || extent.height < hud_rect.extent.height)
         return (VkExtent2D){0};
@@ -265,11 +268,13 @@ static VkExtent2D vk_fps_hud_init(VkFormat format, VkExtent2D extent, VkImageUsa
             mvs = vk_pass_module(kVkPassVS, RSX_SHADER_STAGE_VERTEX, "menu vertex");
             const char *font = getenv("HZ_MENU_FONT");      /* plain = the spare at once */
             for (int plain = font && !strcmp(font, "plain"); mvs && plain < 2 && !fps_hud.menu_pipeline; ++plain) {
+                s_pass_blend = 1;
                 mfs = vk_pass_module(plain ? menu_fragment_plain : menu_fragment, RSX_SHADER_STAGE_FRAGMENT, "menu fragment");
                 if (!mfs || vk_fullscreen_pipeline(mvs, mfs, fps_hud.menu_layout, fps_hud.pass, 1, &fps_hud.menu_pipeline) != VK_SUCCESS) {
                     fps_hud.menu_pipeline = VK_NULL_HANDLE;
                     VK_LOG("graphics menu: the %s letters' pipeline failed\n", plain ? "plain" : "smooth");
                 }
+                s_pass_blend = 0;
                 if (mfs) pvkDestroyShaderModule(s_vk.device, mfs, NULL);
                 fps_hud.menu_plain = plain;
             }
@@ -302,7 +307,7 @@ static uint32_t menu_plain_letter(unsigned char c)
     return c >= 32 && c < 96 ? c - 32u : 0u;
 }
 /* One strip of a panel, in 720p pixels. */
-typedef struct { u32 x, y, w, h, style, edge, value_at, bar, bar_x, bar_w; const char *text; } vk_menu_strip;
+typedef struct { u32 x, y, w, h, style, edge, value_at, bar, bar_x, bar_w, see_through; const char *text; } vk_menu_strip;
 static void vk_menu_draw(VkCommandBuffer cmd, u32 scale, const vk_menu_strip *t)
 {
     uint32_t pc[20] = {0};
@@ -310,7 +315,7 @@ static void vk_menu_draw(VkCommandBuffer cmd, u32 scale, const vk_menu_strip *t)
     for (u32 i = 0; t->text && i < HZ_MENU_COLS && t->text[i]; ++i)
         pc[i / 4] |= (fps_hud.menu_plain ? menu_plain_letter((unsigned char)t->text[i]) : menu_letter[(unsigned char)t->text[i]]) << (8 * (i % 4));
     pc[12] = x | y << 16;
-    pc[13] = t->style | t->edge << 4 | t->value_at << 8 | t->bar << 16 | scale << 28;
+    pc[13] = t->style | t->edge << 4 | t->value_at << 8 | t->bar << 16 | (t->see_through ? 1u << 24 : 0u) | scale << 28;
     pc[14] = t->w | t->h << 16;
     pc[15] = t->bar_x | t->bar_w << 16;
     VkViewport vp = {(float)x, (float)y, (float)w, (float)h, 0, 1};
@@ -345,7 +350,8 @@ static void vk_menu_panel(VkCommandBuffer cmd, VkExtent2D ext, const hz_menu_vie
     for (int r = 0; r < rows; ++r) {
         const u32 at = m->bar_at < cols ? m->bar_at : 0u;
         vk_menu_strip t = {.x = x0, .y = y, .w = width, .h = row_h[r], .style = m->style[r], .edge = r == rows - 1 ? 2u : r ? 0u : 1u,
-                           .value_at = m->value_at[r], .bar = m->bar[r], .bar_x = SIDE + at * CELL, .bar_w = (cols - at) * CELL, .text = m->text[r]};
+                           .value_at = m->value_at[r], .bar = m->bar[r], .bar_x = SIDE + at * CELL, .bar_w = (cols - at) * CELL,
+                           .see_through = meter, .text = m->text[r]};
         vk_menu_draw(cmd, scale, &t);
         y += row_h[r];
     }
@@ -361,7 +367,7 @@ static int vk_fps_hud_record(VkCommandBuffer cmd, u32 index)
 {
     hz_perf_frame(ps3_ft_now(), hz_guest_frame_count());
     if (!fps_hud.pipeline) return 0;
-    const int show_hud = hz_menu_hud_on() == 1;
+    const int show_hud = hz_menu_hud_on() != HZ_HUD_OFF && !fps_hud.menu_pipeline;   /* only when the panels cannot be drawn */
     const int show_meter = fps_hud.menu_pipeline && hz_perf_view(&fps_hud.meter);
     const int show_menu = fps_hud.menu_pipeline && hz_menu_copy(&fps_hud.menu) && fps_hud.menu.rows > 0;
     if (!show_hud && !show_menu && !show_meter) return 0;

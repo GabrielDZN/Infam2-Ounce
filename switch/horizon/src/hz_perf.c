@@ -23,6 +23,7 @@ static volatile uint64_t s_gpu_ns, s_gpu_frames;
 static volatile unsigned s_draws;   /* the last finished frame's */
 static volatile unsigned s_cpu_mhz, s_gpu_mhz;
 static volatile int s_reset;
+static volatile uint32_t s_worst_us;   /* the longest frame since it was last asked */
 static Mutex s_lock;
 static hz_menu_view s_view;
 
@@ -42,6 +43,8 @@ void hz_perf_frame(uint64_t ns, uint64_t guest)   /* one presenting thread */
     static uint64_t last_ns, last_guest;
     if (guest == last_guest) return;              /* the same game frame shown again */
     if (last_ns && ns > last_ns && guest > last_guest) {
+        const uint32_t us = (uint32_t)((ns - last_ns) / (guest - last_guest) / 1000u);
+        if (us > s_worst_us) s_worst_us = us;
         const uint64_t half_ms = (ns - last_ns) / (guest - last_guest) / 500000u;
         __atomic_add_fetch(&s_bin[half_ms < BINS ? half_ms : BINS - 1], (uint32_t)(guest - last_guest), __ATOMIC_RELAXED);
         hz_capture_frame(ns - last_ns, guest - last_guest);
@@ -93,16 +96,37 @@ void hz_perf_cores(hz_core_times *k, int busy[8])
     svcSetThreadCoreMask(CUR_THREAD_HANDLE, -2, (u32)hz_core_mask);
 }
 
+/* How long this session has been played: from the game's first picture, without sleep and the HOME menu (the process stands still
+ * then, so a gap between two looks counts as one look). */
+static uint64_t s_played_ns;
+static void played(char *out, size_t size, const char *before)
+{
+    const unsigned s = (unsigned)(s_played_ns / 1000000000ull);
+    if (s < 3600) snprintf(out, size, "%s%u:%02u", before, s / 60, s % 60);
+    else snprintf(out, size, "%s%u:%02u:%02u", before, s / 3600, s / 60 % 60, s % 60);
+}
+static void place(hz_menu_view *v, int cols)
+{
+    const char *side = getenv("HZ_HUD_SIDE");   /* the game's energy bar is in the upper left corner */
+    memset(v, 0, sizeof *v);
+    v->open = 1; v->cols = cols; v->bar_at = 14;
+    v->place = side && !strcmp(side, "esquerda") ? HZ_MENU_TOP_LEFT : HZ_MENU_TOP_RIGHT;
+}
 static void *perf_thread(void *unused)
 {
     (void)unused;
     static hz_core_times core_times;
     svcSetThreadPriority(threadGetCurHandle(), 44);
     uint64_t t_was = armTicksToNs(armGetSystemTick()), f_was = hz_guest_frame_count(), t0 = t_was, f0 = f_was, gpu_was = 0, gf_was = 0;
+    uint64_t looked = t_was;
     for (;;) {
         svcSleepThread(1000000000ll);
-        if (hz_menu_hud_on() != 2) continue;
         const uint64_t t = armTicksToNs(armGetSystemTick()), f = hz_guest_frame_count();
+        if (f) s_played_ns += t - looked < 3000000000ull ? t - looked : 1000000000ull;
+        looked = t;
+        const int level = hz_menu_hud_on();
+        const uint32_t worst_us = __atomic_exchange_n(&s_worst_us, 0, __ATOMIC_RELAXED);
+        if (level == HZ_HUD_OFF) continue;
         const double dt = (double)(t - t_was) / 1e9;
         const double fps = dt > 0 ? (double)(f - f_was) / dt : 0;
         if (__atomic_exchange_n(&s_reset, 0, __ATOMIC_ACQ_REL) || dt > 3.0) {   /* changed, or the console slept / the meter was off */
@@ -113,6 +137,21 @@ static void *perf_thread(void *unused)
         const int gpu = gf > gf_was && dt > 0 ? (int)((double)(gn - gpu_was) / 1e7 / dt + 0.5) : -1;
         const double gpu_ms = gf > gf_was ? (double)(gn - gpu_was) / 1e6 / (double)(gf - gf_was) : 0;
         gpu_was = gn; gf_was = gf; t_was = t; f_was = f;
+        if (level != HZ_HUD_FULL) {   /* the two small ones: nothing else is measured for them */
+            hz_menu_view v;
+            place(&v, level == HZ_HUD_SIMPLE ? 7 : 18);
+            const int end = snprintf(v.text[0], sizeof v.text[0], "%.0f FPS", fps);
+            if (level == HZ_HUD_MEDIUM) {
+                v.value_at[0] = 8;
+                if (fps > 0 && end < 8) snprintf(v.text[0] + end, sizeof v.text[0] - (size_t)end, "%*s%6.1f ms", 8 - end, "", 1000.0 / fps);
+                snprintf(v.text[1], sizeof v.text[1], "PIOR    %6.1f ms", worst_us / 1000.0);
+                played(v.text[2], sizeof v.text[2], "JOGANDO ");
+                v.style[1] = v.style[2] = HZ_MENU_HINT;
+            }
+            v.rows = level == HZ_HUD_SIMPLE ? 1 : 3;
+            mutexLock(&s_lock); s_view = v; mutexUnlock(&s_lock);
+            continue;
+        }
         uint64_t total = 0, slow = 0;
         double low = 0;
         for (int i = 0; i < BINS; ++i) total += __atomic_load_n(&s_bin[i], __ATOMIC_RELAXED);
@@ -130,9 +169,7 @@ static void *perf_thread(void *unused)
 
         hz_menu_view v;
         int r = 0;
-        memset(&v, 0, sizeof v);
-        const char *side = getenv("HZ_HUD_SIDE");   /* the game's energy bar is in the upper left corner */
-        v.open = 1; v.cols = 27; v.place = side && !strcmp(side, "esquerda") ? HZ_MENU_TOP_LEFT : HZ_MENU_TOP_RIGHT; v.bar_at = 14;
+        place(&v, 27);
         int o = snprintf(v.text[r], sizeof v.text[r], "%4.1f FPS ", fps);
         v.value_at[r] = (uint8_t)o;
         if (t > t0) o += snprintf(v.text[r] + o, sizeof v.text[r] - (size_t)o, " m\xE9""d %.1f", (double)(f - f0) * 1e9 / (double)(t - t0));
@@ -156,6 +193,8 @@ static void *perf_thread(void *unused)
         const u64 taken = all > spare ? all - spare : 0;
         if (all) { v.bar[r] = bar((int)(taken * 100 / all)); snprintf(v.text[r++], sizeof v.text[0], "RAM      %3d%%", (int)(taken * 100 / all)); }
         snprintf(v.text[r], sizeof v.text[r], "%.1f ms  %u MHz  %.1f GB", gpu_ms, s_cpu_mhz, (double)taken / 1073741824.0);
+        v.style[r++] = HZ_MENU_HINT;
+        played(v.text[r], sizeof v.text[r], "JOGANDO ");
         v.style[r++] = HZ_MENU_HINT;
         snprintf(v.text[r], sizeof v.text[r], "%u desenhos", s_draws);
         v.style[r++] = HZ_MENU_HINT;
@@ -195,7 +234,7 @@ static void *perf_thread(void *unused)
 
 int hz_perf_view(hz_menu_view *view)
 {
-    if (hz_menu_hud_on() != 2) return 0;
+    if (hz_menu_hud_on() == HZ_HUD_OFF) return 0;
     mutexLock(&s_lock); *view = s_view; mutexUnlock(&s_lock);
     return view->rows > 0;
 }

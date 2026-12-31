@@ -95,8 +95,9 @@ static const hz_menu_item s_items[] = {
     {"DESEMPENHO", 0, K_HEADER},
     {"Limite de fps", "PS3RECOMP_FPS_CAP", K_INT, 0, 60, 1, 5, "30", OFF_AT_MIN, "Sem limite", "0", "",
      "Sem limite mostra o fps real"},
-    {"Medidor na tela", "HZ_FPS_HUD", K_INT, 0, 2, 1, 1, "2", OFF_AT_MIN, "Desligado", "0", "", "1 = só fps  2 = núcleos, GPU, RAM, gargalo"},
-    {"Lado do medidor", "HZ_HUD_SIDE", K_CHOICE, 0, 1, 1, 1, "direita", 0, 0, 0, "direita|esquerda", "À esquerda ele cobre a barra de energia"},
+    {"Overlay", "HZ_FPS_HUD", K_CHOICE, 0, 3, 1, 1, "completo", 0, 0, 0, "desligado|simples|medio|completo",
+     "Médio: fps, tempo do quadro e de jogo"},
+    {"Lado do overlay", "HZ_HUD_SIDE", K_CHOICE, 0, 1, 1, 1, "direita", 0, 0, 0, "direita|esquerda", "À esquerda ele cobre a barra de energia"},
     {"Conferir geometria a cada", "PS3RECOMP_ENG_GEOM_SPARSE", K_INT, 0, 32, 1, 4, "8", OFF_AT_MIN, "Sempre", "0", " quadros",
      "Mais quadros = menos CPU"},
     {"Conferir texturas a cada", "PS3RECOMP_ENG_TEXHASH_EVERY", K_INT, 1, 30, 1, 5, "4", OFF_AT_MIN, "Sempre", "1", " quadros",
@@ -199,7 +200,8 @@ static void value_label(const hz_menu_item *it, double v, char *out, size_t size
 {
     if (it->kind == K_CHOICE) {
         choice_name(it->choices, (int)(v + 0.5), out, size);
-        if (!strcmp(out, "off")) snprintf(out, size, "Desligado");
+        if (!strcmp(out, "off") || !strcmp(out, "desligado")) snprintf(out, size, "Desligado");
+        else if (!strcmp(out, "medio")) { snprintf(out, size, "MÉDIO"); return; }
         for (char *c = out; *c && strcmp(out, "Desligado"); ++c) if (*c >= 'a' && *c <= 'z') *c -= 32;
         return;
     }
@@ -612,7 +614,8 @@ void hz_menu_start(void)
     if (started) return;
     started = 1;
     mutexInit(&s_view_lock);
-    { const char *e = getenv("HZ_FPS_HUD"); s_hud_on = e && *e ? atoi(e) : 2; hz_perf_start(); }
+    { const char *e = getenv("HZ_FPS_HUD"); s_hud_on = !e || !*e ? HZ_HUD_FULL : !strcmp(e, "desligado") ? HZ_HUD_OFF : !strcmp(e, "simples") ? HZ_HUD_SIMPLE : !strcmp(e, "medio") ? HZ_HUD_MEDIUM : HZ_HUD_FULL;
+      hz_perf_start(); }
     if (pthread_create(&t, NULL, menu_thread, NULL) == 0) {
         pthread_detach(t);
         savelist_register();

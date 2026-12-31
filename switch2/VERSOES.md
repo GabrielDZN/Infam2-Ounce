@@ -6,6 +6,11 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
+## 0.1.5
+- Overlay em três tamanhos: Simples (só fps), Médio (fps, tempo do quadro, pior quadro e tempo de jogo) e Completo.
+- O overlay deixa o jogo aparecer por trás.
+- Cronômetro da jogatina no Médio e no Completo. Repouso e menu HOME não contam.
+
 ## 0.1.4 (31/12/2026)
 - "Modo gráfico" no menu inicial: Desempenho (720p, 60 fps), Equilibrado (1080p, 40 fps, 120 Hz com VRR), Qualidade (1080p, 30 fps).
 - "Tela": 60 Hz ou 120 Hz com VRR.
