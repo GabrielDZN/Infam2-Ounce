@@ -41,6 +41,7 @@
 #include <hz_launcher.h>
 #include <hz_loading.h>
 #include <hz_capture.h>
+#include <hz_diary.h>
 #include <hz_quit.h>
 #include <hz_perf.h>
 #include <hz_menu.h>
@@ -1174,6 +1175,7 @@ static void core_usage_sample(void)
 #ifdef __SWITCH2__
 static void quit_finish(void)   /* hz_quit_title: what outlives the process */
 {
+    hz_diary_stop();
     hz_capture_stop();   /* a log being recorded: written now */
     hz2_dock_restore();
     hz2_clocks_restore();

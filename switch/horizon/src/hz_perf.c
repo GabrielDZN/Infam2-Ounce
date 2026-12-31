@@ -1,5 +1,6 @@
 /* The performance meter (hz_perf.h). */
 #include <hz_perf.h>
+#include <hz_diary.h>
 #include <hz_capture.h>
 #include <hz_fps_hud.h>
 #include <hz_layer.h>
@@ -33,6 +34,7 @@ void hz_perf_clocks_get(unsigned *cpu, unsigned *gpu) { *cpu = s_cpu_mhz; *gpu =
 void hz_perf_gpu_us(double us, unsigned draws)
 {
     hz_capture_gpu(us, draws);
+    hz_diary_gpu(us, draws);
     s_draws = draws;
     if (!(us > 0 && us < 1e6)) return;
     __atomic_add_fetch(&s_gpu_ns, (uint64_t)(us * 1000.0), __ATOMIC_RELAXED);
@@ -48,6 +50,7 @@ void hz_perf_frame(uint64_t ns, uint64_t guest)   /* one presenting thread */
         const uint64_t half_ms = (ns - last_ns) / (guest - last_guest) / 500000u;
         __atomic_add_fetch(&s_bin[half_ms < BINS ? half_ms : BINS - 1], (uint32_t)(guest - last_guest), __ATOMIC_RELAXED);
         hz_capture_frame(ns - last_ns, guest - last_guest);
+        hz_diary_frame(ns - last_ns, guest - last_guest);
     }
     last_ns = ns; last_guest = guest;
 }
@@ -56,11 +59,12 @@ static uint8_t bar(int pct) { return (uint8_t)(1 + (pct < 0 ? 0 : pct > 100 ? 10
 
 /* The busiest thread of each kind that can hold a frame back, in % of one core since the last call. */
 uint32_t hz_thread_cpu_snapshot(uint64_t *ticks, uint8_t *cls, uint32_t max);   /* hz_tls.c */
-static void thread_loads(int *main_, int *draw, int *record)
+void hz_perf_tasks(hz_task_times *k, int load[3])
 {
-    enum { SLOTS = 160 };
-    static uint64_t was[SLOTS], at;
-    static uint32_t known;
+    enum { SLOTS = HZ_TASK_SLOTS };
+    int *const main_ = &load[0], *const draw = &load[1], *const record = &load[2];
+    uint64_t *const was = k->was, at = k->at;
+    const uint32_t known = k->known;
     uint64_t ticks[SLOTS];
     uint8_t cls[SLOTS];
     const uint32_t n = hz_thread_cpu_snapshot(ticks, cls, SLOTS);
@@ -74,7 +78,7 @@ static void thread_loads(int *main_, int *draw, int *record)
         }
         was[i] = ticks[i];
     }
-    known = n; at = now;
+    k->known = n; k->at = now;
 }
 
 /* the share of the last window each core was not idle: the counter is readable only from the core itself */
@@ -162,7 +166,8 @@ static void *perf_thread(void *unused)
         for (int c = 0; c < 8; ++c) if (busy[c] >= 0) { sum += busy[c]; ++n; if (busy[c] > top) top = busy[c]; }
 
         int load[3];   /* the main task, the draw task, the Vulkan recorder */
-        thread_loads(&load[0], &load[1], &load[2]);
+        static hz_task_times task_times;
+        hz_perf_tasks(&task_times, load);
         static hz_limit_hold hold;
         const char *cap = getenv("PS3RECOMP_FPS_CAP");
         const int limit = dt > 3.0 ? hold.shown : hz_limit_steady(&hold, hz_limit_of(fps, cap ? atof(cap) : 0, gpu, load[0], load[1], load[2]));

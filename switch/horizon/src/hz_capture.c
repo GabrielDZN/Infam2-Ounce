@@ -2,6 +2,7 @@
  * last second, so the card does not disturb what is measured. Then it asks the main loop for the REPORT (every thread's
  * place and a 20 s sampling profile, hz_entry.c), which does slow the game a little. Text in Portuguese, ASCII. */
 #include <hz_capture.h>
+#include <hz_diary.h>
 #include <hz_build.h>
 #include <inf2_versao.h>
 #include <hz_fps_hud.h>
@@ -274,6 +275,7 @@ static void write_file(uint64_t elapsed_ns, const uint64_t *t0, const uint64_t *
     FILE *f = fopen(path, "wb");
     const int ok = f && fwrite(s_text, 1, s_len, f) == s_len;
     if (!f || fclose(f) || !ok) s_file[0] = 0;
+    hz_diary_event("log de 60 s: %s", s_file[0] ? s_file : "nao gravado");
     fprintf(stderr, "[capture] end: %s, %u frames, mean %.1f fps\n", s_file[0] ? s_file : "NOT WRITTEN", n, sum ? 100000.0 * n / (double)sum : 0.0);
 }
 

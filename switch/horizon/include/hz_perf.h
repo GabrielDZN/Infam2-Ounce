@@ -12,4 +12,7 @@ void hz_perf_clocks(unsigned cpu_mhz, unsigned gpu_mhz);
 void hz_perf_clocks_get(unsigned *cpu_mhz, unsigned *gpu_mhz);
 typedef struct { uint64_t idle[8], at[8]; } hz_core_times;   /* zeroed at first */
 void hz_perf_cores(hz_core_times *k, int busy[8]);   /* each core's load since the last call with the same k; -1 = unknown */
+enum { HZ_TASK_SLOTS = 160 };
+typedef struct { uint64_t was[HZ_TASK_SLOTS], at; uint32_t known; } hz_task_times;   /* zeroed at first */
+void hz_perf_tasks(hz_task_times *k, int load[3]);   /* the busiest main, draw and Vulkan thread, in % of a core since the last call with the same k */
 int  hz_perf_view(hz_menu_view *view);       /* 1 = draw it */

@@ -14,6 +14,7 @@
 #include <inf2_versao.h>
 #include <hz_menu.h>
 #include <hz_capture.h>
+#include <hz_diary.h>
 #include <hz_fps_hud.h>
 #include <hz_perf.h>
 #include <hz_quit.h>
@@ -221,6 +222,7 @@ static void apply_item(int i)
     const int live = ps3_setting_applier(it->key) ? ps3_setting_apply(it->key, v) : (setenv(it->key, v, 1), 0);
     hz_perf_reset();
     hz_capture_event("%s=%s", it->key, v);
+    hz_diary_event("ajuste %s=%s", it->key, v);
     fprintf(stderr, "[menu] %s=%s (%s)\n", it->key, v, live ? "applied now" : "set");
 }
 
@@ -620,6 +622,7 @@ void hz_menu_start(void)
         pthread_detach(t);
         savelist_register();
         hz_capture_init();
+        hz_diary_start();
         fprintf(stderr, "[menu] graphics menu ready: press PLUS and MINUS together, or L+R+ZL+ZR\n");
     } else {
         fprintf(stderr, "[menu] could not start the menu thread\n");
