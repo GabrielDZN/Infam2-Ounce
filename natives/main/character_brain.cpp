@@ -239,7 +239,11 @@ void behaviourUpdate(ppu_context* c, Addr b)
 
 bool character_behaviour(ppu_context* c)
 {
+    #ifdef __SWITCH__
+    if (!mainThread(c) || !people_clock_on()) return false;
+#else
     if (!mainThread(c) || !wc_on()) return false;
+#endif
     const Addr b = argInt(c, 3), n = load32(b + 0x30);
     if (!n) return false;                                        /* no entity: not on the clock */
     if (load8(n + 0x375)) return true;                           /* switched off: the game's does nothing either */

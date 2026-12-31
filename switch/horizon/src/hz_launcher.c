@@ -50,7 +50,7 @@ static const choice c_rumble[] = {{"Desligada", "0"}, {"Fraca", "50"}, {"Normal"
 static const choice c_opt[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}};
 static const choice c_main[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (padrão)", "2"}};
 static const choice c_draws[] = {{"1 núcleo (como antes)", "0"}, {"2 núcleos (padrão)", "1"}};
-static const choice c_lists[] = {{"Refazer (como antes)", "0"}, {"Aproveitar (padrão)", "1"}};
+static const choice c_jobs[] = {{"3 núcleos (como antes)", "3"}, {"4 núcleos (padrão)", "4"}, {"5 núcleos (teste)", "5"}};
 static const choice c_trim[] = {{"Desligado", "0"}, {"Ligado", "1"}};
 static const choice c_peds[] = {{"100%", NULL}, {"75%", "0.75"}, {"50%", "0.5"}, {"25%", "0.25"}};
 static const choice c_cars[] = {{"100%", NULL}, {"50%", "0.5"}, {"Sem carros", "0"}};
@@ -77,7 +77,7 @@ static const item s_items[] = {
     {"Otimizações da 286", "HZ_OPT", C(c_opt), 1, "Comece por Seguras. Se mudar, feche e abra o jogo de novo"},
     {"Funções refeitas (v0.7)", "HZ_MAIN", C(c_main), 2, "Alivia a tarefa principal"},
     {"Tarefa dos desenhos", "HZ_DRAW_THREADS", C(c_draws), 1, "Passa parte do preparo da imagem para um núcleo mais livre"},
-    {"Listas de desenho", "HZ_READY_LISTS", C(c_lists), 1, "Aproveita os desenhos que os outros núcleos já deixaram prontos"},
+    {"Tarefas auxiliares", "HZ_JOB_THREADS", C(c_jobs), 1, "Mais núcleos ajudando: a tarefa principal espera menos"},
     {"Corte de triângulos", "PS3RECOMP_MESH_TRIM", C(c_trim), 0, "Ligado quebra o rosto do Cole ao longe"},
     {"Pedestres", "HZ_PED_DENSITY", C(c_peds), 0, "Menos gente na rua, mais fps"},
     {"Trânsito", "HZ_TRAFFIC", C(c_cars), 0, "Menos carros, mais fps"},
@@ -159,6 +159,11 @@ void hz_launcher_early(void)
      * (rsx_job204_handoff.c), and with them the grouped sun shadows (PS3_SHADOW_LIST, level 2 of HZ_OPT). */
     setenv("HZ_READY_LISTS", "1", 0);
     setenv("PS3_RSX_JOB204_UNBOUND", atoi(getenv("HZ_READY_LISTS")) ? "1" : "0", 1);
+    /* HZ_JOB_THREADS: the job runner's threads (wws_runner.c, level 2 of HZ_OPT). 3 was made for the Switch 1's three cores; in
+     * the 0.1.2 profiles all three were busy together in 65% of the samples with about one of the six cores idle. */
+    setenv("HZ_JOB_THREADS", "4", 0);
+    const int jobs = atoi(getenv("HZ_JOB_THREADS"));
+    if (jobs >= 3 && jobs <= 5) setenv("PS3_WWS_NATIVE_THREADS", (char[2]){(char)('0' + jobs), 0}, 1);
     setenv("HZ_PROFILE_CHAINS", "1", 0);   /* the 60 s log's profile says which part of the game called what */
 }
 

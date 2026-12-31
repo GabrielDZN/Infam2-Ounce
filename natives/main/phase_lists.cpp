@@ -3,11 +3,18 @@
 #include "trail.h"
 #include "entity_tick.h"
 #include "../../engine/libs/game/inf2_tick.h"
+#ifdef __SWITCH__
+#include "characters_s4a.h"
+#include "switch/people_clock.h"
+#endif
 
 namespace game {
 
 enum { kRunPhase = 8 };                                          /* a member's method */
 static const uint32_t kFadesCode = 0x000323C8;
+#ifdef __SWITCH__
+static const uint32_t kBehaviourThunk = 0x006A8EB0;
+#endif
 
 /* a list of members: first, count; a member's +4 is its place. A member that leaves puts 0 in its place. */
 struct PhaseList {
@@ -46,8 +53,16 @@ static void runPhase(ppu_context* c, Addr state, uint32_t phase, PhaseList list,
                 if (method(next, kRunPhase).code == kFadesCode) { prefetch(next + 0x600); prefetch(next + 0x780); }
             }
         store32(state + 4, load32(m + 4));                       /* the place of the one at work */
+        const Method work = method(m, kRunPhase);
+#ifdef __SWITCH__
+        /* a character's behaviour: the thunk 0x6A8EB0 (r3 - 0x1C, then 0x314E04), whose entry has no slot in this lift */
+        if (work.code == kBehaviourThunk && people_clock_on()) {
+            c->gpr[3] = m - 0x1C;
+            if (character_behaviour(c)) continue;
+        }
+#endif
         c->gpr[3] = m;
-        call(c, method(m, kRunPhase), returnAddress);
+        call(c, work, returnAddress);
     }
 }
 static void runPart(ppu_context* c, uint32_t code, Addr object, uint32_t returnAddress)

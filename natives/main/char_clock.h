@@ -14,6 +14,10 @@
 #include "game_memory.h"
 #include "../../engine/libs/game/inf2_worldclock.h"
 
+#ifdef __SWITCH__
+#include "switch/people_clock.h"         /* a clock for the characters' thinking alone: the engine has no world clock */
+#endif
+
 namespace game {
 
 enum { kEventWords = 13 };

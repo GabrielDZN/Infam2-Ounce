@@ -6,6 +6,13 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
+## 0.1.3 (31/12/2026)
+- "Tarefas auxiliares" no menu inicial: 4 núcleos ajudando (antes 3, número herdado do Switch 1). Também tem 3 e 5.
+- "Pessoas distantes" no menu do jogo: quem está longe e calmo pensa menos vezes.
+- "Manter perto do Cole" no menu do jogo: o corte de objetos pequenos não vale nos primeiros metros (menos pop-in).
+- O medidor passou para a direita, fora da barra de energia ("Lado do medidor").
+- "Listas de desenho" saiu do menu: fica sempre em Aproveitar.
+
 ## 0.1.2 (31/12/2026)
 - A tarefa dos desenhos aproveita as listas que os outros núcleos já deixam prontas (antes eram refeitas do zero), e com elas
   o agrupamento das sombras volta a funcionar. "Listas de desenho" no menu inicial liga e desliga.

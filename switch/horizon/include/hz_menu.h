@@ -9,7 +9,7 @@
 #define HZ_ENV_FILE "sdmc:/switch/infamous2-port/env-286.txt"   /* this build's own settings; copied from env.txt at first */
 
 enum { HZ_MENU_COLS = 46, HZ_MENU_ROWS = 30 };
-enum { HZ_MENU_CENTER, HZ_MENU_BOTTOM, HZ_MENU_TOP_LEFT };
+enum { HZ_MENU_CENTER, HZ_MENU_BOTTOM, HZ_MENU_TOP_LEFT, HZ_MENU_TOP_RIGHT };
 enum { HZ_MENU_NORMAL, HZ_MENU_HEADER, HZ_MENU_SELECTED, HZ_MENU_EDITING, HZ_MENU_TITLE, HZ_MENU_HINT,
        HZ_MENU_ALARM, HZ_MENU_CALM };   /* a filled red line and a filled blue one: the meter's verdict */
 
@@ -32,5 +32,5 @@ int hz_menu_copy(hz_menu_view *view);
 void hz_menu_latin(char *out, size_t size, const char *utf8);
 /* Nonzero while the menu is on screen: frame generation holds off. */
 int hz_menu_visible(void);
-/* The upper-left counter (HZ_FPS_HUD): 0 = none, 1 = the FPS text, 2 = the performance meter (hz_perf.h). */
+/* The counter in an upper corner (HZ_FPS_HUD; the meter's side: HZ_HUD_SIDE): 0 = none, 1 = the FPS text, 2 = the performance meter (hz_perf.h). */
 int hz_menu_hud_on(void);

@@ -325,7 +325,7 @@ static void vk_menu_panel(VkCommandBuffer cmd, VkExtent2D ext, const hz_menu_vie
 {
     enum { CELL = 12, SIDE = 8 };
     const u32 scale = ext.height >= 1000 ? 3u : 2u, sw = ext.width * 2 / scale, sh = ext.height * 2 / scale;
-    const int meter = m->place == HZ_MENU_TOP_LEFT;
+    const int meter = m->place == HZ_MENU_TOP_LEFT || m->place == HZ_MENU_TOP_RIGHT;
     const u32 cols = m->cols > 0 && m->cols < HZ_MENU_COLS ? (u32)m->cols : (u32)HZ_MENU_COLS;
     const u32 width = cols * CELL + 2 * SIDE;
     u32 row_h[HZ_MENU_ROWS], height = 0, list_y = 0, list_h = 0;
@@ -338,7 +338,7 @@ static void vk_menu_panel(VkCommandBuffer cmd, VkExtent2D ext, const hz_menu_vie
         height += row_h[r];
     }
     if (rows < 1 || width > sw || height + 20 > sh) return;
-    const u32 x0 = meter ? 0u : (sw - width) / 2u;
+    const u32 x0 = m->place == HZ_MENU_TOP_RIGHT ? sw - width : meter ? 0u : (sw - width) / 2u;
     u32 y = meter ? 0u : m->place == HZ_MENU_BOTTOM ? sh - height - 20u : (sh - height) / 2u;
     const u32 y0 = y;
     pvkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, fps_hud.menu_pipeline);

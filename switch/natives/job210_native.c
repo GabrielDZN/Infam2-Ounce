@@ -582,6 +582,21 @@ static __attribute__((noinline)) void shadow_print_stats(void)   /* totals since
             s_shadow_jobs, s_shadow_items, s_shadow_ratio_culled, s_shadow_culled, v ? views : " none");
 }
 
+/* HZ_CULL_NEAR: the squared distance the ratio test goes by, as if the box were that much nearer (0 = off: as it is). A call without a
+ * branch of its own in the culls, so they keep their control flow and with it the PGO profile. */
+extern uint32_t hz_cull_near_bits __attribute__((weak));
+static __attribute__((noinline)) F4 near_dist(F4 dist)
+{
+    float near, d2;
+    if (!&hz_cull_near_bits) return dist;
+    const uint32_t b = __atomic_load_n(&hz_cull_near_bits, __ATOMIC_RELAXED), bd = FLANE(dist, 0);
+    if (!b) return dist;
+    memcpy(&near, &b, 4); memcpy(&d2, &bd, 4);
+    if (!(d2 < 1e14f)) return dist;
+    const float d = __builtin_sqrtf(d2) - near, r = d > 0.0f ? d * d : 0.0f;
+    uint32_t br; memcpy(&br, &r, 4);
+    return F4W(br, br, br, br);
+}
 /* 0x4030: height clip, size and distance thresholds, then the BSP */
 static int cull(J* j, F4 mn, F4 mx, const X4* X)
 {
@@ -598,7 +613,7 @@ static int cull(J* j, F4 mn, F4 mx, const X4* X)
     if (GT0(FSPL(j->h70, 2), F4W(0, 0, 0, 0))) {               /* hdr+0x78: distance^2 / size^2 ratio */
         F4 d = FMS_(FADD(wmn, wmx), F4W(FH, FH, FH, FH), j->cam);
         d = FSET(d, 2, FLANE(FMUL(FSPL(d, 2), FSPL(j->h70, 0)), 0));   /* height scaled by hdr+0x70 */
-        const F4 dist = HSUM3(FMUL(d, d));
+        const F4 dist = near_dist(HSUM3(FMUL(d, d)));
         shadow_count_ratio_test(j, dist, s);
         if (GT0(FMUL(FSPL(dist, 0), FSPL(j->h70, 2)), FSPL(s, 0))) return 0;
     }
@@ -1251,7 +1266,7 @@ static int cull_f(J* j, F4 mn, F4 mx, const X4* X)
     if (GT0(FSPL(j->h70, 2), F4W(0, 0, 0, 0))) {
         F4 d = FMS_(FADD(wmn, wmx), F4W(FH, FH, FH, FH), j->cam);
         d = FSET(d, 2, FLANE(FMUL(FSPL(d, 2), FSPL(j->h70, 0)), 0));
-        const F4 dist = HSUM3(FMUL(d, d));
+        const F4 dist = near_dist(HSUM3(FMUL(d, d)));
         shadow_count_ratio_test(j, dist, s);
         if (GT0(FMUL(FSPL(dist, 0), FSPL(j->h70, 2)), FSPL(s, 0))) return 0;
     }

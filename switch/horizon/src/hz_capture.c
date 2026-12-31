@@ -238,7 +238,7 @@ static void write_file(uint64_t elapsed_ns, const uint64_t *t0, const uint64_t *
     for (uint32_t i = 0; i < ev; ++i) put("  %s\n", s_events[i]);
 
     put("\n== AJUSTES PRINCIPAIS\n");
-    static const char *const main_keys[] = {"HZ_OPT", "HZ_MAIN", "HZ_DRAW_THREADS", "HZ_READY_LISTS", "HZ_DETAIL_CULL", "HZ_SHADOW_SIZE_CULL", "PS3RECOMP_FPS_CAP", "PS3RECOMP_RENDER_SCALE", "HZ_OUTPUT", "PS3RECOMP_AA", "PS3RECOMP_SHARPEN", "PS3RECOMP_ANISO",
+    static const char *const main_keys[] = {"HZ_OPT", "HZ_MAIN", "HZ_DRAW_THREADS", "HZ_READY_LISTS", "HZ_JOB_THREADS", "HZ_FAR_PEOPLE", "HZ_DETAIL_CULL", "HZ_CULL_NEAR", "HZ_SHADOW_SIZE_CULL", "PS3RECOMP_FPS_CAP", "PS3RECOMP_RENDER_SCALE", "HZ_OUTPUT", "PS3RECOMP_AA", "PS3RECOMP_SHARPEN", "PS3RECOMP_ANISO",
         "HZ_DETAIL_SHADOWS", "PS3RECOMP_SOFT_SHADOWS", "PS3RECOMP_SSAO", "HZ_DETAIL_STEP", "HZ_DETAIL_LOD", "HZ_DETAIL_AUTO", "HZ_PED_DENSITY",
         "HZ_TRAFFIC", "PS3RECOMP_ENG_TEXCACHE", "PS3RECOMP_MESH_TRIM", "PS3RECOMP_ENG_GEOM_SPARSE", "PS3RECOMP_ENG_TEXHASH_EVERY", "HZ2_CPU_MHZ", "HZ_FPS_HUD"};
     for (unsigned i = 0; i < sizeof main_keys / sizeof main_keys[0]; ++i) put("  %s=%s\n", main_keys[i], env_or(main_keys[i], "(padrao)"));

@@ -318,6 +318,9 @@ static double hz_detail_setting(const char *name, const char *old_name, double l
 /* HZ_SHADOW_SIZE_CULL as the natives want it (threshold^2 as float bits, 0 = off), read again about once a second. The two
  * compare modes keep the job's own ratio. */
 uint32_t hz_shadow_cull_bits;
+/* HZ_CULL_NEAR=<0..100> (metres, default 15, 0 = off): with one of our size culls on, the size test of the natives counts an object
+ * as this much nearer than it is, so nothing pops up close by and what is far still goes. Centimetres as float bits for the natives. */
+uint32_t hz_cull_near_bits;
 static void hz_shadow_cull_update(void)
 {
     const double t = hz_env_double("HZ_SHADOW_SIZE_CULL", 0);
@@ -328,6 +331,24 @@ static void hz_shadow_cull_update(void)
     }
     if (__atomic_exchange_n(&hz_shadow_cull_bits, bits, __ATOMIC_RELAXED) != bits)
         fprintf(stderr, "[hz] shadow views drop objects under %.3f of their distance (HZ_SHADOW_SIZE_CULL; 0 = none)\n", bits ? t : 0.0);
+    const double m = hz_env_double("HZ_CULL_NEAR", 15);
+    uint32_t near_bits = 0;
+    if (m > 0 && m <= 100 && (bits || hz_detail_setting("HZ_DETAIL_CULL", "HZ_SIZE_CULL", 0.001, 0.2) > 0) &&
+        hz_env_double("PS3RECOMP_NATIVE_BC11", 0) != 2 && hz_env_double("PS3RECOMP_NATIVE_J207", 0) != 2) {
+        const float cm = (float)(m * 100.0);
+        memcpy(&near_bits, &cm, sizeof near_bits);
+    }
+    if (__atomic_exchange_n(&hz_cull_near_bits, near_bits, __ATOMIC_RELAXED) != near_bits)
+        fprintf(stderr, "[hz] size culls count an object %.0f m nearer than it is (HZ_CULL_NEAR)\n", near_bits ? m : 0.0);
+}
+/* HZ_FAR_PEOPLE=sempre|leve|forte (default leve): how seldom a calm character far away thinks (natives/main/switch/people_clock.cpp) */
+int hz_far_people;
+static void hz_far_people_update(void)
+{
+    const char *e = getenv("HZ_FAR_PEOPLE");
+    const int level = !e || !*e ? 1 : !strcmp(e, "sempre") || !strcmp(e, "0") ? 0 : !strcmp(e, "forte") || !strcmp(e, "2") ? 2 : 1;
+    if (__atomic_exchange_n(&hz_far_people, level, __ATOMIC_RELAXED) != level)
+        fprintf(stderr, "[hz] far calm people think less often: %s (HZ_FAR_PEOPLE)\n", level == 2 ? "much" : level ? "yes" : "no");
 }
 static void hz_detail_patch(void)
 {
@@ -348,6 +369,7 @@ static void hz_detail_patch(void)
     }
     if (checks++ % 20 == 0) {
         hz_shadow_cull_update();
+        hz_far_people_update();
         const unsigned halves = hz_detail_half_steps(getenv("HZ_DETAIL_STEP"));
         const int base = (int)(halves / 2);
         /* HZ_DETAIL_AUTO: pictures a second since the last check */
