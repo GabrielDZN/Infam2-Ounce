@@ -142,6 +142,9 @@ static const char *limit_of(const second *s, double cap)
     return s->gpu_pct > 0 ? "CPU" : "?";
 }
 
+extern unsigned hz_battery_milli;   /* hz_tls.c */
+unsigned hz_window_hz(void);        /* hz_window.c */
+static unsigned s_battery;          /* the charge when the capture began */
 static void write_file(uint64_t elapsed_ns, const uint64_t *t0, const uint64_t *t1, const uint8_t *cls, uint32_t threads)
 {
     static uint16_t order[FRAMES];
@@ -166,10 +169,24 @@ static void write_file(uint64_t elapsed_ns, const uint64_t *t0, const uint64_t *
         hz2_dock_get(&d);
         if (d.state == HZ2_DOCK_OFF) put("modo D: desligado\n");
         else put("modo D: %s | GPU %u MHz | CPU pedida %u MHz, medida %u MHz | %u C | %s\n", d.state == HZ2_DOCK_ON ? "ligado" : d.state == HZ2_DOCK_REFUSED ? "recusado" : "pedido",
-                 d.gpu_mhz, d.cpu_set_mhz, d.cpu_mhz, d.celsius, d.charging < 0 ? "carregador desconhecido" : d.charging ? "no carregador" : "na bateria");
+                 d.gpu_mhz, d.cpu_set_mhz, d.cpu_mhz, d.celsius, d.charging < 0 ? "bateria ainda nao medida" : d.charging ? "bateria segurando" : "na bateria");
     }
 #endif
-    put("tela: %s\n\n", env_or("HZ_OUTPUT", "720"));
+    {
+        const unsigned from = s_battery, to = __atomic_load_n(&hz_battery_milli, __ATOMIC_RELAXED);
+        if (from && to) {
+            put("bateria: %.2f%% no comeco, %.2f%% no fim", from / 1000.0, to / 1000.0);
+            if (from > to && wall > 20) {
+                const double per_hour = (from - to) / 1000.0 / wall * 3600.0, hours = 100.0 / per_hour;
+                put(" | gasta %.0f%% por hora | cheia duraria %d h %02d min", per_hour, (int)hours, (int)((hours - (int)hours) * 60));
+            }
+            put("\n");
+        }
+        const unsigned hz = hz_window_hz();
+        put("tela: %s", env_or("HZ_OUTPUT", "720"));
+        if (hz) put(" | %u Hz", hz);
+        put("\n\n");
+    }
 
     uint64_t sum = 0;
     for (uint32_t i = 0; i < n; ++i) { order[i] = (uint16_t)i; sum += s_ms100[i]; }
@@ -238,7 +255,7 @@ static void write_file(uint64_t elapsed_ns, const uint64_t *t0, const uint64_t *
     for (uint32_t i = 0; i < ev; ++i) put("  %s\n", s_events[i]);
 
     put("\n== AJUSTES PRINCIPAIS\n");
-    static const char *const main_keys[] = {"HZ_OPT", "HZ_MAIN", "HZ_DRAW_THREADS", "HZ_READY_LISTS", "HZ_JOB_THREADS", "HZ_FAR_PEOPLE", "HZ_DETAIL_CULL", "HZ_CULL_NEAR", "HZ_SHADOW_SIZE_CULL", "PS3RECOMP_FPS_CAP", "PS3RECOMP_RENDER_SCALE", "HZ_OUTPUT", "PS3RECOMP_AA", "PS3RECOMP_SHARPEN", "PS3RECOMP_ANISO",
+    static const char *const main_keys[] = {"HZ_MODE", "HZ_SCREEN_HZ", "HZ_DOCK_AUTO", "HZ_OPT", "HZ_MAIN", "HZ_DRAW_THREADS", "HZ_READY_LISTS", "HZ_JOB_THREADS", "HZ_FAR_PEOPLE", "HZ_DETAIL_CULL", "HZ_CULL_NEAR", "HZ_SHADOW_SIZE_CULL", "PS3RECOMP_FPS_CAP", "PS3RECOMP_RENDER_SCALE", "HZ_OUTPUT", "PS3RECOMP_AA", "PS3RECOMP_SHARPEN", "PS3RECOMP_ANISO",
         "HZ_DETAIL_SHADOWS", "PS3RECOMP_SOFT_SHADOWS", "PS3RECOMP_SSAO", "HZ_DETAIL_STEP", "HZ_DETAIL_LOD", "HZ_DETAIL_AUTO", "HZ_PED_DENSITY",
         "HZ_TRAFFIC", "PS3RECOMP_ENG_TEXCACHE", "PS3RECOMP_MESH_TRIM", "PS3RECOMP_ENG_GEOM_SPARSE", "PS3RECOMP_ENG_TEXHASH_EVERY", "HZ2_CPU_MHZ", "HZ_FPS_HUD"};
     for (unsigned i = 0; i < sizeof main_keys / sizeof main_keys[0]; ++i) put("  %s=%s\n", main_keys[i], env_or(main_keys[i], "(padrao)"));
@@ -271,6 +288,7 @@ static void record(void)
     hz_perf_cores(&cores, busy);
     hz_thread_cpu_snapshot(t0, cls, SLOTS);
     s_begin_ns = now_ns();
+    s_battery = __atomic_load_n(&hz_battery_milli, __ATOMIC_RELAXED);
     fprintf(stderr, "[capture] begin (%s): %d s\n", s_how, SECONDS);
     to(RECORDING);
     uint64_t was = s_begin_ns, gn = 0, gf = 0, dr = 0, frames = hz_guest_frame_count();

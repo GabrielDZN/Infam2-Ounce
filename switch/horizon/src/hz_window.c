@@ -32,6 +32,26 @@ static int screen_big(void)
 }
 #define HZ_SCREEN_W (screen_big() ? 1920 : 1280)
 #define HZ_SCREEN_H (screen_big() ? 1080 : 720)
+/* HZ_SCREEN_HZ=120: asks the system for 120 Hz with a variable rate, so 40 fps is three beats of the screen each and a late picture
+ * shows at once. The pace itself is the renderer's own (PS3RECOMP_FPS_CAP). Otherwise as before: 60 Hz beats. */
+Result nwindowSetFrameRates(NWindow *nw, u32 fps_at_120hz, u32 fps_at_60hz, bool vrr) __attribute__((weak));
+Result nwindowGetPresentInterval(NWindow *nw, u16 *numerator, u16 *denominator) __attribute__((weak));
+static int s_fast_screen;
+static void ask_screen_rate(void)
+{
+    const char *e = getenv("HZ_SCREEN_HZ");
+    if (!e || atoi(e) != 120) return;
+    if (!nwindowSetFrameRates) { fprintf(stderr, "[hz] screen: this library cannot ask for 120 Hz\n"); return; }
+    const Result rc = nwindowSetFrameRates(nwindowGetDefault(), 120, 0, true);
+    s_fast_screen = R_SUCCEEDED(rc);
+    fprintf(stderr, "[hz] screen: asked for 120 Hz with a variable rate (result 0x%x)\n", (unsigned)rc);
+}
+unsigned hz_window_hz(void)   /* what the screen runs at now; 0 = not asked, so not known */
+{
+    u16 n = 0, d = 0;
+    if (!s_fast_screen || !nwindowGetPresentInterval || R_FAILED(nwindowGetPresentInterval(nwindowGetDefault(), &n, &d)) || n != 1) return 0;
+    return d;
+}
 enum { HZ_SDL_INIT_VIDEO = 0x00000020u };
 enum { HZ_SDL_WINDOW_SHOWN = 0x00000004u, HZ_SDL_WINDOW_INPUT_FOCUS = 0x00000200u, HZ_SDL_WINDOW_VULKAN = 0x10000000u };
 typedef struct { uint32_t format; int w, h, refresh_rate; void *driverdata; } hz_display_mode;   /* SDL_DisplayMode */
@@ -61,6 +81,7 @@ void *__wrap_SDL_CreateWindow(const char *title, int x, int y, int w, int h, uin
     (void)title; (void)x; (void)y; (void)w; (void)h; (void)flags;
     hz_screen_handover(1);   /* the text console lets go of the screen */
     nwindowSetDimensions(nwindowGetDefault(), HZ_SCREEN_W, HZ_SCREEN_H);
+    ask_screen_rate();
     fprintf(stderr, "[hz] window: the Switch screen, %dx%d; the text console has let go of it\n", HZ_SCREEN_W, HZ_SCREEN_H);
     return &s_window_token;
 }

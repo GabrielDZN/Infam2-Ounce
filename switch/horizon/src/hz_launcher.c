@@ -62,11 +62,38 @@ static const choice c_aa[] = {{"Desligada", "off"}, {"FXAA", "fxaa"}, {"SMAA", "
 static const choice c_sharp[] = {{"Desligada", "0"}, {"Leve", "0.30"}, {"Forte", "0.60"}};
 static const choice c_tex[] = {{"2048", "2048"}, {"4096 (padrão)", "4096"}};
 static const choice c_hud[] = {{"Desligado", "0"}, {"Só fps", "1"}, {"Completo", "2"}};
+static const choice c_mode[] = {{"Livre (seus ajustes)", "livre"}, {"Desempenho", "desempenho"}, {"Equilibrado", "equilibrado"}, {"Qualidade", "qualidade"}};
+static const choice c_dock[] = {{"Só com L+R (padrão)", "0"}, {"Ligar sozinho", "1"}};
+static const choice c_hz[] = {{"60 Hz (padrão)", "60"}, {"120 Hz com VRR (teste)", "120"}};
 #define C(x) x, (int)(sizeof x / sizeof x[0])
+
+/* What "Modo gráfico" writes, one column for each mode in c_mode's order after "Livre". Choosing a mode changes the rows below that
+ * have one of these keys; changing one of those by hand, here or in the game, makes it "Livre" again. */
+enum { MODES = 3 };
+static const struct { const char *key, *value[MODES]; } s_modes[] = {
+    {"PS3RECOMP_FPS_CAP",      {"60",   "40",   "30"}},
+    {"PS3RECOMP_RENDER_SCALE", {"1.0",  "1.5",  "1.5"}},
+    {"HZ_OUTPUT",              {"720",  "1080", "1080"}},
+    {"HZ_SCREEN_HZ",           {"60",   "120",  "60"}},
+    {"HZ_DOCK_AUTO",           {"1",    "1",    "1"}},
+    {"PS3RECOMP_AA",           {"fxaa", "fxaa", "smaa"}},
+    {"PS3RECOMP_SHARPEN",      {"0.30", "0.30", "0.30"}},
+    {"PS3RECOMP_SOFT_SHADOWS", {"0",    "0",    "1"}},
+    {"HZ_DETAIL_STEP",         {"0",    "0",    "0"}},
+    {"HZ_DETAIL_SHADOWS",      {"-1",   "-1",   "-1"}},
+    {"HZ_DETAIL_LOD",          {"0.95", "0.95", "-1"}},
+    {"HZ_DETAIL_CULL",         {"0.10", "0.10", "0.04"}},
+    {"HZ_CULL_NEAR",           {"15",   "15",   "30"}},
+    {"HZ_SHADOW_SIZE_CULL",    {"0.10", "0.10", "0"}},
+    {"HZ_DETAIL_AUTO",         {"1",    "1",    "1"}},
+};
+enum { MODE_KEYS = sizeof s_modes / sizeof s_modes[0] };
 
 /* To take an option away, delete its line. At most HZ_UI_TABS sections, each with a title line and an icon in hz_ui.c. */
 static const item s_items[] = {
     {"JOGO", NULL, NULL, 0, 0, NULL},
+    {"Modo gráfico", "HZ_MODE", C(c_mode), 0, "Escolha um modo, ou deixe em Livre e ajuste tudo do seu jeito"},
+    {"Modo D", "HZ_DOCK_AUTO", C(c_dock), 0, "A placa de vídeo no ritmo do dock. Mais fps e mais gasto de bateria"},
     {"Dublagem", "PS3_VOICE_LANG", C(c_voice), 0, "O idioma das vozes e das cutscenes"},
     {"Legendas e menus", "PS3_TEXT_LANG", C(c_voice), 0, "Pode ser diferente da dublagem"},
     {"Limite de fps", "PS3RECOMP_FPS_CAP", C(c_cap), 0, "30 é o ritmo original; sem limite serve para medir"},
@@ -86,6 +113,7 @@ static const item s_items[] = {
     {"Sombras do sol", "HZ_DETAIL_SHADOWS", C(c_shadow), 0, "Completas: a luz no rosto do Cole pode melhorar, mas custa fps"},
     {"Resolução interna", "PS3RECOMP_RENDER_SCALE", C(c_scale), 1, "Menor = mais fps e menos nitidez. Acima de 720p ainda é teste"},
     {"Saída na tela", "HZ_OUTPUT", C(c_output), 0, "Em 1080p, o FSR amplia a resolução interna. Pesa na placa de vídeo"},
+    {"Tela", "HZ_SCREEN_HZ", C(c_hz), 0, "Com 120 Hz, 40 fps ficam lisos. No dock, depende da sua TV"},
     {"Suavização", "PS3RECOMP_AA", C(c_aa), 1, "SMAA é melhor e um pouco mais pesada"},
     {"Nitidez", "PS3RECOMP_SHARPEN", C(c_sharp), 0, "Realça os contornos"},
     {"Texturas na memória", "PS3RECOMP_ENG_TEXCACHE", C(c_tex), 1, "Mais RAM em uso, menos recarga de texturas"},
@@ -189,6 +217,11 @@ static int same(const char *a, const char *b)
     const double x = strtod(a, &ea), y = strtod(b, &eb);
     return ea != a && eb != b && !*ea && !*eb && x == y;
 }
+static int row_of(const char *key)
+{
+    for (int i = 0; i < N; ++i) if (s_items[i].key && !strcmp(s_items[i].key, key)) return i;
+    return -1;
+}
 static void load(void)
 {
     const int first = s_first_start > 0;   /* the triangle cut goes to its new default */
@@ -202,10 +235,27 @@ static void load(void)
         for (int c = 0; c < it->count; ++c)
             if (it->choices[c].value && same(it->choices[c].value, v)) { s_pick[i] = c; break; }
     }
+    const int m = row_of("HZ_MODE");
+    for (int k = 0; k < MODE_KEYS && s_pick[m] > 0; ++k) {   /* something was changed since, in the game's own menu */
+        const char *v = getenv(s_modes[k].key);
+        if (!v || !same(s_modes[k].value[s_pick[m] - 1], v)) s_pick[m] = 0;
+    }
+    if (s_pick[m] < 0) s_pick[m] = 0;
+}
+static void changed(int row)   /* a row was changed by hand: the mode's rows follow the mode, and the mode follows them */
+{
+    const int m = row_of("HZ_MODE");
+    for (int k = 0; k < MODE_KEYS; ++k) {
+        const int i = row_of(s_modes[k].key);
+        if (row != m) { if (i == row) s_pick[m] = 0; continue; }
+        if (i < 0 || s_pick[m] < 1) continue;
+        for (int c = 0; c < s_items[i].count; ++c)
+            if (s_items[i].choices[c].value && same(s_items[i].choices[c].value, s_modes[k].value[s_pick[m] - 1])) s_pick[i] = c;
+    }
 }
 static int store(void)
 {
-    hz_pair p[N];
+    hz_pair p[N + MODE_KEYS];
     int n = 0;
     for (int i = 0; i < N; ++i) {
         const item *it = &s_items[i];
@@ -214,10 +264,22 @@ static int store(void)
         if (v) setenv(it->key, v, 1); else unsetenv(it->key);
         p[n++] = (hz_pair){it->key, v};
     }
+    const int mode = s_pick[row_of("HZ_MODE")];
+    for (int k = 0; k < MODE_KEYS && mode > 0; ++k) {   /* what only the game's own menu shows */
+        if (row_of(s_modes[k].key) >= 0) continue;
+        p[n++] = (hz_pair){s_modes[k].key, s_modes[k].value[mode - 1]};
+        setenv(s_modes[k].key, s_modes[k].value[mode - 1], 1);
+    }
     hz_launcher_early();   /* the level just chosen, for this run too */
     return hz_launcher_env_write(ENV_FILE, p, n);
 }
 static const char *value_of(int i) { return s_pick[i] < 0 ? s_other[i] : s_items[i].choices[s_pick[i]].label; }
+static const char *hint_of(int i)
+{
+    static const char *const modes[MODES] = {"720p, até 60 fps. O mais leve", "1080p, 40 fps, com a tela em 120 Hz e VRR",
+        "1080p, 30 fps, com mais detalhes ao longe e sombras suaves"};
+    return i == row_of("HZ_MODE") && s_pick[i] > 0 ? modes[s_pick[i] - 1] : s_items[i].hint;
+}
 static void draw_text(int sel, int left, const char *note)
 {
     char label[64], value[64], hint[128];   /* the console's letters have no accents */
@@ -232,7 +294,7 @@ static void draw_text(int sel, int left, const char *note)
     out("\x1b[K\n%s   %s INICIAR O JOGO\x1b[0m\x1b[K\n", sel == ROW_START ? "\x1b[7m" : "", sel == ROW_START ? ">" : " ");
     out("%s   %s Restaurar o padrao\x1b[0m\x1b[K\n", sel == ROW_RESET ? "\x1b[7m" : "", sel == ROW_RESET ? ">" : " ");
     out("%s   %s Sair para o hbmenu\x1b[0m\x1b[K\n\x1b[K\n", sel == ROW_QUIT ? "\x1b[7m" : "", sel == ROW_QUIT ? ">" : " ");
-    hz_ui_plain(hint, sizeof hint, note ? note : sel < N && s_items[sel].hint ? s_items[sel].hint : "");
+    hz_ui_plain(hint, sizeof hint, note ? note : sel < N && hint_of(sel) ? hint_of(sel) : "");
     out("   %s\x1b[K\n\x1b[K\n", hint);
     out("   Cima/Baixo: escolher   Esquerda/Direita: mudar   L/R: abas   A: confirmar   +: iniciar\x1b[K\n");
     if (left > 0) out("   O jogo comeca sozinho em %d s. Aperte qualquer botao para ficar aqui.\x1b[K\n", left);
@@ -290,7 +352,7 @@ static int draw_picture(int sel, int left, float left_part, const char *note, un
     uint32_t stride, *pixels = hz_console_pixels(&stride);
     if (!pixels) return 0;
     hz_ui_view v = {.version = INF2_VERSAO, .row = -1, .action = sel >= N ? sel - N : HZ_UI_NONE, .left = left, .left_part = left_part,
-                    .ms = ms, .notice = note != NULL, .hint = note ? note : sel < N ? s_items[sel].hint : about[sel - N]};
+                    .ms = ms, .notice = note != NULL, .hint = note ? note : sel < N ? hint_of(sel) : about[sel - N]};
     int tab = -1, head = 0;
     for (int i = 0; i <= sel && i < N; ++i) if (!s_items[i].key) ++tab;
     if (sel < N) s_shown_tab = tab;
@@ -379,6 +441,7 @@ int hz_launcher_run(int wait)
         else if (sel < N && step_by) {
             const int n = s_items[sel].count;
             s_pick[sel] = s_pick[sel] < 0 ? s_items[sel].def : (s_pick[sel] + n + step_by) % n;
+            changed(sel);
         } else if (sel == ROW_RESET && (pressed & HidNpadButton_A)) {
             for (int i = 0; i < N; ++i) s_pick[i] = s_items[i].def;
             note = "Tudo no padrão. Escolha INICIAR para gravar.";

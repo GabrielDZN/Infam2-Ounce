@@ -6,6 +6,12 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
+## 0.1.4 (31/12/2026)
+- "Modo gráfico" no menu inicial: Desempenho (720p, 60 fps), Equilibrado (1080p, 40 fps, 120 Hz com VRR), Qualidade (1080p, 30 fps).
+- "Tela": 60 Hz ou 120 Hz com VRR.
+- "Modo D" pode ligar sozinho. Funciona na bateria e desliga abaixo de 20% ou com o console quente.
+- O log de 60 s diz quanto a bateria gastou e quanto duraria cheia.
+
 ## 0.1.3 (31/12/2026)
 - "Tarefas auxiliares" no menu inicial: 4 núcleos ajudando (antes 3, número herdado do Switch 1). Também tem 3 e 5.
 - "Pessoas distantes" no menu do jogo: quem está longe e calmo pensa menos vezes.

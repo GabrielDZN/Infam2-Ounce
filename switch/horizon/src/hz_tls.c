@@ -613,6 +613,7 @@ static void hz_hb_main(void *arg)
         if (bytes > (24u << 20)) { hz_hb_close(); fprintf(stderr, "[hz-hb] hb.log reached 24 MiB: heartbeat off\n"); return; }
     }
 }
+unsigned hz_battery_milli;   /* the charge in thousandths of a percent, every 2 s; 0 = not known (hz2_dock.c, hz_capture.c) */
 static void hz_hb_sens(void *arg)
 {
     char line[256];
@@ -633,6 +634,7 @@ static void hz_hb_sens(void *arg)
         memset(&f, 0, sizeof f);
         if (ts_ok) { if (R_FAILED(tsGetTemperatureMilliC(TsLocation_External, &soc))) soc = -1; if (R_FAILED(tsGetTemperatureMilliC(TsLocation_Internal, &pcb))) pcb = -1; }
         got = psm_ok && R_SUCCEEDED(psmGetBatteryChargeInfoFields(&f));
+        __atomic_store_n(&hz_battery_milli, got ? (unsigned)f.battery_charge_percentage : 0u, __ATOMIC_RELAXED);
         len = snprintf(line, sizeof line, "t=%llu.%03llu soc_mC=%d pcb_mC=%d batt_mC=%u batt_mV=%u batt_cm=%u charger=%d in_limit_mA=%u fast_mA=%u%s\n",
                        (unsigned long long)(t_ms / 1000), (unsigned long long)(t_ms % 1000), (int)soc, (int)pcb, (unsigned)f.temperature_celcius,
                        (unsigned)f.battery_charge_milli_voltage, (unsigned)f.battery_charge_percentage, got ? (int)f.charger_type : -1,

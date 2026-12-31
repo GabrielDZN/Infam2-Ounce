@@ -106,7 +106,7 @@ static const hz_menu_item s_items[] = {
     {"Desfazer tudo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta ao que era quando o jogo abriu", ACT_UNDO},
     {"Gravar log de 60 s", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou, jogando, segure ZL+ZR por 1,5 segundo", ACT_REPORT},
 #ifdef __SWITCH2__
-    {"Modo D: placa de vídeo do dock", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou segure só L+R por 3 s. Use o carregador", ACT_DOCK},
+    {"Modo D: placa de vídeo do dock", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou segure só L+R por 3 s. Gasta mais bateria", ACT_DOCK},
 #endif
     {"Fechar", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou aperte B", ACT_CLOSE},
     {"Voltar ao menu inicial", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Reabre o jogo no menu. Salve a partida antes", ACT_RESTART},
@@ -492,6 +492,9 @@ static void *menu_thread(void *unused)
             if (held != (HidNpadButton_L | HidNpadButton_R) || s_open) { since = 0; fired = 0; }
             else if (!since) since = now;
             else if (!fired && now - since >= 3000) { fired = 1; hz2_dock_toggle(); }
+            static uint64_t first;   /* by itself 5 s after the renderer is up: the battery has been read by then */
+            if (!first) first = now;
+            else if (now - first >= 5000) hz2_dock_auto();
         }
 #endif
         if (!s_open) {   /* a cutscene movie: "hold + to skip" at the bottom, filling up while it is held */
