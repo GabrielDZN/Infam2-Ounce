@@ -10,6 +10,7 @@ O número fica em `switch/horizon/include/inf2_versao.h`.
 - O medidor e o menu do jogo voltam a aparecer: as letras novas passavam do espaço reservado (25 mil de 16 mil).
 - Letras simples de reserva, se o desenho novo for recusado.
 - Montagem otimizada com o treino da 0.0.18.
+- As opções "conferir" das funções refeitas saíram do menu: faziam cada conta duas vezes.
 
 ## 0.0.18 (31/12/2026)
 - Menu inicial desenhado, com abas, e menu do jogo redesenhado, com acentos.

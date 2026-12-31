@@ -45,7 +45,7 @@ static const choice c_cap[] = {{"30", "30"}, {"40", "40"}, {"60", "60"}, {"Sem l
 static const choice c_onoff[] = {{"Desligado", "0"}, {"Ligado", "1"}};
 static const choice c_rumble[] = {{"Desligada", "0"}, {"Fraca", "50"}, {"Normal", "100"}, {"Forte", "150"}};
 static const choice c_opt[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}};
-static const choice c_main[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}, {"Seguras + conferir", "1c"}, {"Todas + conferir", "2c"}};
+static const choice c_main[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}};
 static const choice c_draws[] = {{"1 núcleo (como antes)", "0"}, {"2 núcleos", "1"}};
 static const choice c_trim[] = {{"Desligado", "0"}, {"Ligado", "1"}};
 static const choice c_peds[] = {{"100%", NULL}, {"75%", "0.75"}, {"50%", "0.5"}, {"25%", "0.25"}};
@@ -69,7 +69,7 @@ static const item s_items[] = {
     {"Vibração", "PS3_RUMBLE_STRENGTH", C(c_rumble), 2, "Força da vibração dos controles"},
     {"DESEMPENHO", NULL, NULL, 0, 0, NULL},
     {"Otimizações da 286", "HZ_OPT", C(c_opt), 1, "Comece por Seguras. Se mudar, feche e abra o jogo de novo"},
-    {"Funções refeitas (v0.7)", "HZ_MAIN", C(c_main), 0, "Alivia a tarefa principal. Conferir é lento: só para achar erros"},
+    {"Funções refeitas (v0.7)", "HZ_MAIN", C(c_main), 0, "Alivia a tarefa principal"},
     {"Tarefa dos desenhos", "HZ_DRAW_THREADS", C(c_draws), 0, "Passa parte do preparo da imagem para um núcleo parado"},
     {"Corte de triângulos", "PS3RECOMP_MESH_TRIM", C(c_trim), 0, "Ligado quebra o rosto do Cole ao longe"},
     {"Pedestres", "HZ_PED_DENSITY", C(c_peds), 0, "Menos gente na rua, mais fps"},
@@ -132,6 +132,10 @@ void hz_launcher_early(void)
     /* HZ_DRAW_THREADS: 1 = the driver's recording on a second thread. The backend's draw work there too (PS3RECOMP_VK_BT=1) turns
      * the GPU skinning off and the RSX thread skins every character itself: 11.7 fps, 54% of the thread in eg_vertex (0.0.17 on
      * the console), so it is not offered; a file that still says 2 gets 1. The present stays on the RSX thread: the meter's GPU time, LSFG and the exit are made for that. */
+    /* HZ_MAIN=1c and 2c run every rewritten function twice, to compare: far too slow to play, so the menu no longer has them
+     * and a file that still does gets the plain level. HZ_MAIN_CHECK=1 keeps the check. */
+    const char *m = getenv("HZ_MAIN");
+    if (m && m[0] && m[1] == 'c' && !getenv("HZ_MAIN_CHECK")) setenv("HZ_MAIN", (char[2]){m[0], 0}, 1);
     const char *d = getenv("HZ_DRAW_THREADS");
     if (d && *d) {
         const int draws = atoi(d);
