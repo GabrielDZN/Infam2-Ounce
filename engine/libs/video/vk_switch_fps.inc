@@ -60,52 +60,134 @@ static const char hud_fragment[] =
  * 64-entry constant table read with one came out as scrambled letters on the Switch 2 driver, so the letters' pixels come
  * from ifs and selects. Everything is laid out in 720p pixels; `s` is the scale in halves (2 = 720p, 3 = 1080p). */
 #include "vk_menu_font.inc"
-static const char menu_fragment[] =
-    "#version 450\n"
-    "layout(push_constant) uniform Line { uvec4 l0; uvec4 l1; uvec4 l2; uvec4 a; uvec4 b; } line;"
+/* The spare, when that shader is refused (menu_plain): the 5x7 capitals of 0.0.17, known to work on the console. */
+#define MENU_PLAIN_GLSL \
+    "uvec2 glyph(uint g) {" \
+    "  switch (g) {" \
+    "case 1u: return uvec2(0x21084u,0x1004u);" \
+    "case 2u: return uvec2(0x0014au,0x0000u);" \
+    "case 3u: return uvec2(0x52beau,0x2beau);" \
+    "case 4u: return uvec2(0x751e4u,0x13c5u);" \
+    "case 5u: return uvec2(0x20b38u,0x0e68u);" \
+    "case 6u: return uvec2(0x45288u,0x3655u);" \
+    "case 7u: return uvec2(0x00084u,0x0000u);" \
+    "case 8u: return uvec2(0x42082u,0x0888u);" \
+    "case 9u: return uvec2(0x10888u,0x2082u);" \
+    "case 10u: return uvec2(0x75480u,0x0095u);" \
+    "case 11u: return uvec2(0xf9080u,0x0084u);" \
+    "case 12u: return uvec2(0x00000u,0x2084u);" \
+    "case 13u: return uvec2(0xf8000u,0x0000u);" \
+    "case 14u: return uvec2(0x00000u,0x3180u);" \
+    "case 15u: return uvec2(0x20820u,0x0208u);" \
+    "case 16u: return uvec2(0xace2eu,0x3a39u);" \
+    "case 17u: return uvec2(0x21184u,0x3884u);" \
+    "case 18u: return uvec2(0x1062eu,0x7d04u);" \
+    "case 19u: return uvec2(0x1105fu,0x3a21u);" \
+    "case 20u: return uvec2(0x928c2u,0x085fu);" \
+    "case 21u: return uvec2(0x0fa1fu,0x3a21u);" \
+    "case 22u: return uvec2(0xf4106u,0x3a31u);" \
+    "case 23u: return uvec2(0x2083fu,0x2108u);" \
+    "case 24u: return uvec2(0x7462eu,0x3a31u);" \
+    "case 25u: return uvec2(0x7c62eu,0x3041u);" \
+    "case 26u: return uvec2(0x03180u,0x018cu);" \
+    "case 27u: return uvec2(0x03180u,0x208cu);" \
+    "case 28u: return uvec2(0x82082u,0x0888u);" \
+    "case 29u: return uvec2(0x07c00u,0x001fu);" \
+    "case 30u: return uvec2(0x08888u,0x2082u);" \
+    "case 31u: return uvec2(0x1062eu,0x1004u);" \
+    "case 32u: return uvec2(0x6862eu,0x3ab5u);" \
+    "case 33u: return uvec2(0xfc62eu,0x4631u);" \
+    "case 34u: return uvec2(0xf463eu,0x7a31u);" \
+    "case 35u: return uvec2(0x8422eu,0x3a30u);" \
+    "case 36u: return uvec2(0x8c65cu,0x7251u);" \
+    "case 37u: return uvec2(0xf421fu,0x7e10u);" \
+    "case 38u: return uvec2(0xf421fu,0x4210u);" \
+    "case 39u: return uvec2(0xbc22eu,0x3e31u);" \
+    "case 40u: return uvec2(0xfc631u,0x4631u);" \
+    "case 41u: return uvec2(0x2108eu,0x3884u);" \
+    "case 42u: return uvec2(0x10847u,0x3242u);" \
+    "case 43u: return uvec2(0xc5251u,0x4654u);" \
+    "case 44u: return uvec2(0x84210u,0x7e10u);" \
+    "case 45u: return uvec2(0xad771u,0x4631u);" \
+    "case 46u: return uvec2(0xae631u,0x4633u);" \
+    "case 47u: return uvec2(0x8c62eu,0x3a31u);" \
+    "case 48u: return uvec2(0xf463eu,0x4210u);" \
+    "case 49u: return uvec2(0x8c62eu,0x3655u);" \
+    "case 50u: return uvec2(0xf463eu,0x4654u);" \
+    "case 51u: return uvec2(0x7420fu,0x7821u);" \
+    "case 52u: return uvec2(0x2109fu,0x1084u);" \
+    "case 53u: return uvec2(0x8c631u,0x3a31u);" \
+    "case 54u: return uvec2(0x8c631u,0x1151u);" \
+    "case 55u: return uvec2(0xac631u,0x2ab5u);" \
+    "case 56u: return uvec2(0x22a31u,0x462au);" \
+    "case 57u: return uvec2(0x22a31u,0x1084u);" \
+    "case 58u: return uvec2(0x2083fu,0x7e08u);" \
+    "case 59u: return uvec2(0x4210eu,0x3908u);" \
+    "case 60u: return uvec2(0x22200u,0x0022u);" \
+    "case 61u: return uvec2(0x1084eu,0x3842u);" \
+    "case 62u: return uvec2(0x04544u,0x0000u);" \
+    "case 63u: return uvec2(0x00000u,0x7c00u);" \
+    "  }" \
+    "  return uvec2(0u);" \
+    "}"
+#define MENU_HEAD_GLSL \
+    "#version 450\n" \
+    "layout(push_constant) uniform Line { uvec4 l0; uvec4 l1; uvec4 l2; uvec4 a; uvec4 b; } line;" \
     "layout(location=0) out vec4 color;\n"
-    MENU_FONT_GLSL "\n"
-    "uint pick(uvec4 v, uint k) { return k == 0u ? v.x : k == 1u ? v.y : k == 2u ? v.z : v.w; }"
-    "void main() {"
-    "  int s = int(line.a.y >> 28);"
-    "  ivec2 p = (ivec2(gl_FragCoord.xy) - ivec2(int(line.a.x & 0xffffu), int(line.a.x >> 16))) * 2 / s;"
-    "  uint st = line.a.y & 15u, edge = (line.a.y >> 4) & 15u;"
-    "  int split = int((line.a.y >> 8) & 255u), bar = int((line.a.y >> 16) & 255u);"
-    "  int w = int(line.a.z & 0xffffu), h = int(line.a.z >> 16), bx = int(line.a.w & 0xffffu), bw = int(line.a.w >> 16);"
-    "  float u = float(p.x) / float(w), v = float(p.y) / float(h);"
-    "  vec3 cyan = vec3(0.33, 0.84, 1.0), bg = vec3(0.035, 0.050, 0.100), fg = vec3(0.84, 0.88, 0.95), val = vec3(0.55, 0.82, 1.0);"
-    "  if (st == 1u) { fg = cyan;"
-    "    if (p.y == h - 3 && p.x >= 20 && p.x < w - 12) bg = p.x < 84 ? cyan : vec3(0.10, 0.16, 0.28); }"
-    "  else if (st == 2u) { bg = mix(vec3(0.09, 0.36, 0.64), vec3(0.06, 0.17, 0.38), u); fg = vec3(1.0); val = fg; if (p.x < 5) bg = cyan; }"
-    "  else if (st == 3u) { bg = mix(vec3(0.46, 0.32, 0.05), vec3(0.26, 0.17, 0.04), u); fg = vec3(1.0, 0.93, 0.70); val = vec3(1.0, 0.84, 0.25);"
-    "    if (p.x < 5) bg = val; }"
-    "  else if (st == 4u) { bg = mix(vec3(0.05, 0.11, 0.22), vec3(0.02, 0.03, 0.07), v); fg = vec3(1.0); val = cyan;"
-    "    if (p.y >= h - 2) bg = mix(cyan, vec3(0.10, 0.16, 0.40), u); }"
-    "  else if (st == 5u) { bg = vec3(0.022, 0.032, 0.066); fg = vec3(0.66, 0.72, 0.84); }"
-    "  else if (st == 6u) { bg = mix(vec3(0.84, 0.16, 0.12), vec3(0.62, 0.09, 0.10), v); fg = vec3(1.0); }"
-    "  else if (st == 7u) { bg = mix(vec3(0.10, 0.42, 0.72), vec3(0.06, 0.28, 0.54), v); fg = vec3(1.0); }"
-    "  if (p.x == 0 || p.x == w - 1 || (edge == 1u && p.y == 0) || (edge == 2u && p.y == h - 1)) bg = vec3(0.16, 0.30, 0.48);"
-    "  if (st == 8u) bg = cyan; else if (st == 9u) bg = vec3(0.10, 0.15, 0.26);"
-    "  if (bar > 0 && p.x >= bx && p.x < bx + bw && p.y >= 4 && p.y < h - 4) {"
-    "    vec3 load = st != 0u ? cyan : bar > 90 ? vec3(1.0, 0.30, 0.22) : bar > 70 ? vec3(1.0, 0.78, 0.24) : vec3(0.26, 0.84, 0.62);"
-    "    bg = (p.x - bx) * 100 < (bar - 1) * bw ? load : vec3(0.13, 0.17, 0.26);"
-    "  }"
-    "  float ink = 0.0; vec3 c = fg;"
-    "  int x = p.x - 8, y = p.y - (h - 22) / 2;"
-    "  if (x >= 0 && y >= 0 && y < 22) {"
-    "    uint cell = uint(x / 12);"
-    "    if (cell < 48u) {"
-    "      uint g = (pick(cell < 16u ? line.l0 : cell < 32u ? line.l1 : line.l2, (cell / 4u) % 4u) >> ((cell % 4u) * 8u)) & 255u;"
+#define MENU_LINE_GLSL \
+    "uint pick(uvec4 v, uint k) { return k == 0u ? v.x : k == 1u ? v.y : k == 2u ? v.z : v.w; }" \
+    "void main() {" \
+    "  int s = int(line.a.y >> 28);" \
+    "  ivec2 p = (ivec2(gl_FragCoord.xy) - ivec2(int(line.a.x & 0xffffu), int(line.a.x >> 16))) * 2 / s;" \
+    "  uint st = line.a.y & 15u, edge = (line.a.y >> 4) & 15u;" \
+    "  int split = int((line.a.y >> 8) & 255u), bar = int((line.a.y >> 16) & 255u);" \
+    "  int w = int(line.a.z & 0xffffu), h = int(line.a.z >> 16), bx = int(line.a.w & 0xffffu), bw = int(line.a.w >> 16);" \
+    "  float u = float(p.x) / float(w), v = float(p.y) / float(h);" \
+    "  vec3 cyan = vec3(0.33, 0.84, 1.0), bg = vec3(0.035, 0.050, 0.100), fg = vec3(0.84, 0.88, 0.95), val = vec3(0.55, 0.82, 1.0);" \
+    "  if (st == 1u) { fg = cyan;" \
+    "    if (p.y == h - 3 && p.x >= 20 && p.x < w - 12) bg = p.x < 84 ? cyan : vec3(0.10, 0.16, 0.28); }" \
+    "  else if (st == 2u) { bg = mix(vec3(0.09, 0.36, 0.64), vec3(0.06, 0.17, 0.38), u); fg = vec3(1.0); val = fg; if (p.x < 5) bg = cyan; }" \
+    "  else if (st == 3u) { bg = mix(vec3(0.46, 0.32, 0.05), vec3(0.26, 0.17, 0.04), u); fg = vec3(1.0, 0.93, 0.70); val = vec3(1.0, 0.84, 0.25);" \
+    "    if (p.x < 5) bg = val; }" \
+    "  else if (st == 4u) { bg = mix(vec3(0.05, 0.11, 0.22), vec3(0.02, 0.03, 0.07), v); fg = vec3(1.0); val = cyan;" \
+    "    if (p.y >= h - 2) bg = mix(cyan, vec3(0.10, 0.16, 0.40), u); }" \
+    "  else if (st == 5u) { bg = vec3(0.022, 0.032, 0.066); fg = vec3(0.66, 0.72, 0.84); }" \
+    "  else if (st == 6u) { bg = mix(vec3(0.84, 0.16, 0.12), vec3(0.62, 0.09, 0.10), v); fg = vec3(1.0); }" \
+    "  else if (st == 7u) { bg = mix(vec3(0.10, 0.42, 0.72), vec3(0.06, 0.28, 0.54), v); fg = vec3(1.0); }" \
+    "  if (p.x == 0 || p.x == w - 1 || (edge == 1u && p.y == 0) || (edge == 2u && p.y == h - 1)) bg = vec3(0.16, 0.30, 0.48);" \
+    "  if (st == 8u) bg = cyan; else if (st == 9u) bg = vec3(0.10, 0.15, 0.26);" \
+    "  if (bar > 0 && p.x >= bx && p.x < bx + bw && p.y >= 4 && p.y < h - 4) {" \
+    "    vec3 load = st != 0u ? cyan : bar > 90 ? vec3(1.0, 0.30, 0.22) : bar > 70 ? vec3(1.0, 0.78, 0.24) : vec3(0.26, 0.84, 0.62);" \
+    "    bg = (p.x - bx) * 100 < (bar - 1) * bw ? load : vec3(0.13, 0.17, 0.26);" \
+    "  }" \
+    "  float ink = 0.0; vec3 c = fg;" \
+    "  int x = p.x - 8, y = p.y - (h - 22) / 2;" \
+    "  if (x >= 0 && y >= 0 && y < 22) {" \
+    "    uint cell = uint(x / 12);" \
+    "    if (cell < 48u) {" \
+    "      uint g = (pick(cell < 16u ? line.l0 : cell < 32u ? line.l1 : line.l2, (cell / 4u) % 4u) >> ((cell % 4u) * 8u)) & 255u;" \
     "      if (split > 0 && int(cell) >= split) c = val;"
+#define MENU_END_GLSL \
+    "    }" \
+    "  }" \
+    "  color = vec4(mix(bg, c, ink), 1.0);" \
+    "}"
+static const char menu_fragment[] =
+    MENU_HEAD_GLSL MENU_FONT_GLSL "\n" MENU_LINE_GLSL
     "      if (g > 0u) {"
     "        uvec4 k = glyph(g * 5u + uint(y / 5)); uint r = uint(y % 5);"
     "        uint bits = r == 4u ? (k.x >> 24) | (k.y >> 24) << 8 | (k.z >> 24) << 16 : pick(k, r);"
     "        ink = float((bits >> uint((x % 12) * 2)) & 3u) / 3.0;"
     "      }"
-    "    }"
-    "  }"
-    "  color = vec4(mix(bg, c, ink), 1.0);"
-    "}";
+    MENU_END_GLSL;
+static const char menu_fragment_plain[] =
+    MENU_HEAD_GLSL MENU_PLAIN_GLSL MENU_LINE_GLSL
+    "      int gx = (x % 12) / 2, gy = y / 2 - 2;"
+    "      if (gx < 5 && gy >= 0 && gy < 7) {"
+    "        uvec2 k = glyph(g); uint bits = gy < 4 ? k.x : k.y;"
+    "        ink = float((bits >> uint((gy % 4) * 5 + 4 - gx)) & 1u);"
+    "      }"
+    MENU_END_GLSL;
 
 static VkShaderModule vk_pass_module(const char*, int, const char*);
 static VkResult vk_fullscreen_pipeline(VkShaderModule, VkShaderModule, VkPipelineLayout,
@@ -117,6 +199,7 @@ static struct {
     VkPipeline pipeline;
     VkPipelineLayout menu_layout;
     VkPipeline menu_pipeline;
+    int menu_plain;             /* menu_fragment_plain: capitals without accents */
     hz_menu_view menu, meter;
     VkImageView views[8];
     VkFramebuffer frames[8];
@@ -177,18 +260,21 @@ static VkExtent2D vk_fps_hud_init(VkFormat format, VkExtent2D extent, VkImageUsa
         VkPushConstantRange mpush = {VK_SHADER_STAGE_FRAGMENT_BIT, 0, 20 * sizeof(uint32_t)};
         VkPipelineLayoutCreateInfo ml = {.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
             .pushConstantRangeCount = 1, .pPushConstantRanges = &mpush};
-        VkShaderModule mvs = VK_NULL_HANDLE, mfs = VK_NULL_HANDLE;
+        VkShaderModule mvs = VK_NULL_HANDLE, mfs;
         if (pvkCreatePipelineLayout(s_vk.device, &ml, NULL, &fps_hud.menu_layout) == VK_SUCCESS) {
             mvs = vk_pass_module(kVkPassVS, RSX_SHADER_STAGE_VERTEX, "menu vertex");
-            mfs = vk_pass_module(menu_fragment, RSX_SHADER_STAGE_FRAGMENT, "menu fragment");
-            if (!mvs || !mfs || vk_fullscreen_pipeline(mvs, mfs, fps_hud.menu_layout, fps_hud.pass, 1,
-                                                       &fps_hud.menu_pipeline) != VK_SUCCESS) {
-                fps_hud.menu_pipeline = VK_NULL_HANDLE;
-                VK_LOG("graphics menu unavailable: its pipeline failed\n");
+            const char *font = getenv("HZ_MENU_FONT");      /* plain = the spare at once */
+            for (int plain = font && !strcmp(font, "plain"); mvs && plain < 2 && !fps_hud.menu_pipeline; ++plain) {
+                mfs = vk_pass_module(plain ? menu_fragment_plain : menu_fragment, RSX_SHADER_STAGE_FRAGMENT, "menu fragment");
+                if (!mfs || vk_fullscreen_pipeline(mvs, mfs, fps_hud.menu_layout, fps_hud.pass, 1, &fps_hud.menu_pipeline) != VK_SUCCESS) {
+                    fps_hud.menu_pipeline = VK_NULL_HANDLE;
+                    VK_LOG("graphics menu: the %s letters' pipeline failed\n", plain ? "plain" : "smooth");
+                }
+                if (mfs) pvkDestroyShaderModule(s_vk.device, mfs, NULL);
+                fps_hud.menu_plain = plain;
             }
         }
         if (mvs) pvkDestroyShaderModule(s_vk.device, mvs, NULL);
-        if (mfs) pvkDestroyShaderModule(s_vk.device, mfs, NULL);
     }
     for (u32 i = 0; i < s_vk.sc_count; ++i) {
         VkImageViewCreateInfo view = {.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
@@ -199,7 +285,7 @@ static VkExtent2D vk_fps_hud_init(VkFormat format, VkExtent2D extent, VkImageUsa
         if (!fps_hud.frames[i]) goto failed;
     }
     VK_LOG("FPS HUD %s (%ux%u), graphics menu %s\n", hud_hidden ? "hidden" : "active", hud_rect.extent.width,
-           hud_rect.extent.height, fps_hud.menu_pipeline ? "ready" : "unavailable");
+           hud_rect.extent.height, !fps_hud.menu_pipeline ? "unavailable" : fps_hud.menu_plain ? "ready (plain letters)" : "ready");
     return hud_hidden ? (VkExtent2D){0} : hud_rect.extent;
 failed:
     VK_LOG("FPS HUD unavailable for this swapchain\n");
@@ -207,6 +293,14 @@ failed:
     return (VkExtent2D){0};
 }
 
+/* Latin-1 to the spare's 64 capitals (ASCII 32..95 as 0..63) */
+static uint32_t menu_plain_letter(unsigned char c)
+{
+    static const char base[] = "AAAAAAACEEEEIIIIDNOOOOOxOUUUUYPS";
+    if (c >= 0xC0) c = c == 0xF7 ? '/' : (unsigned char)base[c & 31];
+    if (c >= 'a' && c <= 'z') c = (unsigned char)(c - 32);
+    return c >= 32 && c < 96 ? c - 32u : 0u;
+}
 /* One strip of a panel, in 720p pixels. */
 typedef struct { u32 x, y, w, h, style, edge, value_at, bar, bar_x, bar_w; const char *text; } vk_menu_strip;
 static void vk_menu_draw(VkCommandBuffer cmd, u32 scale, const vk_menu_strip *t)
@@ -214,7 +308,7 @@ static void vk_menu_draw(VkCommandBuffer cmd, u32 scale, const vk_menu_strip *t)
     uint32_t pc[20] = {0};
     const u32 x = t->x * scale / 2, y = t->y * scale / 2, w = t->w * scale / 2, h = (t->y + t->h) * scale / 2 - y;
     for (u32 i = 0; t->text && i < HZ_MENU_COLS && t->text[i]; ++i)
-        pc[i / 4] |= (uint32_t)menu_letter[(unsigned char)t->text[i]] << (8 * (i % 4));
+        pc[i / 4] |= (fps_hud.menu_plain ? menu_plain_letter((unsigned char)t->text[i]) : menu_letter[(unsigned char)t->text[i]]) << (8 * (i % 4));
     pc[12] = x | y << 16;
     pc[13] = t->style | t->edge << 4 | t->value_at << 8 | t->bar << 16 | scale << 28;
     pc[14] = t->w | t->h << 16;

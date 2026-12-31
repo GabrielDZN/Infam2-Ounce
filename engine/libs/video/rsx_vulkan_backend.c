@@ -10765,7 +10765,7 @@ enum { VK_PASS_LIGHT, VK_PASS_SSAO_HD, VK_PASS_SSAO_AO, VK_PASS_SSAO_BLUR_H, VK_
        VK_PASS_COUNT };
 #define VK_PASS_TEXTURES  3u                /* bindings 1..3: MSL texture(0..2) */
 #define VK_SSAO_UBO_BYTES 512u              /* the engine's bound (s_gs.consts) */
-#define VK_PASS_SPV_WORDS 16384u
+#define VK_PASS_SPV_WORDS 65536u   /* the menu's letters (vk_switch_fps.inc) take 25,000 */
 #define VK_ZRGBA_MAX      32u
 #define VK_ZRGBA_SETS     64u              /* depth decodes (and [res] snapshot passes) one batch can hold */
 /* (rsx5) The GPU light and SSAO passes: constant buffers and set groups a

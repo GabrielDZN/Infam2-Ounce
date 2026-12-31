@@ -6,6 +6,11 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
+## 0.0.19 (31/12/2026)
+- O medidor e o menu do jogo voltam a aparecer: as letras novas passavam do espaço reservado (25 mil de 16 mil).
+- Letras simples de reserva, se o desenho novo for recusado.
+- Montagem otimizada com o treino da 0.0.18.
+
 ## 0.0.18 (31/12/2026)
 - Menu inicial desenhado, com abas, e menu do jogo redesenhado, com acentos.
 - Medidor com uma barra por núcleo, GPU e RAM, e o que está segurando o fps no momento.
