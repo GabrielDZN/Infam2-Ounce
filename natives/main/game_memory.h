@@ -15,6 +15,14 @@
 #include "ps3emu/ppu_hooks.h"
 
 extern "C" uint64_t g_ppu_icall_tbl[8192];
+#ifdef __SWITCH__   /* this engine's lift has no PPU_LEAN_MEM header: switch/switch_host.cpp has them */
+extern "C" {
+void ppu_lean_st8(uint32_t ea, uint8_t v);
+void ppu_lean_st16(uint32_t ea, uint16_t v);
+void ppu_lean_st32(uint32_t ea, uint32_t v);
+void ppu_lean_st64(uint32_t ea, uint64_t v);
+}
+#endif
 extern "C" void ps3_indirect_call(ppu_context* ctx);      /* (a macro in the module build: one declaration a line, no block) */
 
 #define PC_INLINE static inline __attribute__((always_inline))
