@@ -9,6 +9,8 @@ import subprocess
 import sys
 import time
 
+import linux
+
 FROZEN = getattr(sys, "frozen", False)
 ROOT = os.path.dirname(os.path.abspath(sys.executable)) if FROZEN else os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 WORK = os.path.join(ROOT, "work")
@@ -84,18 +86,31 @@ def docker_memory():
         return 0
 
 
+def own_linux():
+    """Windows builds in a Linux of the app's own (linux.py); Docker is for the others, or for INFAM2_DOCKER=1"""
+    return (os.name == "nt" or "INFAM2_FAKE_DISK" in os.environ) and os.environ.get("INFAM2_DOCKER") != "1"
+
+
 def check_pc():
-    """[(key, "ok" | "warn" | "bad", value)]: docker, space, memory"""
-    mem, free = docker_memory(), shutil.disk_usage(ROOT).free / (1 << 30)
+    """[(key, "ok" | "warn" | "bad", value)]: what builds, space, memory"""
+    own = own_linux()
+    mem, free = linux.memory() if own else docker_memory(), shutil.disk_usage(ROOT).free / (1 << 30)
     built = os.path.isfile(os.path.join(WORK, "app-build.json"))
     need = 12 if built else FREE_GB
     state = "ok" if mem else "bad" if not docker() else "warn"
-    return [("pc_docker" if mem else "pc_docker_none" if not docker() else "pc_docker_off", state, ""),
+    first = ("pc_docker" if mem else "pc_docker_none" if not docker() else "pc_docker_off", state, "")
+    if own:
+        first = ("pc_linux", "ok", "") if linux.available() else ("pc_linux_none", "bad", "")
+    return [first,
             ("pc_space", "ok" if free >= need else "bad", f"{free:.0f} GB / {need} GB"),
-            ("pc_memory", "ok" if mem >= 7 else "warn", f"{mem:.0f} GB" if mem else "?")]
+            ("pc_memory", "ok" if mem >= 6.5 else "warn", f"{mem:.0f} GB" if mem else "?")]
 
 
 def start_docker(on):
+    if own_linux():
+        if not linux.available():
+            raise Fail("no_linux")
+        return
     if docker_memory():
         return
     app = docker_desktop()
@@ -247,8 +262,85 @@ def volume(d, name):
     return subprocess.run([d, "volume", "inspect", name], capture_output=True, **NO_WINDOW).returncode == 0
 
 
+class WithDocker:
+    def __init__(self):
+        self.d = docker()
+        self.volumes = [f"inf2-port-{VOLUMES}", f"inf2-build-{VOLUMES}"]
+
+    def kept(self):
+        return all(volume(self.d, v) for v in self.volumes)
+
+    def tools(self, on, log, base, share):
+        for image, args in ((DEVKIT_IMAGE, [f"https://github.com/ouncebrew/ounce-devkit.git#{DEVKIT}"]),
+                            ("inf2-switch2", ["--build-arg", f"DEVKIT_IMAGE={DEVKIT_IMAGE}", os.path.join(ROOT, "switch2", "docker")])):
+            if subprocess.run([self.d, "image", "inspect", image], capture_output=True, **NO_WINDOW).returncode:
+                code, last = run(on, log, [self.d, "build", "--progress", "plain", "-t", image, *args], base, 0)
+                if code:
+                    raise Fail("tools_failed", "\n".join(last[-6:]))
+
+    def memory(self):
+        return docker_memory()
+
+    def command(self, step, jobs):
+        user = [] if os.name == "nt" else ["--user", f"{os.getuid()}:{os.getgid()}"]
+        return [self.d, "run", "--rm", *user, "-e", "HOME=/tmp", "-e", f"JOBS={jobs}", "-v", f"{ROOT}:/src",
+                "-v", f"{self.volumes[0]}:/src/work/port-switch2", "-v", f"{self.volumes[1]}:/src/work/build-switch2", "-w", "/src", "inf2-switch2",
+                "bash", f"/src/switch2/scripts/{step}.sh"]
+
+    def rest(self):
+        pass
+
+
+class WithLinux:
+    def kept(self):
+        return linux.listed() and subprocess.run(linux.inside(ROOT, "kept"), capture_output=True, stdin=subprocess.DEVNULL, **NO_WINDOW).returncode == 0
+
+    def tools(self, on, log, base, share):
+        try:
+            why = linux.make(on, lambda cmd: run(on, log, cmd, base, 0), ROOT, DEVKIT, base, share)
+        except InterruptedError:
+            raise Stopped from None
+        except (OSError, ValueError, KeyError, StopIteration) as e:
+            why = f"{type(e).__name__}: {e}"
+        if why:
+            log.line(why)
+            raise Fail("linux_virtual" if re.search("0x80370102|HYPERV|VIRTUALIZATION", why, re.I) else "tools_failed", why)
+
+    def memory(self):
+        return linux.memory()
+
+    def command(self, step, jobs):
+        return linux.inside(ROOT, "run", step, jobs)
+
+    def rest(self):
+        linux.stop()        # what a stopped build left running in there ends too, and Windows has its memory back
+
+
+def free_space():
+    """the player's choice, when the game is done: the tools and the translated game go away; the next version builds from the start"""
+    if own_linux():
+        linux.remove()
+        for n in ("linux", "linux-setup"):
+            shutil.rmtree(os.path.join(WORK, n), ignore_errors=True)
+    else:
+        d = docker()
+        for a in (["volume", "rm", f"inf2-port-{VOLUMES}", f"inf2-build-{VOLUMES}"], ["image", "rm", "inf2-switch2", DEVKIT_IMAGE]):
+            if d:
+                subprocess.run([d, *a], capture_output=True, **NO_WINDOW)
+    mark = os.path.join(WORK, "app-build.json")
+    if os.path.isfile(mark):
+        os.remove(mark)
+
+
 def build(on, log, base, share):
-    d = docker()
+    host = WithLinux() if own_linux() else WithDocker()
+    try:
+        build_in(host, on, log, base, share)
+    finally:
+        host.rest()
+
+
+def build_in(host, on, log, base, share):
     full, part = fingerprints()
     mark = os.path.join(WORK, "app-build.json")
     try:
@@ -256,33 +348,24 @@ def build(on, log, base, share):
             was = json.load(f)
     except (OSError, ValueError):
         was = {}
-    volumes = [f"inf2-port-{VOLUMES}", f"inf2-build-{VOLUMES}"]
-    kept = was.get("full") == full and all(volume(d, v) for v in volumes)
+    kept = was.get("full") == full and host.kept()
     out = os.path.join(WORK, "out-switch2", NRO)
     if kept and was.get("part") == part and os.path.isfile(out):
         on.say("the program is up to date")
         return
     on.part("tools")
-    for image, args in ((DEVKIT_IMAGE, [f"https://github.com/ouncebrew/ounce-devkit.git#{DEVKIT}"]),
-                        ("inf2-switch2", ["--build-arg", f"DEVKIT_IMAGE={DEVKIT_IMAGE}", os.path.join(ROOT, "switch2", "docker")])):
-        if subprocess.run([d, "image", "inspect", image], capture_output=True, **NO_WINDOW).returncode:
-            code, last = run(on, log, [d, "build", "--progress", "plain", "-t", image, *args], base, 0)
-            if code:
-                raise Fail("tools_failed", "\n".join(last[-6:]))
+    host.tools(on, log, base, share * SHARE["image"])
     at = base + share * SHARE["image"]
     on.progress(at)
     steps = ("compile", "link") if kept else STEPS
     left = sum(SHARE[s] for s in steps)
-    mem = docker_memory()
+    mem = host.memory()
     jobs = os.environ.get("JOBS") or str(3 if mem >= 22 else 2 if mem >= 14 else 1)
-    user = [] if os.name == "nt" else ["--user", f"{os.getuid()}:{os.getgid()}"]
     if not kept and os.path.isfile(mark):
         os.remove(mark)
     for s in steps:
         on.part("step_" + s)
-        cmd = [d, "run", "--rm", *user, "-e", "HOME=/tmp", "-e", f"JOBS={jobs}", "-v", f"{ROOT}:/src",
-               "-v", f"{volumes[0]}:/src/work/port-switch2", "-v", f"{volumes[1]}:/src/work/build-switch2", "-w", "/src", "inf2-switch2",
-               "bash", f"/src/switch2/scripts/{s}.sh"]
+        cmd = host.command(s, jobs)
         size = share * (1 - SHARE["image"]) * SHARE[s] / left
         code, last = run(on, log, cmd, at, size, follow=True)
         if code:

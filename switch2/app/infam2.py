@@ -29,6 +29,7 @@ import urllib.parse                                                   # noqa: E4
 import webbrowser                                                     # noqa: E402
 
 import atualiza                                                       # noqa: E402
+import linux                                                          # noqa: E402
 import motor                                                          # noqa: E402
 import registros                                                      # noqa: E402
 from textos import LANGS, system_language, t                          # noqa: E402
@@ -182,13 +183,41 @@ def window():
             button(low, "get_new", lambda: renew(), True).pack(side="right")
         if kind == "next":
             button(low, "open_folder", lambda: show_folder(S["home"])).pack(side="right")
+            button(low, "free", lambda: free()).pack(side="right", padx=px(8))
         if kind == "help":
-            button(low, "get_docker", lambda: webbrowser.open(DOCKER_PAGE)).pack(side="right")
+            if S["pc"] and S["pc"][0][0] == "pc_linux_none":
+                button(low, "turn_on", lambda: turn_on()).pack(side="right")
         button(low, "later" if kind == "news" else "back", lambda: steps()).pack(side="left")
         for w, key in words:
             if w.winfo_exists() and str(w).startswith(str(sheet)):
                 w.configure(text=tr(key))
         fit()
+
+    def turn_on():
+        """WSL, by Windows' own installer; asked a second time after a restart that did not help: its page"""
+        if kept.get("asked_wsl"):
+            webbrowser.open(linux.LEARN)
+            return
+        if linux.turn_on():
+            kept["asked_wsl"] = True
+            remember()
+            steps()
+            show_status("turned_on", fg=YELLOW)
+
+    def free():
+        if S["busy"] or not messagebox.askyesno("Infam2-Ounce", tr("free_ask"), parent=root):
+            return
+        S["busy"] = True
+        steps()
+        show_status("free")
+
+        def work():
+            try:
+                motor.free_space()
+                q.put(("end", "freed", (), GREEN))
+            except OSError as e:
+                q.put(("end", "error", (str(e),), RED))
+        threading.Thread(target=work, daemon=True).start()
 
     def show_folder(p):
         if os.name == "nt":
@@ -255,6 +284,7 @@ def window():
     side = tk.Frame(pc, bg=PANEL)
     side.grid(row=0, column=1, rowspan=4, padx=px(12))
     get = button(side, "get_docker", lambda: webbrowser.open(DOCKER_PAGE))
+    turn = button(side, "turn_on", lambda: turn_on())
     again = button(side, "again", lambda: check())
     again.pack(side="right")
 
@@ -289,6 +319,7 @@ def window():
     def show_status(key=None, *a, fg=INK):
         S["status"] = (key, a, fg)
         status.configure(text=tr(key, *a) if key else "", fg=fg)
+        root.after_idle(lambda: root.winfo_reqheight() > root.winfo_height() > 1 and fit())      # a long one takes two lines
 
     def show_hints():
         kind = S["needs"]
@@ -307,6 +338,10 @@ def window():
             get.pack(side="left", padx=(0, px(8)))
         else:
             get.pack_forget()
+        if S["pc"] and S["pc"][0][0] == "pc_linux_none":
+            turn.pack(side="left", padx=(0, px(8)))
+        else:
+            turn.pack_forget()
 
     def speak(code):
         S["lang"] = code
@@ -331,7 +366,7 @@ def window():
         try:
             os.makedirs(motor.WORK, exist_ok=True)
             with open(MEMORY, "w", encoding="utf-8") as f:
-                json.dump({"lang": S["lang"], **{n: v.get() for n, v in V.items()}}, f)
+                json.dump({"lang": S["lang"], "asked_wsl": bool(kept.get("asked_wsl")), **{n: v.get() for n, v in V.items()}}, f)
         except OSError:
             pass
 

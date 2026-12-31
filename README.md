@@ -123,7 +123,7 @@ This is a **beta**. The game plays, saves, rumbles and quits cleanly. Known prob
 | A PC with Windows | Windows 10 or 11, 64-bit. |
 | Free space | 65 GB, on an NTFS drive. |
 | Memory | 8 GB at least, 16 GB or more is much better. |
-| [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Free for personal use. The app tells you if it is missing. |
+| WSL | Part of Windows itself. If it is off, the app shows a button that turns it on; restart the PC after that. Nothing else has to be installed: the tools stay in the app's folder, and a button deletes them when you want. |
 | An internet connection | For the build tools, and Sony's own update files. |
 
 **Which copy?**

@@ -1,0 +1,37 @@
+#!/bin/bash
+# Runs inside the app's own Linux (linux.py), from the port's folder on the Windows side.
+#   setup <id>          one step of making it: work/linux-setup/step.sh with step.env, once for each id
+#   ready               keeps the environment the build needs
+#   run <step> <jobs>   switch2/scripts/<step>.sh, with the folders where the Docker build has them
+#   kept                is a translated game here?
+set -eu
+R="$PWD"; H=/var/infam2; mkdir -p "$H"
+# Nothing of Windows' PATH: its programs have the same names as the build's.
+export HOME=/root LANG=C.UTF-8 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+case "$1" in
+setup)
+    [ -f "$H/base.env" ] || cp "$R/work/linux-setup/base.env" "$H/base.env"
+    [ -e /etc/mtab ] || ln -s /proc/self/mounts /etc/mtab     # Docker makes it, pacman wants it
+    [ ! -f "$H/done-$2" ] || exit 0
+    . "$H/base.env"; . "$R/work/linux-setup/step.env"
+    export DEBIAN_FRONTEND=noninteractive
+    /bin/sh "$R/work/linux-setup/step.sh" < /dev/null
+    touch "$H/done-$2" ;;
+ready) cat "$H/base.env" "$R/work/linux-setup/step.env" > "$H/env" ;;
+kept) [ -f "$H/port/CMakeLists.txt" ] && [ -n "$(ls -A "$H/build" 2>/dev/null)" ] ;;
+run)
+    . "$H/env"
+    mkdir -p /src "$H/port" "$H/build"
+    if [ "$(stat -c %d:%i "$R")" != "$(stat -c %d:%i /src)" ]; then     # the first time since Windows started, or the folder moved
+        for m in /src/work/port-switch2 /src/work/build-switch2 /src; do ! mountpoint -q $m || umount $m; done
+        mount --bind "$R" /src
+    fi
+    for v in port build; do
+        mkdir -p /src/work/$v-switch2
+        mountpoint -q /src/work/$v-switch2 || mount --bind "$H/$v" /src/work/$v-switch2
+    done
+    cd /src
+    export HOME=/tmp JOBS="$3"
+    exec bash "/src/switch2/scripts/$2.sh" ;;
+*) exit 2 ;;
+esac

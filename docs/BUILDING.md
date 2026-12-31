@@ -15,6 +15,9 @@ build on Linux.
 
 ## Build
 
+The app does not use Docker on Windows: it runs the same image and the same steps in a WSL distribution of its own, in `work/linux`
+(`switch2/app/linux.py`; `INFAM2_DOCKER=1` makes it use Docker instead). By hand, Docker is the simple way.
+
 Every compile step runs inside the build image, so the PC needs nothing but Docker, bash and Python. Run the commands from the root of the
 checkout, in Git Bash (Windows) or a Linux shell.
 

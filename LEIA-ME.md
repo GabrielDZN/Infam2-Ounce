@@ -123,7 +123,7 @@ Isto é uma **beta**. O jogo roda, salva, vibra e fecha direito. Problemas conhe
 | Um PC com Windows | Windows 10 ou 11, 64 bits. |
 | Espaço livre | 65 GB, em um drive NTFS. |
 | Memória | 8 GB no mínimo; 16 GB ou mais é bem melhor. |
-| [Docker Desktop](https://www.docker.com/products/docker-desktop/) | Grátis para uso pessoal. O aplicativo avisa se estiver faltando. |
+| WSL | Já faz parte do Windows. Se estiver desligado, o aplicativo mostra um botão que liga; depois é só reiniciar o PC. Nada mais precisa ser instalado: as ferramentas ficam na pasta do aplicativo, e um botão as apaga quando você quiser. |
 | Internet | Para as ferramentas e os arquivos de atualização da própria Sony. |
 
 **Qual cópia?**
