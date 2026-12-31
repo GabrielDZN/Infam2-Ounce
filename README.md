@@ -160,7 +160,7 @@ Linux, or no app? [docs/BUILDING.md](docs/BUILDING.md) has every step by hand.
 | Buttons | |
 |---|---|
 | **L + R + ZL + ZR**, or **+** and **−** together | The menu inside the game: picture, world detail, effects, overlay. Changes show at once. |
-| **ZL + ZR**, held for a second | Takes a screenshot straight from the GPU, without loss. It goes to `switch/infamous2-port/prints`. |
+| **L3 + R3** together | Takes a screenshot straight from the GPU, without loss. It goes to `switch/infamous2-port/prints`. |
 | **+**, held for a second | Skips a cutscene. |
 
 ![The menu inside the game](docs/shots/game-menu.jpg)

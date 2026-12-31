@@ -161,7 +161,7 @@ Linux, ou prefere sem aplicativo? O [docs/BUILDING.md](docs/BUILDING.md) (em ing
 | Botões | |
 |---|---|
 | **L + R + ZL + ZR**, ou **+** e **−** juntos | O menu dentro do jogo: imagem, detalhes, efeitos, overlay. As mudanças aparecem na hora. |
-| **ZL + ZR**, segurando por um segundo | Tira um print direto da placa de vídeo, sem perda. Fica em `switch/infamous2-port/prints`. |
+| **L3 + R3** juntos | Tira um print direto da placa de vídeo, sem perda. Fica em `switch/infamous2-port/prints`. |
 | **+**, segurando por um segundo | Pula uma cutscene. |
 
 ![O menu dentro do jogo](docs/shots/game-menu.jpg)

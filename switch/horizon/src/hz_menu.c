@@ -108,7 +108,7 @@ static const hz_menu_item s_items[] = {
     {"AÇÕES", 0, K_HEADER},
     {"Salvar estes ajustes", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Valem também na próxima vez", ACT_SAVE},
     {"Desfazer tudo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta ao que era quando o jogo abriu", ACT_UNDO},
-    {"Tirar print", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou, jogando, segure só ZL+ZR por 1 segundo", ACT_SHOT},
+    {"Tirar print", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou, jogando, aperte L3 e R3 juntos", ACT_SHOT},
     {"Fechar", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou aperte B", ACT_CLOSE},
     {"Voltar ao menu inicial", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Reabre o jogo no menu. Salve a partida antes", ACT_RESTART},
     {"Sair do jogo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta para o hbmenu. Salve a partida antes", ACT_QUIT},
@@ -487,14 +487,13 @@ static void *menu_thread(void *unused)
         if (shot_at && now >= shot_at) { shot_at = 0; hz_shot_take(); }   /* the menu is off the picture by then */
         /* closed: the game gets the pad back once the buttons that closed the menu are up */
         if (releasing && (!held || now >= release_by)) { releasing = 0; if (!s_open) g_pad_overlay_open = 0; }
-        {   /* ZL and ZR alone, held for a second: a screenshot (hz_shot.c) */
+        {   /* both sticks pressed in: a screenshot (hz_shot.c). ZL and ZR would aim, and be in the picture aiming */
             static uint64_t since;
             static int fired;
-            const int both = (held & (HidNpadButton_ZL | HidNpadButton_ZR)) == (HidNpadButton_ZL | HidNpadButton_ZR) &&
-                             !(held & (HidNpadButton_L | HidNpadButton_R));
+            const int both = (held & (HidNpadButton_StickL | HidNpadButton_StickR)) == (HidNpadButton_StickL | HidNpadButton_StickR);
             if (!both || s_open) { since = 0; fired = 0; }
             else if (!since) since = now;
-            else if (!fired && now - since >= 1000) { fired = 1; hz_shot_take(); }
+            else if (!fired && now - since >= 250) { fired = 1; hz_shot_take(); }
         }
 #ifdef __SWITCH2__
         {   /* L and R and nothing else, not even a stick, held 3 s: the GPU at the dock's rate (hz2_dock.c). Aiming and
