@@ -53,6 +53,7 @@ static const choice c_cars[] = {{"100%", NULL}, {"50%", "0.5"}, {"Sem carros", "
 static const choice c_detail[] = {{"Nenhuma", "0"}, {"Leve", "2"}, {"Média (padrão)", "3"}, {"Alta", "5"}, {"Muito alta", "8"}};
 static const choice c_shadow[] = {{"1 nível (padrão)", "1"}, {"2 níveis", "2"}, {"Completas", "-1"}};
 static const choice c_scale[] = {{"540p (teste)", "0.75"}, {"720p", "1.0"}, {"900p", "1.25"}, {"1080p", "1.5"}};
+static const choice c_output[] = {{"720p (padrão)", "720"}, {"1080p, com FSR (teste)", "1080"}};
 static const choice c_aa[] = {{"Desligada", "off"}, {"FXAA", "fxaa"}, {"SMAA", "smaa"}};
 static const choice c_sharp[] = {{"Desligada", "0"}, {"Leve", "0.30"}, {"Forte", "0.60"}};
 static const choice c_tex[] = {{"2048", "2048"}, {"4096 (padrão)", "4096"}};
@@ -79,6 +80,7 @@ static const item s_items[] = {
     {"IMAGEM", NULL, NULL, 0, 0, NULL},
     {"Sombras do sol", "HZ_DETAIL_SHADOWS", C(c_shadow), 0, "Completas: a luz no rosto do Cole pode melhorar, mas custa fps"},
     {"Resolução interna", "PS3RECOMP_RENDER_SCALE", C(c_scale), 1, "Menor = mais fps e menos nitidez. Acima de 720p ainda é teste"},
+    {"Saída na tela", "HZ_OUTPUT", C(c_output), 0, "Em 1080p, o FSR amplia a resolução interna. Pesa na placa de vídeo"},
     {"Suavização", "PS3RECOMP_AA", C(c_aa), 1, "SMAA é melhor e um pouco mais pesada"},
     {"Nitidez", "PS3RECOMP_SHARPEN", C(c_sharp), 0, "Realça os contornos"},
     {"Medidor na tela", "HZ_FPS_HUD", C(c_hud), 2, "Completo mostra fps, núcleos, GPU, RAM e o que está gargalando"},

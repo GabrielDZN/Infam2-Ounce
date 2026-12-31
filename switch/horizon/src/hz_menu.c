@@ -17,6 +17,9 @@
 #include <hz_fps_hud.h>
 #include <hz_perf.h>
 #include <hz_quit.h>
+#ifdef __SWITCH2__
+#include "hz2_dock.h"
+#endif
 #include <hz_rumble.h>
 #include <switch.h>
 #include <ps3emu/ps3_settings.h>
@@ -34,7 +37,7 @@ int inf2_movie_skip_ring(float *fill, float *alpha, int *glyph);   /* engine/lib
 
 enum { K_HEADER, K_INT, K_FLOAT, K_TOGGLE, K_CHOICE, K_ACTION };
 enum { OFF_NONE, OFF_AT_MIN, OFF_AT_MAX };
-enum { ACT_SAVE = 1, ACT_CLOSE, ACT_UNDO, ACT_REPORT, ACT_RESTART, ACT_QUIT };
+enum { ACT_SAVE = 1, ACT_CLOSE, ACT_UNDO, ACT_REPORT, ACT_DOCK, ACT_RESTART, ACT_QUIT };
 volatile int hz_report_request;   /* hz_entry.c's main loop: write a REPORT and a profile */
 
 typedef struct {
@@ -93,6 +96,9 @@ static const hz_menu_item s_items[] = {
     {"Salvar estes ajustes", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Valem também na próxima vez", ACT_SAVE},
     {"Desfazer tudo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta ao que era quando o jogo abriu", ACT_UNDO},
     {"Gravar log de 60 s", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou, jogando, segure ZL+ZR por 1,5 segundo", ACT_REPORT},
+#ifdef __SWITCH2__
+    {"Modo D: placa de vídeo do dock", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou segure só L+R por 3 s. Use o carregador", ACT_DOCK},
+#endif
     {"Fechar", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou aperte B", ACT_CLOSE},
     {"Voltar ao menu inicial", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Reabre o jogo no menu. Salve a partida antes", ACT_RESTART},
     {"Sair do jogo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta para o hbmenu. Salve a partida antes", ACT_QUIT},
@@ -469,12 +475,25 @@ static void *menu_thread(void *unused)
             else if (!since) since = now;
             else if (!fired && now - since >= 1500) { fired = 1; hz_capture_start("ZL+ZR", 0); }
         }
+#ifdef __SWITCH2__
+        {   /* L and R and nothing else, not even a stick, held 3 s: the GPU at the dock's rate (hz2_dock.c). Aiming and
+             * shooting is L and R too, but hardly for 3 s with both sticks at rest. */
+            static uint64_t since;
+            static int fired;
+            if (held != (HidNpadButton_L | HidNpadButton_R) || s_open) { since = 0; fired = 0; }
+            else if (!since) since = now;
+            else if (!fired && now - since >= 3000) { fired = 1; hz2_dock_toggle(); }
+        }
+#endif
         if (!s_open) {   /* a cutscene movie: "hold + to skip" at the bottom, filling up while it is held */
             float fill = 0, alpha = 0;
             int glyph = -1;
             char log_note[HZ_MENU_COLS + 1];
             const int movie = inf2_movie_skip_ring(&fill, &alpha, &glyph) && alpha > 0;
-            const int log = !movie && hz_capture_banner(log_note, sizeof log_note);
+            int log = !movie && hz_capture_banner(log_note, sizeof log_note);
+#ifdef __SWITCH2__
+            if (!movie && !log && hz2_dock_banner(log_note, sizeof log_note)) log = 2;
+#endif
             const int want = movie || log;
             if (log) {
                 hz_menu_view v;
@@ -529,6 +548,9 @@ static void *menu_thread(void *unused)
                     if (hz_capture_start("menu", 1500)) { close_menu(); releasing = 1; release_by = now + 1500; continue; }
                     note("Já estou gravando um log");
                 }
+#ifdef __SWITCH2__
+                else if (it->action == ACT_DOCK) { hz2_dock_toggle(); close_menu(); releasing = 1; release_by = now + 1500; continue; }
+#endif
                 else if (it->action == ACT_RESTART) {
                     if (now >= s_quit_until) { note("Aperte A de novo para reabrir no menu inicial"); s_quit_until = s_note_until; }
                     else if (hz_quit_restart()) { note("Voltando ao menu inicial..."); layout(); }

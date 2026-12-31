@@ -5,6 +5,9 @@
 #include <hz_layer.h>
 #include <hz_limit.h>
 #include "hz_place_table.h"
+#ifdef __SWITCH2__
+#include "hz2_dock.h"
+#endif
 #include <switch.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -151,6 +154,17 @@ static void *perf_thread(void *unused)
         if (all) { v.bar[r] = bar((int)(taken * 100 / all)); snprintf(v.text[r++], sizeof v.text[0], "RAM      %3d%%", (int)(taken * 100 / all)); }
         snprintf(v.text[r], sizeof v.text[r], "%.1f ms  %u MHz  %.1f GB", gpu_ms, s_cpu_mhz, (double)taken / 1073741824.0);
         v.style[r++] = HZ_MENU_HINT;
+#ifdef __SWITCH2__
+        hz2_dock_info dock;
+        hz2_dock_get(&dock);
+        if (dock.state == HZ2_DOCK_ON) {   /* the CPU as measured: red when it runs well under its set rate */
+            snprintf(v.text[r], sizeof v.text[r], "D  GPU %u  CPU %u  %uC", dock.gpu_mhz, dock.cpu_mhz, dock.celsius);
+            v.style[r++] = dock.cpu_mhz * 4 < dock.cpu_set_mhz * 3 ? HZ_MENU_ALARM : HZ_MENU_CALM;
+        } else if (dock.state != HZ2_DOCK_OFF) {
+            snprintf(v.text[r], sizeof v.text[r], dock.state == HZ2_DOCK_ASKING ? "D?" : "D!  RECUSADO");
+            v.style[r++] = HZ_MENU_HINT;
+        }
+#endif
 
         static const struct { const char *verdict, *who; uint8_t style; } says[] = {
             [HZ_LIMIT_NONE] = {"SEM GARGALO", NULL, HZ_MENU_TITLE},

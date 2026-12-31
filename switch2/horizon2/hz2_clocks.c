@@ -3,7 +3,7 @@
  * The port is CPU bound, and handheld Switch 2 runs homebrew at 1100 MHz. fastcars (docs/HANDOFF_SWITCH2_NEXT.md,
  * section F) measured on this hardware: the CPU alone to 1702 MHz (the firmware snaps it to 1689) holds, measured
  * ~1686 MHz; raising the GPU or the memory clock in handheld makes the firmware run the CPU at exactly half its set
- * rate, which clkrst does not report. So only the CPU is touched here, and the real speed is measured (dependent
+ * rate, which clkrst does not report. So only the CPU is touched here (the GPU: hz2_dock.c, when the player asks), and the real speed is measured (dependent
  * adds timed by the thread's own run time) and logged, so a throttle shows.
  *
  *   HZ2_CPU_MHZ=<MHz>   the CPU clock to ask for (default 1702; 0 = leave it alone). Read again every 10 s, so
@@ -45,6 +45,14 @@ static unsigned measure_mhz(void)
     if (R_FAILED(svcGetInfo(&run1, InfoType_ThreadTickCount, CUR_THREAD_HANDLE, TickCountInfo_Total))) return 0;
     const double secs = (double)(run1 - run0) / (double)armGetSystemTickFreq();
     return secs > 0 ? (unsigned)(ITERS * 16.0 / secs / 1e6) : 0;
+}
+
+unsigned hz2_clocks_measure(unsigned *set_mhz)
+{
+    u32 now = 0;
+    if (s_open) clkrstGetClockRate(&s_cpu, &now);
+    *set_mhz = now / 1000000u;
+    return measure_mhz();
 }
 
 static void apply(u32 mhz)

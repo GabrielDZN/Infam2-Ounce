@@ -4,7 +4,7 @@
  * (SDL_CreateWindow with SDL_WINDOW_VULKAN, SDL_Vulkan_CreateSurface, ...). devkitPro's SDL2 for
  * Switch draws through EGL and has no Vulkan side. The calls the backend makes are answered here
  * instead (linked with --wrap=<each>), so the engine source stays as it is:
- *   - the "window" is libnx's default native window (the whole screen, 1280x720);
+ *   - the "window" is libnx's default native window (the whole screen, 1280x720 or 1920x1080);
  *   - the surface is Mesa NVK's VK_NN_vi_surface on that window (the same call the Captain
  *     America port's presenter makes);
  *   - there are no window events, no mouse, no fullscreen switch: those calls do nothing.
@@ -17,12 +17,21 @@
 #include <vulkan/vulkan.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 void hz_screen_handover(int request);
 PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance instance, const char *name);
 
-enum { HZ_SCREEN_W = 1280, HZ_SCREEN_H = 720 };
+/* HZ_OUTPUT=1080: the picture leaves at 1920x1080, scaled up from the internal resolution by the engine's own FSR 1 (vk_postfx.c). */
+static int screen_big(void)
+{
+    static int big = -1;
+    if (big < 0) { const char *e = getenv("HZ_OUTPUT"); big = e && atoi(e) == 1080; }
+    return big;
+}
+#define HZ_SCREEN_W (screen_big() ? 1920 : 1280)
+#define HZ_SCREEN_H (screen_big() ? 1080 : 720)
 enum { HZ_SDL_INIT_VIDEO = 0x00000020u };
 enum { HZ_SDL_WINDOW_SHOWN = 0x00000004u, HZ_SDL_WINDOW_INPUT_FOCUS = 0x00000200u, HZ_SDL_WINDOW_VULKAN = 0x10000000u };
 typedef struct { uint32_t format; int w, h, refresh_rate; void *driverdata; } hz_display_mode;   /* SDL_DisplayMode */

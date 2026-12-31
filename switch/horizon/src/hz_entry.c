@@ -470,6 +470,7 @@ static void flush_logs(void)
 #include <switch2/memory/heap.h>
 #include "hz2_heap.h"
 #include "hz2_clocks.h"
+#include "hz2_dock.h"
 #include <ps3emu/ps3_settings.h>
 static void live_status(void)
 {
@@ -579,6 +580,10 @@ static int open_log_sink(int channel, const char *path)
 #ifdef __SWITCH2__
     /* Switch 2: open/append/close per flush, so the files can be read over FTP while the game runs. The
      * standard streams keep their descriptors (the return value -1): every write goes through stream_write. */
+    if (channel == LOG_ERR) {   /* the last run's stays: "Voltar ao menu inicial" starts a new one at once */
+        remove(HZ_APP "/logs/stderr.log.prev");
+        rename(path, HZ_APP "/logs/stderr.log.prev");
+    }
     s_logs[channel] = hz_log_create_path(path);
     return -1;
 #else
@@ -1102,6 +1107,7 @@ static void core_usage_sample(void)
 static void quit_finish(void)   /* hz_quit_title: what outlives the process */
 {
     hz_capture_stop();   /* a log being recorded: written now */
+    hz2_dock_restore();
     hz2_clocks_restore();
     if (!s_quiet) finish_logs();
 }
