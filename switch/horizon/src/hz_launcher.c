@@ -1,4 +1,5 @@
-/* The menu before the game starts (Switch 2 port, 2026-12-30). Portuguese, on libnx's text console.
+/* The menu before the game starts (Switch 2 port, 2026-12-30). Portuguese, drawn by hz_ui.c into the console's
+ * screen (hz_console.h); HZ_LAUNCHER=text, or a screen that cannot be drawn on, gives the plain text menu.
  *
  * Everything it sets is an env.txt line, so the file, this menu and the in-game one (L+R+ZL+ZR) always agree. A choice
  * whose value is NULL removes the line (the port's default). HZ_LAUNCHER=0: no menu. It starts the game by itself after
@@ -11,8 +12,10 @@
  * c = each call also runs the game's version and is compared with it (slow; the table goes to stderr.log).
  * HZ_OPT's are applied under env.txt (a line there wins), in the constructor that reads it: a few are read before main(),
  * so a level changed in the menu is complete from the next start on. */
+#include <hz_console.h>
 #include <hz_launcher.h>
 #include <hz_menu.h>
+#include <hz_ui.h>
 #include <inf2_versao.h>
 #include <switch.h>
 #include <stdarg.h>
@@ -35,49 +38,49 @@ typedef struct {
     const char *hint;
 } item;
 
-static const choice c_voice[] = {{"Do console", NULL}, {"Portugues (Brasil)", "brazilian"}, {"Ingles", "english"},
-    {"Espanhol (latino)", "latino"}, {"Espanhol (Espanha)", "spanish"}, {"Frances", "french"}, {"Italiano", "italian"},
-    {"Alemao", "german"}, {"Portugues (Portugal)", "portuguese"}, {"Japones", "japanese"}};
+static const choice c_voice[] = {{"Do console", NULL}, {"Português (Brasil)", "brazilian"}, {"Inglês", "english"},
+    {"Espanhol (latino)", "latino"}, {"Espanhol (Espanha)", "spanish"}, {"Francês", "french"}, {"Italiano", "italian"},
+    {"Alemão", "german"}, {"Português (Portugal)", "portuguese"}, {"Japonês", "japanese"}};
 static const choice c_cap[] = {{"30", "30"}, {"40", "40"}, {"60", "60"}, {"Sem limite", "0"}};
 static const choice c_onoff[] = {{"Desligado", "0"}, {"Ligado", "1"}};
 static const choice c_rumble[] = {{"Desligada", "0"}, {"Fraca", "50"}, {"Normal", "100"}, {"Forte", "150"}};
 static const choice c_opt[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}};
 static const choice c_main[] = {{"Desligadas", "0"}, {"Seguras", "1"}, {"Todas (teste)", "2"}, {"Seguras + conferir", "1c"}, {"Todas + conferir", "2c"}};
-static const choice c_draws[] = {{"1 nucleo (como antes)", "0"}, {"2 nucleos", "1"}, {"2 nucleos, mais (teste)", "2"}};
+static const choice c_draws[] = {{"1 núcleo (como antes)", "0"}, {"2 núcleos", "1"}, {"2 núcleos, mais (teste)", "2"}};
 static const choice c_trim[] = {{"Desligado", "0"}, {"Ligado", "1"}};
 static const choice c_peds[] = {{"100%", NULL}, {"75%", "0.75"}, {"50%", "0.5"}, {"25%", "0.25"}};
 static const choice c_cars[] = {{"100%", NULL}, {"50%", "0.5"}, {"Sem carros", "0"}};
-static const choice c_detail[] = {{"Nenhuma", "0"}, {"Leve", "2"}, {"Media (padrao)", "3"}, {"Alta", "5"}, {"Muito alta", "8"}};
-static const choice c_shadow[] = {{"1 nivel (padrao)", "1"}, {"2 niveis", "2"}, {"Completas", "-1"}};
+static const choice c_detail[] = {{"Nenhuma", "0"}, {"Leve", "2"}, {"Média (padrão)", "3"}, {"Alta", "5"}, {"Muito alta", "8"}};
+static const choice c_shadow[] = {{"1 nível (padrão)", "1"}, {"2 níveis", "2"}, {"Completas", "-1"}};
 static const choice c_scale[] = {{"540p (teste)", "0.75"}, {"720p", "1.0"}, {"900p", "1.25"}, {"1080p", "1.5"}};
 static const choice c_aa[] = {{"Desligada", "off"}, {"FXAA", "fxaa"}, {"SMAA", "smaa"}};
 static const choice c_sharp[] = {{"Desligada", "0"}, {"Leve", "0.30"}, {"Forte", "0.60"}};
-static const choice c_tex[] = {{"2048", "2048"}, {"4096 (padrao)", "4096"}};
-static const choice c_hud[] = {{"Desligado", "0"}, {"So fps", "1"}, {"Completo", "2"}};
+static const choice c_tex[] = {{"2048", "2048"}, {"4096 (padrão)", "4096"}};
+static const choice c_hud[] = {{"Desligado", "0"}, {"Só fps", "1"}, {"Completo", "2"}};
 #define C(x) x, (int)(sizeof x / sizeof x[0])
 
 static const item s_items[] = {
     {"JOGO", NULL, NULL, 0, 0, NULL},
     {"Dublagem", "PS3_VOICE_LANG", C(c_voice), 0, "O idioma das vozes e das cutscenes"},
     {"Legendas e menus", "PS3_TEXT_LANG", C(c_voice), 0, "Pode ser diferente da dublagem"},
-    {"Limite de fps", "PS3RECOMP_FPS_CAP", C(c_cap), 0, "30 e o ritmo original; sem limite serve para medir"},
-    {"Pular cutscenes com +", "PS3_MOVIE_SKIP", C(c_onoff), 1, "Segure + por um segundo durante um video"},
-    {"Vibracao", "PS3_RUMBLE_STRENGTH", C(c_rumble), 2, "Forca da vibracao dos controles"},
+    {"Limite de fps", "PS3RECOMP_FPS_CAP", C(c_cap), 0, "30 é o ritmo original; sem limite serve para medir"},
+    {"Pular cutscenes com +", "PS3_MOVIE_SKIP", C(c_onoff), 1, "Segure + por um segundo durante um vídeo"},
+    {"Vibração", "PS3_RUMBLE_STRENGTH", C(c_rumble), 2, "Força da vibração dos controles"},
     {"DESEMPENHO", NULL, NULL, 0, 0, NULL},
-    {"Otimizacoes da 286", "HZ_OPT", C(c_opt), 1, "Comece por Seguras. Se mudar, feche e abra o jogo de novo"},
-    {"Funcoes refeitas (v0.7)", "HZ_MAIN", C(c_main), 0, "Alivia a tarefa principal. Conferir e lento: so para achar erros"},
-    {"Tarefa dos desenhos", "HZ_DRAW_THREADS", C(c_draws), 0, "Passa parte do preparo da imagem para um nucleo parado"},
-    {"Corte de triangulos", "PS3RECOMP_MESH_TRIM", C(c_trim), 0, "Ligado quebra o rosto do Cole ao longe"},
+    {"Otimizações da 286", "HZ_OPT", C(c_opt), 1, "Comece por Seguras. Se mudar, feche e abra o jogo de novo"},
+    {"Funções refeitas (v0.7)", "HZ_MAIN", C(c_main), 0, "Alivia a tarefa principal. Conferir é lento: só para achar erros"},
+    {"Tarefa dos desenhos", "HZ_DRAW_THREADS", C(c_draws), 0, "Passa parte do preparo da imagem para um núcleo parado"},
+    {"Corte de triângulos", "PS3RECOMP_MESH_TRIM", C(c_trim), 0, "Ligado quebra o rosto do Cole ao longe"},
     {"Pedestres", "HZ_PED_DENSITY", C(c_peds), 0, "Menos gente na rua, mais fps"},
-    {"Transito", "HZ_TRAFFIC", C(c_cars), 0, "Menos carros, mais fps"},
-    {"Reducao de detalhes", "HZ_DETAIL_STEP", C(c_detail), 2, "Mais reducao, mais fps e objetos mais simples ao longe"},
-    {"Texturas na memoria", "PS3RECOMP_ENG_TEXCACHE", C(c_tex), 1, "Mais RAM em uso, menos recarga de texturas"},
+    {"Trânsito", "HZ_TRAFFIC", C(c_cars), 0, "Menos carros, mais fps"},
+    {"Redução de detalhes", "HZ_DETAIL_STEP", C(c_detail), 2, "Mais redução, mais fps e objetos mais simples ao longe"},
+    {"Texturas na memória", "PS3RECOMP_ENG_TEXCACHE", C(c_tex), 1, "Mais RAM em uso, menos recarga de texturas"},
     {"IMAGEM", NULL, NULL, 0, 0, NULL},
     {"Sombras do sol", "HZ_DETAIL_SHADOWS", C(c_shadow), 0, "Completas pode melhorar a luz no rosto do Cole; custa fps"},
-    {"Resolucao interna", "PS3RECOMP_RENDER_SCALE", C(c_scale), 1, "Menor = mais fps e menos nitidez. Acima de 720p ainda e teste"},
-    {"Suavizacao", "PS3RECOMP_AA", C(c_aa), 1, "SMAA e melhor e um pouco mais pesada"},
-    {"Nitidez", "PS3RECOMP_SHARPEN", C(c_sharp), 0, "Realca os contornos"},
-    {"Medidor na tela", "HZ_FPS_HUD", C(c_hud), 2, "Completo mostra fps, media, CPU, GPU e RAM"},
+    {"Resolução interna", "PS3RECOMP_RENDER_SCALE", C(c_scale), 1, "Menor = mais fps e menos nitidez. Acima de 720p ainda é teste"},
+    {"Suavização", "PS3RECOMP_AA", C(c_aa), 1, "SMAA é melhor e um pouco mais pesada"},
+    {"Nitidez", "PS3RECOMP_SHARPEN", C(c_sharp), 0, "Realça os contornos"},
+    {"Medidor na tela", "HZ_FPS_HUD", C(c_hud), 2, "Completo mostra fps, média, CPU, GPU e RAM"},
 };
 enum { N = sizeof s_items / sizeof s_items[0], ROW_START = N, ROW_RESET, ROW_QUIT, ROWS };
 
@@ -187,40 +190,70 @@ static int store(void)
     hz_launcher_early();   /* the level just chosen, for this run too */
     return hz_launcher_env_write(ENV_FILE, p, n);
 }
-static void draw(int sel, int left, const char *note)
+static const char *value_of(int i) { return s_pick[i] < 0 ? s_other[i] : s_items[i].choices[s_pick[i]].label; }
+static void draw_text(int sel, int left, const char *note)
 {
+    char label[64], value[64], hint[128];   /* the console's letters have no accents */
     out("\x1b[2;1H\x1b[36;1m   inFAMOUS 2 - Switch 2   versao " INF2_VERSAO "\x1b[0m\x1b[K\n\n");
     for (int i = 0; i < N; ++i) {
         const item *it = &s_items[i];
         if (!it->key) { out("\x1b[33;1m   %s\x1b[0m\x1b[K\n", it->label); continue; }
-        const char *v = s_pick[i] < 0 ? s_other[i] : it->choices[s_pick[i]].label;
-        out("%s   %s %-26s < %-20s >\x1b[0m\x1b[K\n", i == sel ? "\x1b[7m" : "", i == sel ? ">" : " ", it->label, v);
+        hz_ui_plain(label, sizeof label, it->label);
+        hz_ui_plain(value, sizeof value, value_of(i));
+        out("%s   %s %-26s < %-20s >\x1b[0m\x1b[K\n", i == sel ? "\x1b[7m" : "", i == sel ? ">" : " ", label, value);
     }
     out("\x1b[K\n%s   %s INICIAR O JOGO\x1b[0m\x1b[K\n", sel == ROW_START ? "\x1b[7m" : "", sel == ROW_START ? ">" : " ");
     out("%s   %s Restaurar o padrao\x1b[0m\x1b[K\n", sel == ROW_RESET ? "\x1b[7m" : "", sel == ROW_RESET ? ">" : " ");
     out("%s   %s Sair para o hbmenu\x1b[0m\x1b[K\n\x1b[K\n", sel == ROW_QUIT ? "\x1b[7m" : "", sel == ROW_QUIT ? ">" : " ");
-    out("   %s\x1b[K\n\x1b[K\n", note ? note : sel < N && s_items[sel].hint ? s_items[sel].hint : "");
+    hz_ui_plain(hint, sizeof hint, note ? note : sel < N && s_items[sel].hint ? s_items[sel].hint : "");
+    out("   %s\x1b[K\n\x1b[K\n", hint);
     out("   Cima/Baixo: escolher   Esquerda/Direita: mudar   A: confirmar   +: iniciar\x1b[K\n");
     if (left > 0) out("   O jogo comeca sozinho em %d s. Aperte qualquer botao para ficar aqui.\x1b[K\n", left);
     else out("\x1b[K\n");
+}
+/* The same, drawn: one section at a time, the one the cursor is in or was in last. 0 = the screen cannot be drawn on. */
+static int draw_picture(int sel, int left, float left_part, const char *note, unsigned ms)
+{
+    static const char *const about[] = {"Abre o jogo com as opções escolhidas",
+        "Volta todas as opções ao padrão do port", "Volta ao hbmenu sem abrir o jogo"};
+    static int shown;
+    uint32_t stride, *pixels = hz_console_pixels(&stride);
+    if (!pixels) return 0;
+    hz_ui_view v = {.version = INF2_VERSAO, .row = -1, .action = sel >= N ? sel - N : HZ_UI_NONE, .left = left, .left_part = left_part,
+                    .ms = ms, .notice = note != NULL, .hint = note ? note : sel < N ? s_items[sel].hint : about[sel - N]};
+    int tab = -1, head = 0;
+    for (int i = 0; i <= sel && i < N; ++i) if (!s_items[i].key) ++tab;
+    if (sel < N) shown = tab;
+    v.tab = shown;
+    tab = -1;
+    for (int i = 0; i < N; ++i)
+        if (!s_items[i].key && ++tab < HZ_UI_TABS) { v.tabs[tab] = s_items[i].label; if (tab == shown) head = i + 1; }
+    if (sel < N && sel - head >= HZ_UI_ROWS) head = sel - HZ_UI_ROWS + 1;
+    for (int i = head; i < N && s_items[i].key && v.nrows < HZ_UI_ROWS; ++i) {
+        if (i == sel) v.row = v.nrows;
+        v.rows[v.nrows++] = (hz_ui_row){s_items[i].label, value_of(i), s_items[i].count, s_pick[i]};
+    }
+    hz_ui_draw(pixels, stride, &v);
+    return 1;
 }
 
 int hz_launcher_run(void)
 {
     const char *e = getenv("HZ_LAUNCHER");
     if (e && !strcmp(e, "0")) return 1;
+    int picture = !(e && !strcmp(e, "text")) && hz_ui_open();
     e = getenv("HZ_LAUNCHER_SECONDS");
     int seconds = e && *e ? atoi(e) : 10;
     PadState pad;
     padInitializeAny(&pad);
     load();
-    int sel = ROW_START, touched = seconds <= 0, start = 0, armed = 0;
+    int sel = ROW_START, touched = seconds <= 0, start = 0, armed = 0, quit = 0, left_was = -1;
     const char *note = NULL;
     const u64 begin = armGetSystemTick(), freq = armGetSystemTickFreq();
-    u64 repeat_at = 0;
+    u64 repeat_at = 0, drawn_at = 0;
     const u64 up = HidNpadButton_AnyUp, down = HidNpadButton_AnyDown, l = HidNpadButton_AnyLeft, r = HidNpadButton_AnyRight;
     out("\x1b[2J");
-    while (!start && appletMainLoop()) {
+    while (!start && !quit && appletMainLoop()) {
         padUpdate(&pad);
         u64 pressed = padGetButtonsDown(&pad);
         const u64 held = padGetButtons(&pad), now = armGetSystemTick();
@@ -236,21 +269,28 @@ int hz_launcher_run(void)
             s_pick[sel] = s_pick[sel] < 0 ? s_items[sel].def : (s_pick[sel] + (pressed & l ? n - 1 : 1)) % n;
         } else if (sel == ROW_RESET && (pressed & HidNpadButton_A)) {
             for (int i = 0; i < N; ++i) s_pick[i] = s_items[i].def;
-            note = "Tudo no padrao. Escolha INICIAR para gravar.";
-        } else if (sel == ROW_QUIT && (pressed & HidNpadButton_A)) return 0;
+            note = "Tudo no padrão. Escolha INICIAR para gravar.";
+        } else if (sel == ROW_QUIT && (pressed & HidNpadButton_A)) quit = 1;
         else if (sel == ROW_START && (pressed & HidNpadButton_A)) start = 1;
         if (pressed & HidNpadButton_Plus) start = 1;
         const int left = touched ? 0 : seconds - (int)((now - begin) / freq);
         if (!touched && left <= 0) start = 1;
-        draw(sel, left, note);
+        if (picture) {   /* at once when something changed, else 30 times a second */
+            if (!pressed && left == left_was && now - drawn_at < freq / 30) { svcSleepThread(5000000ll); continue; }
+            left_was = left; drawn_at = now;
+            const float part = touched ? 0 : 1 - (float)(now - begin) / ((float)freq * (float)seconds);
+            if (!draw_picture(sel, left, part, note, (unsigned)((now - begin) / (freq / 1000)))) { picture = 0; hz_ui_close(); out("\x1b[2J"); }
+        }
+        if (!picture) draw_text(sel, left, note);
         consoleUpdate(NULL);
     }
-    if (!start) return 0;   /* HOME > Close while the menu was open */
+    if (picture) hz_ui_close();
+    if (!start || quit) return 0;   /* "Sair", or HOME > Close while the menu was open */
     out("\x1b[2J\x1b[1;1H");
     if (touched && seconds > 0) {
         const int ok = store();
         fprintf(stderr, "[launcher] settings %s\n", ok ? "saved to env.txt" : "NOT saved (env.txt cannot be written)");
-        if (!ok) out("Aviso: nao consegui gravar as escolhas; as escolhas valem so para esta vez.\n");
+        if (!ok) out("Aviso: nao consegui gravar; as escolhas valem so para esta vez.\n");
     } else if (touched) store();
     for (int i = 0; i < N; ++i)
         if (s_items[i].key) { const char *v = getenv(s_items[i].key); fprintf(stderr, "[launcher] %s=%s\n", s_items[i].key, v ? v : "(default)"); }

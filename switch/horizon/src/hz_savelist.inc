@@ -12,19 +12,6 @@ static uint64_t s_sl_open_ms;
 
 static int savelist_wanted(void) { return __atomic_load_n(&s_sl_wait, __ATOMIC_ACQUIRE); }
 
-static void ascii(char *out, size_t cap, const char *in)   /* UTF-8 to plain letters: the panel's font has no accents */
-{
-    static const char latin[] = "AAAAAAACEEEEIIIIDNOOOOOXOUUUUYTSAAAAAAACEEEEIIIIDNOOOOO/OUUUUYTY";   /* U+00C0..U+00FF */
-    size_t n = 0;
-    for (const unsigned char *p = (const unsigned char *)in; *p && n + 1 < cap;) {
-        if (*p < 0x80) { out[n++] = *p == '`' ? '\'' : (char)*p; ++p; }
-        else if (*p == 0xC3 && (p[1] & 0xC0) == 0x80) { out[n++] = latin[p[1] & 63]; p += 2; }
-        else if (p[0] == 0xE2 && p[1] == 0x80 && (p[2] == 0x98 || p[2] == 0x99)) { out[n++] = '\''; p += 3; }
-        else { ++p; while ((*p & 0xC0) == 0x80) ++p; out[n++] = ' '; }
-    }
-    out[n] = 0;
-}
-
 static void savelist_layout(void)
 {
     hz_menu_view v;
@@ -36,42 +23,42 @@ static void savelist_layout(void)
     v.style[r++] = HZ_MENU_TITLE;
     ++r;
     if (s_sl_ask) {
-        snprintf(v.text[r], sizeof v.text[r], " SUBSTITUIR ESTE SAVE?"); v.style[r++] = HZ_MENU_HEADER;
-        ascii(a, sizeof a, s_sl.entries[s_sl_cur].subtitle[0] ? s_sl.entries[s_sl_cur].subtitle : s_sl.entries[s_sl_cur].dir);
+        snprintf(v.text[r], sizeof v.text[r], " Substituir este save?"); v.style[r++] = HZ_MENU_HEADER;
+        hz_menu_latin(a, sizeof a, s_sl.entries[s_sl_cur].subtitle[0] ? s_sl.entries[s_sl_cur].subtitle : s_sl.entries[s_sl_cur].dir);
         snprintf(v.text[r++], sizeof v.text[0], "   %.42s", a);
         ++r;
-        snprintf(v.text[r], sizeof v.text[r], "   NAO"); v.style[r++] = s_sl_yes ? HZ_MENU_NORMAL : HZ_MENU_SELECTED;
-        snprintf(v.text[r], sizeof v.text[r], "   SIM, SUBSTITUIR"); v.style[r++] = s_sl_yes ? HZ_MENU_SELECTED : HZ_MENU_NORMAL;
+        snprintf(v.text[r], sizeof v.text[r], "   N\xE3o"); v.style[r++] = s_sl_yes ? HZ_MENU_NORMAL : HZ_MENU_SELECTED;
+        snprintf(v.text[r], sizeof v.text[r], "   Sim, substituir"); v.style[r++] = s_sl_yes ? HZ_MENU_SELECTED : HZ_MENU_NORMAL;
     } else {
         enum { SHOWN = 8 };
         int first = s_sl_cur - SHOWN / 2;
         if (first > s_sl.n - SHOWN) first = s_sl.n - SHOWN;
         if (first < 0) first = 0;
-        if (!s_sl.n) snprintf(v.text[r++], sizeof v.text[0], "   NENHUM SAVE ENCONTRADO");
+        if (!s_sl.n) snprintf(v.text[r++], sizeof v.text[0], "   Nenhum save encontrado");
         for (int i = first; i < s_sl.n && i < first + SHOWN; ++i) {
             const ps3_savedlg_entry *e = &s_sl.entries[i];
             const int style = i == s_sl_cur ? HZ_MENU_SELECTED : HZ_MENU_NORMAL;
             const size_t dl = strlen(e->dir);
             when[0] = 0;
-            if (e->is_new) { snprintf(a, sizeof a, "+ NOVO SAVE"); b[0] = 0; }
+            if (e->is_new) { snprintf(a, sizeof a, "+ Novo save"); b[0] = 0; }
             else {
-                ascii(a, sizeof a, e->subtitle[0] ? e->subtitle : e->title[0] ? e->title : e->dir);
+                hz_menu_latin(a, sizeof a, e->subtitle[0] ? e->subtitle : e->title[0] ? e->title : e->dir);
                 char line[96];
                 snprintf(line, sizeof line, "%.*s", (int)strcspn(e->detail, "\r\n"), e->detail);
-                ascii(b, sizeof b, line);
+                hz_menu_latin(b, sizeof b, line);
                 const time_t t = (time_t)e->mtime;
                 struct tm tm;
                 if (e->mtime > 0 && localtime_r(&t, &tm)) strftime(when, sizeof when, "%d/%m/%Y %H:%M", &tm);
             }
             snprintf(v.text[r], sizeof v.text[r], " %.43s", a); v.style[r++] = (uint8_t)style;
             snprintf(v.text[r], sizeof v.text[r], "   %-17s%s%.14s", when,
-                     dl > 2 && !strcmp(e->dir + dl - 2, "_0") ? "AUTOMATICO " : "", b);
+                     dl > 2 && !strcmp(e->dir + dl - 2, "_0") ? "Autom\xE1tico " : "", b);
             v.style[r++] = (uint8_t)style;
         }
-        if (s_sl.n > SHOWN) snprintf(v.text[r++], sizeof v.text[0], "   %d DE %d", s_sl_cur + 1, s_sl.n);
+        if (s_sl.n > SHOWN) snprintf(v.text[r++], sizeof v.text[0], "   %d de %d", s_sl_cur + 1, s_sl.n);
     }
     ++r;
-    snprintf(v.text[r], sizeof v.text[r], " CIMA/BAIXO ESCOLHER   A CONFIRMAR   B VOLTAR"); v.style[r++] = HZ_MENU_HINT;
+    snprintf(v.text[r], sizeof v.text[r], " Cima/Baixo: escolher  A: confirmar  B: voltar"); v.style[r++] = HZ_MENU_HINT;
     v.rows = r;
     publish(&v);
 }

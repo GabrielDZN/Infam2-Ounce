@@ -50,57 +50,58 @@ typedef struct {
     int action;
 } hz_menu_item;
 
+/* To take an option away, delete its lines here: nothing else counts on their number or order. */
 static const hz_menu_item s_items[] = {
-    {"LUZ E SOMBRAS", 0, K_HEADER},
-    {"SOMBRAS DO SOL", "HZ_DETAIL_SHADOWS", K_INT, 0, 3, 1, 1, "-1", OFF_AT_MAX, "COMPLETAS", "-1", "",
-     "NIVEIS DE SOMBRA; COMPLETAS CUSTA FPS"},
-    {"SOMBRAS SUAVES", "PS3RECOMP_SOFT_SHADOWS", K_INT, 0, 3, 1, 1, "0", OFF_AT_MIN, "NAO", "0", "",
-     "BORDA DA SOMBRA MENOS SERRILHADA (GPU)"},
-    {"OCLUSAO DE AMBIENTE", "PS3RECOMP_SSAO", K_INT, 0, 2, 1, 1, "0", OFF_AT_MIN, "PS3", "0", "",
-     "SOMBRA DE CONTATO: ROSTO, CANTOS (GPU)"},
-    {"FORCA DA OCLUSAO", "PS3RECOMP_SSAO_STRENGTH", K_INT, 0, 300, 10, 50, "100", 0, 0, 0, "%",
-     "100 E O ORIGINAL; MAIS DEIXA MAIS ESCURO"},
-    {"TOM DAS SOMBRAS", "PS3RECOMP_TONE_SHADOWS", K_INT, -100, 100, 5, 25, "0", 0, 0, 0, "%", "NEGATIVO ESCURECE AS SOMBRAS"},
-    {"TOM DOS MEIOS", "PS3RECOMP_TONE_MIDTONES", K_INT, -100, 100, 5, 25, "0", 0, 0, 0, "%", "NEGATIVO ESCURECE"},
-    {"TOM DAS LUZES", "PS3RECOMP_TONE_HIGHLIGHTS", K_INT, -100, 100, 5, 25, "0", 0, 0, 0, "%", "POSITIVO CLAREIA"},
-    {"CONTRASTE LOCAL", "PS3RECOMP_CLARITY", K_INT, -100, 100, 5, 25, "0", 0, 0, 0, "%", "REALCA VOLUME E TEXTURA"},
-    {"LUZES SEM FAIXAS", "PS3RECOMP_LIGHT_DITHER", K_TOGGLE, 0, 1, 1, 1, "0", 0, 0, 0, 0, "DEGRADE MAIS LISO A NOITE"},
-    {"IMAGEM", 0, K_HEADER},
-    {"RESOLUCAO *", "PS3RECOMP_RENDER_SCALE", K_CHOICE, 0, 5, 1, 1, "1.0", 0, 0, 0, "0.75|1.0|1.25|1.5|1.75|2.0",
-     "* 1.0=720P 1.5=1080P. SALVE E REABRA O JOGO"},
-    {"SUAVIZACAO", "PS3RECOMP_AA", K_CHOICE, 0, 2, 1, 1, "off", 0, 0, 0, "off|fxaa|smaa", "SMAA E MELHOR E MAIS PESADA"},
-    {"NITIDEZ", "PS3RECOMP_SHARPEN", K_FLOAT, 0, 1, 0.1, 0.5, "0", OFF_AT_MIN, "NAO", "0", "", "REALCA OS CONTORNOS"},
-    {"TEXTURAS DE LADO", "PS3RECOMP_ANISO", K_CHOICE, 0, 4, 1, 1, "16", 0, 0, 0, "1|2|4|8|16", "NITIDEZ DO CHAO AO LONGE"},
-    {"DISTANCIA E DETALHE", 0, K_HEADER},
-    {"REDUCAO DE DETALHES", "HZ_DETAIL_STEP", K_INT, 0, 20, 1, 5, "0", OFF_AT_MIN, "NENHUMA", "0", "",
-     "MAIOR = MAIS FPS E OBJETOS MAIS SIMPLES"},
-    {"DISTANCIA DE DETALHE", "HZ_DETAIL_LOD", K_FLOAT, 0.1, 1.05, 0.05, 0.25, "-1", OFF_AT_MAX, "TOTAL", "-1", "",
-     "MENOR = OBJETOS SIMPLIFICAM MAIS PERTO"},
-    {"REDUCAO AUTOMATICA ATE", "HZ_DETAIL_AUTO", K_INT, 0, 20, 1, 5, "0", OFF_AT_MIN, "NAO", "0", "",
-     "SO REDUZ ENQUANTO O FPS ESTIVER BAIXO"},
-    {"REDUZIR ABAIXO DE", "HZ_DETAIL_AUTO_LOW", K_INT, 15, 60, 1, 5, "27", 0, 0, 0, " FPS", "USADO PELA REDUCAO AUTOMATICA"},
+    {"QUALIDADE", 0, K_HEADER},
+    {"Resolução interna *", "PS3RECOMP_RENDER_SCALE", K_CHOICE, 0, 5, 1, 1, "1.0", 0, 0, 0, "0.75|1.0|1.25|1.5|1.75|2.0",
+     "* 1.0=720p 1.5=1080p. Salve e reabra o jogo"},
+    {"Antisserrilhamento", "PS3RECOMP_AA", K_CHOICE, 0, 2, 1, 1, "off", 0, 0, 0, "off|fxaa|smaa", "SMAA é melhor e mais pesado que FXAA"},
+    {"Filtro de texturas", "PS3RECOMP_ANISO", K_CHOICE, 0, 4, 1, 1, "16", 0, 0, 0, "1|2|4|8|16", "Nitidez do chão e das ruas ao longe"},
+    {"Nitidez", "PS3RECOMP_SHARPEN", K_FLOAT, 0, 1, 0.1, 0.5, "0", OFF_AT_MIN, "Desligada", "0", "", "Realça os contornos"},
+    {"MUNDO", 0, K_HEADER},
+    {"Redução de detalhes", "HZ_DETAIL_STEP", K_INT, 0, 20, 1, 5, "0", OFF_AT_MIN, "Nenhuma", "0", "",
+     "Maior = mais fps e objetos mais simples"},
+    {"Distância de detalhe", "HZ_DETAIL_LOD", K_FLOAT, 0.1, 1.05, 0.05, 0.25, "-1", OFF_AT_MAX, "Total", "-1", "",
+     "Menor = objetos simplificam mais perto"},
+    {"Redução automática até", "HZ_DETAIL_AUTO", K_INT, 0, 20, 1, 5, "0", OFF_AT_MIN, "Desligada", "0", "",
+     "Só reduz enquanto o fps estiver baixo"},
+    {"Reduzir abaixo de", "HZ_DETAIL_AUTO_LOW", K_INT, 15, 60, 1, 5, "27", 0, 0, 0, " fps", "Usado pela redução automática"},
+    {"Corte de triângulos", "PS3RECOMP_MESH_TRIM", K_TOGGLE, 0, 1, 1, 1, "0", 0, 0, 0, 0, "Ligado: menos trabalho para a GPU"},
+    {"LUZ E EFEITOS", 0, K_HEADER},
+    {"Sombras do sol", "HZ_DETAIL_SHADOWS", K_INT, 0, 3, 1, 1, "-1", OFF_AT_MAX, "Completas", "-1", "",
+     "Níveis de sombra; completas custa fps"},
+    {"Sombras suaves", "PS3RECOMP_SOFT_SHADOWS", K_INT, 0, 3, 1, 1, "0", OFF_AT_MIN, "Desligadas", "0", "",
+     "Borda da sombra menos serrilhada (GPU)"},
+    {"Oclusão de ambiente", "PS3RECOMP_SSAO", K_INT, 0, 2, 1, 1, "0", OFF_AT_MIN, "PS3", "0", "",
+     "Sombra de contato: rosto, cantos (GPU)"},
+    {"Força da oclusão", "PS3RECOMP_SSAO_STRENGTH", K_INT, 0, 300, 10, 50, "100", 0, 0, 0, "%",
+     "100 é o original; mais deixa mais escuro"},
+    {"Luzes sem faixas", "PS3RECOMP_LIGHT_DITHER", K_TOGGLE, 0, 1, 1, 1, "0", 0, 0, 0, 0, "Degradê mais liso à noite"},
+    {"Tom das sombras", "PS3RECOMP_TONE_SHADOWS", K_INT, -100, 100, 5, 25, "0", 0, 0, 0, "%", "Negativo escurece as sombras"},
+    {"Tom dos meios", "PS3RECOMP_TONE_MIDTONES", K_INT, -100, 100, 5, 25, "0", 0, 0, 0, "%", "Negativo escurece"},
+    {"Tom das luzes", "PS3RECOMP_TONE_HIGHLIGHTS", K_INT, -100, 100, 5, 25, "0", 0, 0, 0, "%", "Positivo clareia"},
+    {"Contraste local", "PS3RECOMP_CLARITY", K_INT, -100, 100, 5, 25, "0", 0, 0, 0, "%", "Realça volume e textura"},
     {"DESEMPENHO", 0, K_HEADER},
-    {"LIMITE DE FPS", "PS3RECOMP_FPS_CAP", K_INT, 0, 60, 1, 5, "30", OFF_AT_MIN, "SEM LIMITE", "0", "",
-     "SEM LIMITE MOSTRA O FPS REAL"},
-    {"MEDIDOR", "HZ_FPS_HUD", K_INT, 0, 2, 1, 1, "2", OFF_AT_MIN, "NAO", "0", "", "1 = SO FPS  2 = FPS, CPU, GPU E RAM"},
-    {"CORTE DE TRIANGULOS", "PS3RECOMP_MESH_TRIM", K_TOGGLE, 0, 1, 1, 1, "0", 0, 0, 0, 0, "LIGADO: MENOS TRABALHO PARA A GPU"},
-    {"CONFERIR GEOMETRIA A CADA", "PS3RECOMP_ENG_GEOM_SPARSE", K_INT, 0, 32, 1, 4, "8", OFF_AT_MIN, "SEMPRE", "0", " Q",
-     "MAIS QUADROS = MENOS CPU"},
-    {"CONFERIR TEXTURAS A CADA", "PS3RECOMP_ENG_TEXHASH_EVERY", K_INT, 1, 30, 1, 5, "4", OFF_AT_MIN, "SEMPRE", "1", " Q",
-     "MAIS QUADROS = MENOS CPU"},
-    {"", 0, K_HEADER},
-    {"SALVAR ESTES AJUSTES", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "VALEM TAMBEM NA PROXIMA VEZ", ACT_SAVE},
-    {"DESFAZER TUDO", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "VOLTA AO QUE ERA QUANDO O JOGO ABRIU", ACT_UNDO},
-    {"GRAVAR LOG DE 60 S", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "OU, JOGANDO, SEGURE ZL+ZR POR 1,5 SEGUNDO", ACT_REPORT},
-    {"FECHAR", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "OU APERTE B", ACT_CLOSE},
-    {"SAIR DO JOGO", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "VOLTA PARA O HBMENU. SALVE A PARTIDA ANTES", ACT_QUIT},
+    {"Limite de fps", "PS3RECOMP_FPS_CAP", K_INT, 0, 60, 1, 5, "30", OFF_AT_MIN, "Sem limite", "0", "",
+     "Sem limite mostra o fps real"},
+    {"Medidor na tela", "HZ_FPS_HUD", K_INT, 0, 2, 1, 1, "2", OFF_AT_MIN, "Desligado", "0", "", "1 = só fps  2 = núcleos, GPU, RAM, gargalo"},
+    {"Conferir geometria a cada", "PS3RECOMP_ENG_GEOM_SPARSE", K_INT, 0, 32, 1, 4, "8", OFF_AT_MIN, "Sempre", "0", " quadros",
+     "Mais quadros = menos CPU"},
+    {"Conferir texturas a cada", "PS3RECOMP_ENG_TEXHASH_EVERY", K_INT, 1, 30, 1, 5, "4", OFF_AT_MIN, "Sempre", "1", " quadros",
+     "Mais quadros = menos CPU"},
+    {"AÇÕES", 0, K_HEADER},
+    {"Salvar estes ajustes", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Valem também na próxima vez", ACT_SAVE},
+    {"Desfazer tudo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta ao que era quando o jogo abriu", ACT_UNDO},
+    {"Gravar log de 60 s", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou, jogando, segure ZL+ZR por 1,5 segundo", ACT_REPORT},
+    {"Fechar", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou aperte B", ACT_CLOSE},
+    {"Sair do jogo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta para o hbmenu. Salve a partida antes", ACT_QUIT},
 };
 enum { N_ITEMS = sizeof s_items / sizeof s_items[0] };
 
 static double s_value[N_ITEMS], s_boot[N_ITEMS];
 static int s_sel = 1, s_editing, s_open, s_hud_on = 2, s_pending = -1;
 static uint64_t s_pending_due, s_note_until, s_quit_until;   /* s_quit_until: a second A before it closes the game */
-static char s_note[HZ_MENU_COLS + 1];
+static char s_note[2 * HZ_MENU_COLS];
 static double s_fps = -1;
 static Mutex s_view_lock;
 static hz_menu_view s_view;
@@ -182,10 +183,11 @@ static void value_label(const hz_menu_item *it, double v, char *out, size_t size
 {
     if (it->kind == K_CHOICE) {
         choice_name(it->choices, (int)(v + 0.5), out, size);
-        for (char *c = out; *c; ++c) if (*c >= 'a' && *c <= 'z') *c -= 32;
+        if (!strcmp(out, "off")) snprintf(out, size, "Desligado");
+        for (char *c = out; *c && strcmp(out, "Desligado"); ++c) if (*c >= 'a' && *c <= 'z') *c -= 32;
         return;
     }
-    if (it->kind == K_TOGGLE) { snprintf(out, size, "%s", v >= 0.5 ? "SIM" : "NAO"); return; }
+    if (it->kind == K_TOGGLE) { snprintf(out, size, "%s", v >= 0.5 ? "Ligado" : "Desligado"); return; }
     if (it->off_at && is_off(it, v)) { snprintf(out, size, "%s", it->off_text); return; }
     if (it->kind == K_INT) snprintf(out, size, "%d%s", (int)(v + (v >= 0 ? 0.5 : -0.5)), it->choices ? it->choices : "");
     else snprintf(out, size, "%.2f%s", v, it->choices ? it->choices : "");
@@ -265,21 +267,45 @@ static void save_env(void)
         o += (size_t)snprintf(out + o, sizeof out - o, "%s=%s\n", it->key, v);
     }
     f = fopen(HZ_MENU_ENV ".tmp", "wb");
-    if (!f) { note("NAO CONSEGUI SALVAR"); return; }
+    if (!f) { note("Não consegui salvar"); return; }
     int ok = fwrite(out, 1, o, f) == o;
     if (fclose(f)) ok = 0;
     if (ok) { remove(HZ_MENU_ENV); ok = rename(HZ_MENU_ENV ".tmp", HZ_MENU_ENV) == 0; }
     fprintf(stderr, "[menu] env.txt saved (%zu bytes, %d line(s) added)\n", o, added);
-    note(ok ? "SALVO" : "NAO CONSEGUI SALVAR");
+    note(ok ? "Salvo" : "Não consegui salvar");
 }
 
+void hz_menu_latin(char *out, size_t size, const char *utf8)
+{
+    size_t n = 0;
+    for (const unsigned char *p = (const unsigned char *)utf8; *p && n + 1 < size;) {
+        if (*p < 0x80) out[n++] = *p >= 32 && *p < 127 ? (char)*p : ' ', ++p;
+        else if ((*p == 0xC2 || *p == 0xC3) && (p[1] & 0xC0) == 0x80) { out[n++] = (char)((*p & 3) << 6 | (p[1] & 63)); p += 2; }
+        else if (p[0] == 0xE2 && p[1] == 0x80 && (p[2] == 0x98 || p[2] == 0x99)) { out[n++] = '\''; p += 3; }
+        else { ++p; while ((*p & 0xC0) == 0x80) ++p; out[n++] = ' '; }
+    }
+    if (size) out[n] = 0;
+}
+/* One line: `left` from column `at`, `right` (or NULL) against the right edge. */
+static void row(hz_menu_view *v, int r, int style, int at, const char *left, const char *right)
+{
+    const int cols = v->cols > 0 && v->cols < HZ_MENU_COLS ? v->cols : HZ_MENU_COLS;
+    char value[HZ_MENU_COLS + 1], *t = v->text[r];
+    memset(t, ' ', (size_t)cols);
+    t[cols] = 0;
+    hz_menu_latin(value, sizeof value, left);
+    const int n = (int)strlen(value);
+    memcpy(t + at, value, (size_t)(n < cols - at ? n : cols - at));
+    v->style[r] = (uint8_t)style;
+    if (!right || !*right) return;
+    hz_menu_latin(value, sizeof value, right);
+    const int m = (int)strlen(value), x = cols - 1 - m;
+    if (x <= at) return;
+    memcpy(t + x, value, (size_t)m);
+    v->value_at[r] = (uint8_t)x;
+}
 static void publish(hz_menu_view *v)
 {
-    for (int i = 0; i < v->rows; ++i)
-        for (char *c = v->text[i]; *c; ++c) {
-            if (*c >= 'a' && *c <= 'z') *c -= 32;
-            if ((unsigned char)*c < 32 || (unsigned char)*c > 95) *c = ' ';
-        }
     mutexLock(&s_view_lock);
     s_view = *v;
     mutexUnlock(&s_view_lock);
@@ -290,41 +316,29 @@ static void publish(hz_menu_view *v)
 static void layout(void)
 {
     hz_menu_view v;
-    char value[24];
+    char value[32], shown[40];
     memset(&v, 0, sizeof v);
     v.open = s_open;
-    if (s_fps >= 0) snprintf(v.text[0], sizeof v.text[0], " GRAFICOS   V" INF2_VERSAO "            %5.1f FPS", s_fps);
-    else snprintf(v.text[0], sizeof v.text[0], " GRAFICOS   V" INF2_VERSAO);
-    v.style[0] = HZ_MENU_TITLE;
+    if (s_fps >= 0) snprintf(value, sizeof value, "%.1f fps", s_fps); else value[0] = 0;
+    row(&v, 0, HZ_MENU_TITLE, 1, "AJUSTES   versão " INF2_VERSAO, value);
     int r = 1;
-    enum { SHOWN = HZ_MENU_ROWS - 4 };   /* the list scrolls: the selected line stays inside */
+    enum { SHOWN = N_ITEMS < 22 ? N_ITEMS : 22 };   /* the list scrolls: the selected line stays inside */
     int first = s_sel - SHOWN / 2;
     if (first > N_ITEMS - SHOWN) first = N_ITEMS - SHOWN;
     if (first < 0) first = 0;
-    for (int i = first; i < N_ITEMS && r < HZ_MENU_ROWS - 3; ++i, ++r) {
+    for (int i = first; i < first + SHOWN; ++i, ++r) {
         const hz_menu_item *it = &s_items[i];
-        if (it->kind == K_HEADER) {
-            snprintf(v.text[r], sizeof v.text[r], " %s", it->label);
-            v.style[r] = HZ_MENU_HEADER;
-            continue;
-        }
+        if (it->kind == K_HEADER) { row(&v, r, HZ_MENU_HEADER, 1, it->label, NULL); continue; }
         if (it->kind == K_ACTION) value[0] = 0;
         else value_label(it, s_value[i], value, sizeof value);
-        if (i == s_sel && s_editing) {
-            char boxed[32];
-            snprintf(boxed, sizeof boxed, "< %s >", value);
-            snprintf(v.text[r], sizeof v.text[r], "   %-26s%15s ", it->label, boxed);
-        } else {
-            snprintf(v.text[r], sizeof v.text[r], "   %-28s%13s ", it->label, value);
-        }
-        v.style[r] = i == s_sel ? (s_editing ? HZ_MENU_EDITING : HZ_MENU_SELECTED) : HZ_MENU_NORMAL;
+        if (i == s_sel && value[0]) snprintf(shown, sizeof shown, "< %s >", value);
+        else snprintf(shown, sizeof shown, "%s%s", value, value[0] ? "  " : "");   /* the value does not move when it is chosen */
+        row(&v, r, i == s_sel ? (s_editing ? HZ_MENU_EDITING : HZ_MENU_SELECTED) : HZ_MENU_NORMAL, 2, it->label, shown);
     }
-    ++r;   /* a blank line */
-    snprintf(v.text[r], sizeof v.text[r], " %s", now_ms() < s_note_until ? s_note : s_items[s_sel].hint ? s_items[s_sel].hint : "");
-    v.style[r++] = HZ_MENU_HINT;
-    snprintf(v.text[r], sizeof v.text[r], "%s", s_editing ? " CIMA/BAIXO POUCO  ESQ/DIR MUITO  A PRONTO"
-                                                          : " CIMA/BAIXO MOVER  ESQ/DIR MUDAR  B FECHAR");
-    v.style[r++] = HZ_MENU_HINT;
+    if (N_ITEMS > SHOWN) { v.scroll_at = (uint8_t)(first * 100 / N_ITEMS); v.scroll_size = (uint8_t)(SHOWN * 100 / N_ITEMS); }
+    row(&v, r++, HZ_MENU_CALM, 1, now_ms() < s_note_until ? s_note : s_items[s_sel].hint ? s_items[s_sel].hint : "", NULL);
+    row(&v, r++, HZ_MENU_HINT, 1, s_editing ? "Cima/Baixo: pouco   Esq/Dir: muito   A: pronto"
+                                            : "Cima/Baixo: mover   Esq/Dir: mudar   B: fechar", NULL);
     v.rows = r;
     publish(&v);
 }
@@ -380,7 +394,7 @@ static void undo_all(void)
     s_pending = -1;
     for (int i = 0; i < N_ITEMS; ++i)
         if (s_items[i].key && s_value[i] != s_boot[i]) { s_value[i] = s_boot[i]; apply_item(i); }
-    note("TUDO COMO NO INICIO");
+    note("Tudo como no início");
 }
 
 static void close_menu(void)
@@ -471,10 +485,10 @@ static void *menu_thread(void *unused)
             } else if (want) {
                 hz_menu_view v;
                 memset(&v, 0, sizeof v);
-                v.open = 1; v.rows = 1; v.place = HZ_MENU_BOTTOM; v.cols = 37;
-                const int n = (int)(fill * 12.0f + 0.5f);
-                snprintf(v.text[0], sizeof v.text[0], " SEGURE + PARA PULAR   %.*s%.*s ", n, "############", 12 - n, "------------");
-                v.style[0] = fill > 0 ? HZ_MENU_EDITING : HZ_MENU_HINT;
+                v.open = 1; v.rows = 1; v.place = HZ_MENU_BOTTOM; v.cols = 38;
+                row(&v, 0, fill > 0 ? HZ_MENU_EDITING : HZ_MENU_HINT, 1, "Segure + para pular", NULL);
+                v.bar_at = 23;
+                v.bar[0] = (uint8_t)(1 + (fill > 1 ? 1 : fill < 0 ? 0 : fill) * 100);
                 publish(&v);
             }
             if (want != bar) { bar = want; __atomic_store_n(&s_visible, want, __ATOMIC_RELEASE); }
@@ -512,11 +526,11 @@ static void *menu_thread(void *unused)
                 else if (it->action == ACT_UNDO) undo_all();
                 else if (it->action == ACT_REPORT) {
                     if (hz_capture_start("menu", 1500)) { close_menu(); releasing = 1; release_by = now + 1500; continue; }
-                    note("JA ESTOU GRAVANDO UM LOG");
+                    note("Já estou gravando um log");
                 }
                 else if (it->action == ACT_QUIT) {
-                    if (now < s_quit_until) { note("FECHANDO..."); layout(); hz_quit_request(); }
-                    else { note("APERTE A DE NOVO PARA VOLTAR AO HBMENU"); s_quit_until = s_note_until; }
+                    if (now < s_quit_until) { note("Fechando..."); layout(); hz_quit_request(); }
+                    else { note("Aperte A de novo para voltar ao hbmenu"); s_quit_until = s_note_until; }
                 }
                 else if (it->action == ACT_CLOSE) { close_menu(); releasing = 1; release_by = now + 1500; continue; }
             } else if (down & HidNpadButton_B) {
