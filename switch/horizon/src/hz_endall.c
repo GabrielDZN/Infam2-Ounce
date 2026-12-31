@@ -111,7 +111,8 @@ static int ended(Handle h) { s32 i; return R_SUCCEEDED(__real_svcWaitSynchroniza
 /* One pass over every thread of the process: ended ones are written down and let go, the others woken. Returns how many live. */
 static int one_pass(ptrdiff_t note_at, uintptr_t own_slot, Handle keep, Handle *left, int max_left)
 {
-    int alive = 0;
+    static Handle closing[MAX_THREADS];
+    int alive = 0, n = 0;
     for (uintptr_t at = 0;;) {
         MemoryInfo m;
         u32 page;
@@ -124,12 +125,13 @@ static int one_pass(ptrdiff_t note_at, uintptr_t own_slot, Handle keep, Handle *
                 memcpy(&v, (const void *)(slot + TLS_SLOT - sizeof v), sizeof v);
                 if (v.magic != VARS_MAGIC || v.handle == INVALID_HANDLE || v.handle == keep || R_FAILED(svcGetThreadId(&id, v.handle))) continue;
                 if (ended(v.handle)) {
+                    if (n >= MAX_THREADS) continue;
                     if (s_ended_n < MAX_THREADS) {
                         void *mirror = NULL, *mem = NULL;
                         if (readable((uintptr_t)v.thread, sizeof(Thread)) && v.thread->handle == v.handle) { mirror = v.thread->stack_mirror; mem = v.thread->stack_mem; }
                         s_ended[s_ended_n].handle = v.handle; s_ended[s_ended_n].mirror = mirror; s_ended[s_ended_n++].mem = mem;
                     }
-                    svcCloseHandle(v.handle);   /* the last one: the kernel drops the thread and frees its locks' waiters */
+                    closing[n++] = v.handle;
                     continue;
                 }
                 if (alive < max_left) left[alive] = v.handle;
@@ -146,6 +148,9 @@ static int one_pass(ptrdiff_t note_at, uintptr_t own_slot, Handle keep, Handle *
         if (m.addr + m.size <= at) break;
         at = m.addr + m.size;
     }
+    /* After the scan, not in it: this is a thread's last handle, so the kernel drops it (and lets go of its locks' waiters),
+     * and takes back the page of 8 thread slots once all 8 are gone. Reading the next slot of that page crashed the game. */
+    for (int i = 0; i < n; ++i) svcCloseHandle(closing[i]);
     return alive;
 }
 

@@ -69,6 +69,31 @@ static void report_open(void)
 }
 static void report_write(void) { if (s_file_open) fsFileWrite(&s_file, 0, s_log, strlen(s_log), FsWriteOption_Flush); }
 
+/* every step is on the card before the next one begins */
+static void step(const char *text)
+{
+    if (!s_file_open) return;
+    strncat(s_log, text, sizeof s_log - strlen(s_log) - 1);
+    report_write();
+}
+/* libounce's exit (init.c _closeDrivers) calls these two, in this order, before it closes the file system */
+void __real___nx_gpu_exit(void) __attribute__((weak));
+void __wrap___nx_gpu_exit(void);
+void __wrap___nx_gpu_exit(void)
+{
+    step("liberando a placa de video\n");
+    if (__real___nx_gpu_exit) __real___nx_gpu_exit();
+    step("placa de video liberada\n");
+}
+void __real___nx_win_exit(void) __attribute__((weak));
+void __wrap___nx_win_exit(void);
+void __wrap___nx_win_exit(void)
+{
+    if (__real___nx_win_exit) __real___nx_win_exit();
+    step("tela liberada, voltando ao carregador\n");
+    if (s_file_open) { s_file_open = 0; fsFileClose(&s_file); }
+}
+
 /* What kaiHEN makes of the running title: phase 5 means it has given up on it, and R then does nothing until a restart. */
 static void hen_status(void)
 {
@@ -107,10 +132,9 @@ static void go_back(int to_home)
     hz_quit_guard_handle = s_guard.handle;
     if (!wait_for(guard_up, 1000)) return;   /* it must have marked itself as one that stays */
     hz_end_exempt();
+    step("encerrando as tarefas\n");
     if (!hz_end_all_threads(6000, s_log, sizeof s_log)) return;
-    strncat(s_log, to_home ? "voltando para o HOME\n" : "voltando para o hbmenu\n", sizeof s_log - strlen(s_log) - 1);
-    report_write();
-    if (s_file_open) fsFileClose(&s_file);
+    step(to_home ? "destino: HOME\n" : "destino: hbmenu\n");
     appletUnlockExit();
     if (to_home) __nx_applet_exit_mode = 1;   /* the applet manager closes the title after the clean-up */
     __libnx_exit(0);   /* not exit(): destructors would talk to threads that are gone. Closes the GPU, window and services */
