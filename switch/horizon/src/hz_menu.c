@@ -14,6 +14,7 @@
 #include <inf2_versao.h>
 #include <hz_menu.h>
 #include <hz_capture.h>
+#include <hz_launcher.h>
 #include <hz_diary.h>
 #include <hz_fps_hud.h>
 #include <hz_perf.h>
@@ -106,15 +107,17 @@ static const hz_menu_item s_items[] = {
     {"AÇÕES", 0, K_HEADER},
     {"Salvar estes ajustes", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Valem também na próxima vez", ACT_SAVE},
     {"Desfazer tudo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta ao que era quando o jogo abriu", ACT_UNDO},
+    {"Fechar", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou aperte B", ACT_CLOSE},
+    {"Voltar ao menu inicial", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Reabre o jogo no menu. Salve a partida antes", ACT_RESTART},
+    {"Sair do jogo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta para o hbmenu. Salve a partida antes", ACT_QUIT},
+    /* with HZ_DEV=1 only (s_n leaves them out) */
     {"Gravar log de 60 s", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou, jogando, segure ZL+ZR por 1,5 segundo", ACT_REPORT},
 #ifdef __SWITCH2__
     {"Modo D: placa de vídeo do dock", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou segure só L+R por 3 s. Gasta mais bateria", ACT_DOCK},
 #endif
-    {"Fechar", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou aperte B", ACT_CLOSE},
-    {"Voltar ao menu inicial", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Reabre o jogo no menu. Salve a partida antes", ACT_RESTART},
-    {"Sair do jogo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta para o hbmenu. Salve a partida antes", ACT_QUIT},
 };
 enum { N_ITEMS = sizeof s_items / sizeof s_items[0] };
+static int s_n = N_ITEMS;   /* how many of them this player sees (hz_menu_start) */
 
 static double s_value[N_ITEMS], s_boot[N_ITEMS];
 static int s_sel = 1, s_editing, s_open, s_hud_on = 2, s_pending = -1;
@@ -253,7 +256,7 @@ static void save_env(void)
             char *end = strchr(line, '\n');
             const size_t len = end ? (size_t)(end - line) : strlen(line);
             const char *p = line + (pass && *line == '#' ? 1 : 0);
-            for (int i = 0; i < N_ITEMS; ++i) {
+            for (int i = 0; i < s_n; ++i) {
                 const hz_menu_item *it = &s_items[i];
                 const size_t kl = it->key ? strlen(it->key) : 0;
                 if (!kl || done[i] || strncmp(p, it->key, kl) || p[kl] != '=') continue;
@@ -277,7 +280,7 @@ static void save_env(void)
     }
     memcpy(out, in, n); o = n;
     int added = 0;
-    for (int i = 0; i < N_ITEMS; ++i) {
+    for (int i = 0; i < s_n; ++i) {
         const hz_menu_item *it = &s_items[i];
         char v[32];
         if (!it->key || done[i] || o + 128 >= sizeof out) continue;
@@ -342,9 +345,9 @@ static void layout(void)
     if (s_fps >= 0) snprintf(value, sizeof value, "%.1f fps", s_fps); else value[0] = 0;
     row(&v, 0, HZ_MENU_TITLE, 1, "AJUSTES   versão " INF2_VERSAO, value);
     int r = 1;
-    enum { SHOWN = N_ITEMS < 22 ? N_ITEMS : 22 };   /* the list scrolls: the selected line stays inside */
+    const int SHOWN = s_n < 22 ? s_n : 22;   /* the list scrolls: the selected line stays inside */
     int first = s_sel - SHOWN / 2;
-    if (first > N_ITEMS - SHOWN) first = N_ITEMS - SHOWN;
+    if (first > s_n - SHOWN) first = s_n - SHOWN;
     if (first < 0) first = 0;
     for (int i = first; i < first + SHOWN; ++i, ++r) {
         const hz_menu_item *it = &s_items[i];
@@ -355,7 +358,7 @@ static void layout(void)
         else snprintf(shown, sizeof shown, "%s%s", value, value[0] ? "  " : "");   /* the value does not move when it is chosen */
         row(&v, r, i == s_sel ? (s_editing ? HZ_MENU_EDITING : HZ_MENU_SELECTED) : HZ_MENU_NORMAL, 2, it->label, shown);
     }
-    if (N_ITEMS > SHOWN) { v.scroll_at = (uint8_t)(first * 100 / N_ITEMS); v.scroll_size = (uint8_t)(SHOWN * 100 / N_ITEMS); }
+    if (s_n > SHOWN) { v.scroll_at = (uint8_t)(first * 100 / s_n); v.scroll_size = (uint8_t)(SHOWN * 100 / s_n); }
     row(&v, r++, HZ_MENU_CALM, 1, now_ms() < s_note_until ? s_note : s_items[s_sel].hint ? s_items[s_sel].hint : "", NULL);
     row(&v, r++, HZ_MENU_HINT, 1, s_editing ? "Cima/Baixo: pouco  Esq/Dir: muito  A: pronto"
                                             : "Cima/Baixo: mover  Esq/Dir: mudar  B: fechar", NULL);
@@ -388,8 +391,8 @@ static void change(int i, int dir, int big)
 static void move(int dir)
 {
     int i = s_sel;
-    for (int k = 0; k < N_ITEMS; ++k) {
-        i = (i + dir + N_ITEMS) % N_ITEMS;
+    for (int k = 0; k < s_n; ++k) {
+        i = (i + dir + s_n) % s_n;
         if (s_items[i].kind != K_HEADER) { s_sel = i; s_quit_until = s_note_until = 0; return; }
     }
 }
@@ -398,7 +401,7 @@ static void open_menu(void)
 {
     static int seen;
     s_quit_until = 0;
-    for (int i = 0; i < N_ITEMS; ++i)
+    for (int i = 0; i < s_n; ++i)
         if (s_items[i].key) { s_value[i] = read_value(&s_items[i]); if (!seen) s_boot[i] = s_value[i]; }
     seen = 1;
     s_editing = 0;
@@ -412,7 +415,7 @@ static void open_menu(void)
 static void undo_all(void)
 {
     s_pending = -1;
-    for (int i = 0; i < N_ITEMS; ++i)
+    for (int i = 0; i < s_n; ++i)
         if (s_items[i].key && s_value[i] != s_boot[i]) { s_value[i] = s_boot[i]; apply_item(i); }
     note("Tudo como no início");
 }
@@ -420,7 +423,7 @@ static void undo_all(void)
 static void close_menu(void)
 {
     flush_pending();
-    for (int i = 0; i < N_ITEMS; ++i)   /* what the player is about to judge, with the frame rate the menu showed */
+    for (int i = 0; i < s_n; ++i)   /* what the player is about to judge, with the frame rate the menu showed */
         if (s_items[i].key && s_value[i] != s_boot[i]) {
             char v[32];
             value_string(&s_items[i], s_value[i], v, sizeof v);
@@ -446,6 +449,7 @@ static void *menu_thread(void *unused)
     uint64_t dir_since[4] = {0}, dir_next[4] = {0}, release_by = 0, fps_tick = 0, fps_frames = 0, fps_at = 0;
     int combo_was = 0, releasing = 0, bar = 0;
     const char *menu_env = getenv("HZ_MENU");
+    const int dev = hz_dev();
     const int menu_on = !(menu_env && !strcmp(menu_env, "0"));
     u64 held_was = 0;
     for (;;) {
@@ -484,7 +488,7 @@ static void *menu_thread(void *unused)
             static int fired;
             const int both = (held & (HidNpadButton_ZL | HidNpadButton_ZR)) == (HidNpadButton_ZL | HidNpadButton_ZR) &&
                              !(held & (HidNpadButton_L | HidNpadButton_R));
-            if (!both || s_open) { since = 0; fired = 0; }
+            if (!both || s_open || !dev) { since = 0; fired = 0; }
             else if (!since) since = now;
             else if (!fired && now - since >= 1500) { fired = 1; hz_capture_start("ZL+ZR", 0); }
         }
@@ -493,7 +497,7 @@ static void *menu_thread(void *unused)
              * shooting is L and R too, but hardly for 3 s with both sticks at rest. */
             static uint64_t since;
             static int fired;
-            if (held != (HidNpadButton_L | HidNpadButton_R) || s_open) { since = 0; fired = 0; }
+            if (held != (HidNpadButton_L | HidNpadButton_R) || s_open || !dev) { since = 0; fired = 0; }
             else if (!since) since = now;
             else if (!fired && now - since >= 3000) { fired = 1; hz2_dock_toggle(); }
             static uint64_t first;   /* by itself 5 s after the renderer is up: the battery has been read by then */
@@ -616,6 +620,7 @@ void hz_menu_start(void)
     if (started) return;
     started = 1;
     mutexInit(&s_view_lock);
+    while (!hz_dev() && s_n > 0 && (s_items[s_n - 1].action == ACT_REPORT || s_items[s_n - 1].action == ACT_DOCK)) --s_n;
     { const char *e = getenv("HZ_FPS_HUD"); s_hud_on = !e || !*e ? HZ_HUD_FULL : !strcmp(e, "desligado") ? HZ_HUD_OFF : !strcmp(e, "simples") ? HZ_HUD_SIMPLE : !strcmp(e, "medio") ? HZ_HUD_MEDIUM : HZ_HUD_FULL;
       hz_perf_start(); }
     if (pthread_create(&t, NULL, menu_thread, NULL) == 0) {

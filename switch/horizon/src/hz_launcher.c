@@ -39,6 +39,7 @@ typedef struct {
     const choice *choices;
     int count, def;
     const char *hint;
+    int dev;   /* only with HZ_DEV=1; else it is always at its default. Last in its section */
 } item;
 
 static const choice c_voice[] = {{"Do console", NULL}, {"Português (Brasil)", "brazilian"}, {"Inglês", "english"},
@@ -99,9 +100,9 @@ enum { MODE_KEYS = sizeof s_modes / sizeof s_modes[0] };
 static const item s_items[] = {
     {"GRÁFICOS", NULL, NULL, 0, 0, NULL},
     {"Modo gráfico", "HZ_MODE", C(c_mode), 0, "Desempenho já vem pronto: 720p, até 60 fps. Avançado usa a aba Avançado"},
-    {"Modo D", "HZ_DOCK_AUTO", C(c_dock), 1, "A placa de vídeo no ritmo do dock. Mais fps e mais gasto de bateria"},
     {"Overlay", "HZ_FPS_HUD", C(c_hud), 3, "Simples: só fps. Médio: fps, tempo do quadro e tempo de jogo. Completo: tudo"},
-    {"JOGO", NULL, NULL, 0, 0, NULL},
+    {"Modo D", "HZ_DOCK_AUTO", C(c_dock), 1, "A placa de vídeo no ritmo do dock. Mais fps e mais gasto de bateria", 1},
+    {"JOGO", NULL, NULL, 0, 0, NULL, 0},
     {"Dublagem", "PS3_VOICE_LANG", C(c_voice), 0, "O idioma das vozes e das cutscenes"},
     {"Legendas e menus", "PS3_TEXT_LANG", C(c_voice), 0, "Pode ser diferente da dublagem"},
     {"Pular cutscenes com +", "PS3_MOVIE_SKIP", C(c_onoff), 1, "Segure + por um segundo durante um vídeo"},
@@ -120,11 +121,11 @@ static const item s_items[] = {
     {"Pedestres", "HZ_PED_DENSITY", C(c_peds), 1, "Menos gente na rua, mais fps"},
     {"Trânsito", "HZ_TRAFFIC", C(c_cars), 1, "Menos carros, mais fps"},
     {"Texturas na memória", "PS3RECOMP_ENG_TEXCACHE", C(c_tex), 1, "Mais RAM em uso, menos recarga de texturas"},
-    {"Corte de triângulos", "PS3RECOMP_MESH_TRIM", C(c_trim), 0, "Ligado quebra o rosto do Cole ao longe"},
-    {"Otimizações da 286", "HZ_OPT", C(c_opt), 2, "Se mudar, feche e abra o jogo de novo"},
-    {"Funções refeitas (v0.7)", "HZ_MAIN", C(c_main), 2, "Alivia a tarefa principal"},
-    {"Tarefa dos desenhos", "HZ_DRAW_THREADS", C(c_draws), 1, "Passa parte do preparo da imagem para um núcleo mais livre"},
-    {"Tarefas auxiliares", "HZ_JOB_THREADS", C(c_jobs), 1, "Mais núcleos ajudando: a tarefa principal espera menos"},
+    {"Corte de triângulos", "PS3RECOMP_MESH_TRIM", C(c_trim), 0, "Ligado quebra o rosto do Cole ao longe", 1},
+    {"Otimizações da 286", "HZ_OPT", C(c_opt), 2, "Se mudar, feche e abra o jogo de novo", 1},
+    {"Funções refeitas (v0.7)", "HZ_MAIN", C(c_main), 2, "Alivia a tarefa principal", 1},
+    {"Tarefa dos desenhos", "HZ_DRAW_THREADS", C(c_draws), 1, "Passa parte do preparo da imagem para um núcleo mais livre", 1},
+    {"Tarefas auxiliares", "HZ_JOB_THREADS", C(c_jobs), 1, "Mais núcleos ajudando: a tarefa principal espera menos", 1},
 };
 enum { N = sizeof s_items / sizeof s_items[0], ROW_START = N, ROW_RESET, ROW_QUIT, ROWS };
 
@@ -166,6 +167,8 @@ int hz_launcher_env_write(const char *path, const hz_pair *p, int n)
     return rename(tmp, path) == 0;
 }
 
+int hz_dev(void) { const char *e = getenv("HZ_DEV"); return e && !strcmp(e, "1"); }
+static int hidden(int i) { return s_items[i].dev && !hz_dev(); }
 static int s_first_start = -1;   /* the file had no HZ_MAIN line: made by a build before that row */
 void hz_launcher_early(void)
 {
@@ -256,7 +259,7 @@ static void load(void)
         const item *it = &s_items[i];
         const char *v = it->key ? getenv(it->key) : NULL;
         s_pick[i] = it->def;
-        if (!v || !*v || (first && it->key && !strcmp(it->key, "PS3RECOMP_MESH_TRIM"))) continue;
+        if (hidden(i) || !v || !*v || (first && it->key && !strcmp(it->key, "PS3RECOMP_MESH_TRIM"))) continue;
         s_pick[i] = -1;
         snprintf(s_other[i], sizeof s_other[i], "%s", v);
         for (int c = 0; c < it->count; ++c)
@@ -318,6 +321,7 @@ static void draw_text(int sel, int left, const char *note)
     out("\x1b[2;1H\x1b[36;1m   inFAMOUS 2 - Switch 2   versao " INF2_VERSAO "\x1b[0m\x1b[K\n\n");
     for (int i = 0; i < N; ++i) {
         const item *it = &s_items[i];
+        if (hidden(i)) continue;
         if (!it->key) { out("\x1b[33;1m   %s\x1b[0m\x1b[K\n", it->label); continue; }
         hz_ui_plain(label, sizeof label, it->label);
         hz_ui_plain(value, sizeof value, value_of(i));
@@ -376,7 +380,7 @@ static int drag_to(int sel, int top, int rows)
 {
     const int first = first_of(s_shown_tab);
     int total = 0;
-    while (first + total < N && s_items[first + total].key) ++total;
+    while (first + total < N && s_items[first + total].key && !hidden(first + total)) ++total;
     s_top = top + rows > total - HZ_UI_ROWS ? total - HZ_UI_ROWS : top + rows;
     if (s_top < 0) s_top = 0;
     const int low = first + s_top, high = low + HZ_UI_ROWS - 1;
@@ -406,12 +410,12 @@ static int draw_picture(int sel, int left, float left_part, const char *note, un
         if (!s_items[i].key && ++tab < HZ_UI_TABS) { v.tabs[tab] = s_items[i].label; if (tab == s_shown_tab) head = i + 1; }
     static int tab_was;
     if (tab_was != s_shown_tab) { tab_was = s_shown_tab; s_top = 0; }
-    while (head + v.total < N && s_items[head + v.total].key) ++v.total;
+    while (head + v.total < N && s_items[head + v.total].key && !hidden(head + v.total)) ++v.total;
     if (sel < N && s_top > sel - head) s_top = sel - head;
     if (sel < N && s_top < sel - head - HZ_UI_ROWS + 1) s_top = sel - head - HZ_UI_ROWS + 1;
     v.top = s_top;
     head += s_top;
-    for (int i = head; i < N && s_items[i].key && v.nrows < HZ_UI_ROWS; ++i) {
+    for (int i = head; i < N && s_items[i].key && !hidden(i) && v.nrows < HZ_UI_ROWS; ++i) {
         if (i == sel) v.row = v.nrows;
         v.rows[v.nrows++] = (hz_ui_row){s_items[i].label, value_of(i), s_items[i].count, s_pick[i]};
     }
@@ -488,7 +492,7 @@ int hz_launcher_run(int wait)
         else if (armed && (held & (up | down | l | r)) && now >= repeat_at) { pressed = held & (up | down | l | r); repeat_at = now + freq / 10; }
         if (pressed & (up | down)) {
             const int step = pressed & up ? ROWS - 1 : 1;
-            do sel = (sel + step) % ROWS; while (sel < N && !s_items[sel].key);
+            do sel = (sel + step) % ROWS; while (sel < N && (!s_items[sel].key || hidden(sel)));
         }
         if (tap) pressed |= HidNpadButton_A;
         if (pressed & (l | r | HidNpadButton_A)) step_by = pressed & l ? -1 : 1;

@@ -5,6 +5,7 @@
 #include <hz_build.h>
 #include <hz_fps_hud.h>
 #include <hz_layer.h>
+#include <hz_limit.h>
 #include <hz_perf.h>
 #include <inf2_versao.h>
 #include "hz_place_table.h"
@@ -29,13 +30,14 @@ extern char **environ;
 extern unsigned hz_battery_milli;   /* hz_tls.c */
 unsigned hz_window_hz(void);        /* hz_window.c */
 
-enum { WRITE_S = 5, KEEP = 20, SLOW_US = 34500, STUCK_US = 100000, TEXT = 48 * 1024, SAID = 8 * 1024, LEVELS = 5 };
+enum { WRITE_S = 5, CHAPTER_S = 300, BINS = 512, SLICE_S = 15, SLICES = CHAPTER_S / SLICE_S, PLACES = 3, TASKS = 8, KEEP = 20, SLOW_US = 34500, STUCK_US = 100000, TEXT = 48 * 1024, SAID = 8 * 1024, LEVELS = 5 };
 static const uint32_t s_level_us[LEVELS] = {17500, 26000, 34500, 51000, UINT32_MAX};
 static FILE *s_out;
 static uint64_t s_boot_ns;
 static volatile int s_on, s_stop, s_over;
 static volatile uint64_t s_frames, s_frame_us, s_gpu_ns, s_gpu_n, s_draws;
 static volatile uint32_t s_worst_us, s_slow, s_stuck, s_level[LEVELS];
+static volatile uint32_t s_bin[BINS];   /* this chapter's frame times in 0.5 ms steps, the last = 255.5 ms and more */
 static Mutex s_lock;                /* s_said (all zero = unlocked) */
 static char s_said[SAID];
 static size_t s_said_n;
@@ -54,6 +56,8 @@ void hz_diary_frame(uint64_t ns, uint64_t game_frames)   /* one presenting threa
     if (us > s_worst_us) __atomic_store_n(&s_worst_us, us, __ATOMIC_RELAXED);
     if (us > SLOW_US) __atomic_add_fetch(&s_slow, 1, __ATOMIC_RELAXED);
     for (int i = 0; i < LEVELS; ++i) if (us <= s_level_us[i]) { __atomic_add_fetch(&s_level[i], (uint32_t)game_frames, __ATOMIC_RELAXED); break; }
+    const uint32_t half = us / 500u;
+    __atomic_add_fetch(&s_bin[half < BINS ? half : BINS - 1], (uint32_t)game_frames, __ATOMIC_RELAXED);
     if (us >= STUCK_US) __atomic_add_fetch(&s_stuck, 1, __ATOMIC_RELAXED);
 }
 void hz_diary_gpu(double us, unsigned draws)
@@ -203,6 +207,103 @@ static void head(const char *stamp)
     put("t_s\tfps\tms_medio\tms_pior\tlentos\ttravadas\tgpu_ms\tgpu_pct\tdesenhos\tn0\tn1\tn2\tn3\tn4\tn5\tprincipal\tdesenho\tvulkan\tcpu_mhz\tgpu_mhz\ttemp_c\tbateria\tcaindo\tmodo_d\tdock\tram_livre_mb\tx\ty\tz\n");
 }
 
+/* ---- every five minutes, and at the end ---- */
+/* What a stretch of play was like, in words: logs/resumo-<date>-<time>.txt, one part after the other, each on the card at once. */
+const char *hz_thread_label(uint32_t slot);                                     /* hz_tls.c */
+uint32_t hz_thread_cpu_snapshot(uint64_t *ticks, uint8_t *cls, uint32_t max);
+typedef struct { float fps, at[3]; int second, placed; } slow_second;
+static struct {
+    int secs, limit[HZ_LIMIT_CAP + 1], hot;
+    double from_s, busy[6];
+    uint64_t frames, frame_us, gpu_ns, gpu_n, ticks;
+    unsigned worst_us, stuck, battery, least_mb;
+    slow_second slow[SLICES + 1];   /* the slowest second of each 15 s; fps 0 = none */
+    uint64_t was[HZ_TASK_SLOTS];
+} s_part;
+static char s_part_path[160];
+static void chapter_begin(void)
+{
+    uint8_t cls[HZ_TASK_SLOTS];
+    memset(&s_part, 0, sizeof s_part);
+    s_part.from_s = since();
+    s_part.battery = __atomic_load_n(&hz_battery_milli, __ATOMIC_RELAXED);
+    s_part.ticks = armGetSystemTick();
+    for (int i = 0; i < HZ_TASK_SLOTS; ++i) s_part.was[i] = UINT64_MAX;
+    hz_thread_cpu_snapshot(s_part.was, cls, HZ_TASK_SLOTS);
+    for (int i = 0; i < BINS; ++i) __atomic_store_n(&s_bin[i], 0, __ATOMIC_RELAXED);
+}
+static void chapter_second(float fps, int limit, const int *busy, unsigned heat, unsigned free_mb, const float *place)
+{
+    if (fps <= 0) return;   /* the picture stands still: loading, or a pause */
+    ++s_part.secs; ++s_part.limit[limit];
+    for (int i = 0, n = 0; i < 8 && n < 6; ++i) if (busy[i] >= 0) s_part.busy[n++] += busy[i];
+    if ((int)heat > s_part.hot) s_part.hot = (int)heat;
+    if (free_mb && (!s_part.least_mb || free_mb < s_part.least_mb)) s_part.least_mb = free_mb;
+    const int slice = (int)((since() - s_part.from_s) / SLICE_S);
+    slow_second *const k = &s_part.slow[slice < 0 ? 0 : slice > SLICES ? SLICES : slice];
+    if (k->fps > 0 && k->fps <= fps) return;
+    k->fps = fps; k->second = (int)since(); k->placed = place != NULL;
+    if (place) memcpy(k->at, place, sizeof k->at);
+}
+static void clock_of(char *out, size_t size, double s) { snprintf(out, size, "%d:%02d:%02d", (int)s / 3600, (int)s / 60 % 60, (int)s % 60); }
+static void chapter_end(void)
+{
+    if (s_part.secs < 10) return;
+    FILE *f = fopen(s_part_path, "ab");
+    if (!f) return;
+    char a[16], b[16];
+    clock_of(a, sizeof a, s_part.from_s); clock_of(b, sizeof b, since());
+    uint64_t total = 0, slow = 0;
+    double low = 0;
+    for (int i = 0; i < BINS; ++i) total += s_bin[i];
+    for (int i = BINS - 1; i > 0 && total >= 100; --i) if ((slow += s_bin[i]) * 100 >= total) { low = 2000.0 / (i + 0.5); break; }
+    const double fps = s_part.frame_us ? (double)s_part.frames * 1e6 / (double)s_part.frame_us : 0;
+    fprintf(f, "\n== DE %s A %s\nfps: media %.1f | pior 1%% %.1f | quadro mais lento %.0f ms | travadas de 0,1 s ou mais: %u\n", a, b, fps, low, s_part.worst_us / 1000.0, s_part.stuck);
+    static const char *const who[] = {"nada", "tarefa principal", "tarefa dos desenhos", "tarefa do Vulkan", "placa de video", "limite de fps"};
+    fprintf(f, "o que segurou o fps:");
+    for (int i = 0; i <= HZ_LIMIT_CAP; ++i) if (s_part.limit[i]) fprintf(f, " %s %d%%;", who[i], s_part.limit[i] * 100 / s_part.secs);
+    fprintf(f, "\nplaca de video: %.1f ms por quadro | nucleos:", s_part.gpu_n ? (double)s_part.gpu_ns / 1e6 / (double)s_part.gpu_n : 0.0);
+    for (int i = 0; i < 6; ++i) fprintf(f, " %.0f%%", s_part.busy[i] / s_part.secs);
+    fprintf(f, "\nmemoria: no minimo %u MB livres | temperatura maxima: %d C", s_part.least_mb, s_part.hot);
+    const unsigned now = __atomic_load_n(&hz_battery_milli, __ATOMIC_RELAXED);
+    const double hours = (since() - s_part.from_s) / 3600.0;
+    if (now && s_part.battery) {
+        fprintf(f, " | bateria: %.1f%%", now / 1000.0);
+        if (now + 200 < s_part.battery && hours > 0.02) fprintf(f, ", gastando %.0f%% por hora", (s_part.battery - now) / 1000.0 / hours);
+    }
+    fprintf(f, "\nmais lento:");
+    for (int n = 0; n < PLACES; ++n) {
+        slow_second *k = NULL;
+        for (int i = 0; i <= SLICES; ++i) if (s_part.slow[i].fps > 0 && (!k || s_part.slow[i].fps < k->fps)) k = &s_part.slow[i];
+        if (!k) break;
+        clock_of(a, sizeof a, k->second);
+        fprintf(f, " %.0f fps em %s", k->fps, a);
+        if (k->placed) fprintf(f, " (lugar %.0f, %.0f, %.0f)", k->at[0], k->at[1], k->at[2]);
+        fputc(';', f);
+        k->fps = 0;
+    }
+    static uint64_t ticks[HZ_TASK_SLOTS];
+    uint8_t cls[HZ_TASK_SLOTS];
+    double share[HZ_TASK_SLOTS] = {0};
+    const uint32_t n = hz_thread_cpu_snapshot(ticks, cls, HZ_TASK_SLOTS);
+    const double span = (double)(armGetSystemTick() - s_part.ticks);
+    for (uint32_t i = 0; i < n && span > 0; ++i)
+        if (ticks[i] != UINT64_MAX && s_part.was[i] != UINT64_MAX && ticks[i] >= s_part.was[i]) share[i] = 100.0 * (double)(ticks[i] - s_part.was[i]) / span;
+    fprintf(f, "\ntarefas que mais usaram o processador (100%% = um nucleo):");
+    for (int k = 0; k < TASKS; ++k) {
+        int best = -1;
+        for (uint32_t i = 0; i < n; ++i) if (share[i] >= 1 && (best < 0 || share[i] > share[best])) best = (int)i;
+        if (best < 0) break;
+        const char *name = hz_thread_label((uint32_t)best);
+        fprintf(f, " %s %.0f%%;", name && *name ? name : hz_class_label(cls[best]), share[best]);
+        share[best] = 0;
+    }
+    fputc('\n', f);
+    fflush(f);
+    fsync(fileno(f));
+    fclose(f);
+}
+
 static void *diary_thread(void *unused)
 {
     (void)unused;
@@ -216,6 +317,8 @@ static void *diary_thread(void *unused)
     TsSession heat;
     const int heat_open = R_SUCCEEDED(tsInitialize()) && R_SUCCEEDED(tsOpenSession(&heat, TsDeviceCode_LocationExternal));
 #endif
+    const char *cap_text;
+    chapter_begin();
     uint64_t was = now_ns(), fr = 0, fu = 0, gn = 0, gc = 0, dr = 0;
     for (unsigned turn = 1; !s_stop; ++turn) {
         for (int i = 0; i < 10 && !s_stop; ++i) svcSleepThread(100000000ll);
@@ -254,10 +357,20 @@ static void *diary_thread(void *unused)
         for (int i = 0, n = 0; i < 8 && n < 6; ++i) if (busy[i] >= 0 || 8 - i <= 6 - n) { put("\t%d", busy[i]); ++n; }
         put("\t%d\t%d\t%d\t%u\t%u\t%u\t%.2f\t%d\t%d\t%d\t%u", load[0], load[1], load[2], cpu, gpu, c, battery / 1000.0, falls, d_on, docked, free_mb);
         float at[3];
-        if (cole_at(at)) put("\t%.0f\t%.0f\t%.0f\n", at[0], at[1], at[2]); else put("\t\t\t\n");
+        const int placed = cole_at(at);
+        if (placed) put("\t%.0f\t%.0f\t%.0f\n", at[0], at[1], at[2]); else put("\t\t\t\n");
+        if (dt < 4.0) {
+            cap_text = getenv("PS3RECOMP_FPS_CAP");
+            const double fps = (double)frames / dt;
+            s_part.frames += frames; s_part.frame_us += fu1 - fu; s_part.gpu_ns += gn1 - gn; s_part.gpu_n += shown; s_part.stuck += stuck;
+            if (worst > s_part.worst_us) s_part.worst_us = worst;
+            chapter_second((float)fps, hz_limit_of(fps, cap_text ? atof(cap_text) : 0, shown ? (int)((double)(gn1 - gn) / 1e7 / dt) : -1, load[0], load[1], load[2]), busy, c, free_mb, placed ? at : NULL);
+        }
+        if (since() - s_part.from_s >= CHAPTER_S) { chapter_end(); chapter_begin(); }
         fr = fr1; fu = fu1; gn = gn1; gc = gc1; dr = dr1;
         if (turn % WRITE_S == 0) flush();
     }
+    chapter_end();
     const uint32_t all = s_level[0] + s_level[1] + s_level[2] + s_level[3] + s_level[4];
     put("#quadros");
     for (int i = 0; i < LEVELS; ++i) put("\t%u", s_level[i]);
@@ -282,6 +395,10 @@ void hz_diary_start(void)
     look_back(stamp);
     keep_newest("partida-", KEEP - 1);
     keep_newest("queda-", KEEP);
+    keep_newest("resumo-", KEEP - 1);
+    snprintf(s_part_path, sizeof s_part_path, HZ_DIARY_DIR "/resumo-%s.txt", stamp);
+    FILE *part = fopen(s_part_path, "wb");
+    if (part) { fprintf(part, "inFAMOUS 2 no Switch 2, versao " INF2_VERSAO ": resumo da partida, a cada 5 minutos\n"); fclose(part); }
     snprintf(path, sizeof path, HZ_DIARY_DIR "/partida-%s.tsv", stamp);
     s_out = fopen(path, "wb");
     if (!s_out) { fprintf(stderr, "[diary] cannot write %s\n", path); return; }
