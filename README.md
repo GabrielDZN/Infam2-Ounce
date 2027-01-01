@@ -29,7 +29,7 @@ No emulator on the console. Three picture modes, a settings menu inside the game
 
 ## See it run
 
-All pictures come from a real Switch 2, in handheld mode, in Performance at 720p. The number in the corner is the port's own overlay. Each pair is
+These pictures come from a real Switch 2, in handheld mode, in Performance at 720p. The number in the corner is the port's own overlay. Each pair is
 the same spot, seconds apart.
 
 | On battery | With a charger |
@@ -54,7 +54,8 @@ what came on top:
   [What that means for your battery](#docked-mode-and-your-console).
 - **Small things step aside.** Objects too small to notice are no longer drawn. In the heaviest spot we found, that took the game from
   **24 to about 45 fps**. What stands close to Cole always stays.
-- **Three picture modes**, ready to pick in a start menu with rain, thunder and touch support.
+- **Three picture modes**, picked in a start menu with rain, thunder and touch support. This version has Performance; the two 1080p modes
+  [are out for now](#the-picture).
 - **An overlay in three sizes:** frame rate only, or with frame time and play time, or everything down to each processor core.
 - **Disc copies work.** The fork needed the digital version and RPCS3. Now a disc copy is enough, and RPCS3 is not needed.
 - **Cheats.** The PC port's 24, in a tab of the in-game menu: health, energy, jump, powers, karma, flight, saved spots.
@@ -73,8 +74,18 @@ the game's frame rate. Full sun shadows, FXAA, slightly less detail far away, an
 
 In the menu's **Advanced** section you can change each setting yourself.
 
-**What about 1080p?** Two modes, Balanced (40 fps) and Quality (30 fps, nicer picture), already run, and we took them out for now: in our last test the graphics
-chip ran out of memory in both. One session closed, and in the other the console switched itself off. They come back when that is solved.
+**What about 1080p?** There are two modes, Balanced and Quality (nicer picture), and both play well. We played each for about six minutes in 0.2.2,
+with a charger, and both sessions closed normally. Balanced averaged **34 fps** and Quality **30 fps**.
+
+**They are not in 0.2.3, for safety.** In two other sessions of 0.2.2 at 1080p, the graphics chip ran out of memory. One, in Quality, closed after
+46 seconds. In the other, in Balanced, the console switched itself off after about 96 seconds, and we have not proven why. Both modes come back
+when that is solved.
+
+| On the rails: **30 fps** | Looking down from a tower: **30 fps** |
+|:-:|:-:|
+| ![Quality mode at 1080p: Cole on the rails at night, 30 fps](docs/shots/quality-rails.jpg) | ![Quality mode at 1080p: the streets seen from the top of a tower, 30 fps](docs/shots/quality-tower.jpg) |
+
+*Quality mode at 1080p, with a charger, in version 0.2.2. This mode is not in 0.2.3.*
 
 ## How fast it runs
 
@@ -92,12 +103,14 @@ Averages, measured on one Switch 2 in handheld mode with the port's own logs:
 | Around the city, on battery, lighter settings | 540p | 0.1.8 | 44 |
 | Around the city, on battery | 720p | 0.2.0 | 34 |
 | The heaviest spot we found | 720p, docked mode | 0.1.2 | 24, or **44 to 46** with small objects hidden |
+| Balanced mode, a six-minute session | 1080p, with a charger | 0.2.2 | 34 |
+| Quality mode, a six-minute session | 1080p, with a charger | 0.2.2 | 30 |
 | Walking through the city | 1080p, docked mode | 0.1.1 | 36 |
 | The heaviest spot | 1080p, docked mode | 0.1.1 | 24 |
 
 "Docked mode" is the console in your hands with external power connected. The 540p line is about six minutes in three sessions, from 36
 to 46 fps depending on where we were. The one with lighter settings (one level of sun shadows, half the people, simpler objects far away) is 14 minutes.
-The two 720p lines are three to five minutes each, mostly in heavy places.
+The two 720p lines are three to five minutes each, mostly in heavy places. Nothing at 1080p [is in 0.2.3](#the-picture).
 
 The resolution is chosen when the game starts: start it on battery for 540p, or with the charger in for 720p.
 
@@ -113,12 +126,12 @@ This is a **beta**. The game plays, saves, rumbles and quits cleanly. Known prob
 
 - **Version 0.2.3 itself has not been built or played by us yet.** It is 0.2.2, which we played, with everything above 720p switched off. In 0.2.2, at 1080p, the console
   switched itself off once, and we have not proven why.
-- The picture can stay black at the start now and then. The newest version tries again by itself; if it stays black, close the game with
-  HOME and open it again. *(The fix is not confirmed on the console yet.)*
+- **The black screen at the start seems fixed.** In every session of 0.2.1 and 0.2.2 whose log we read, the game opened the graphics chip at the
+  first try. If you still see it, close the game with HOME and open it again.
 - Small objects can pop into view in the distance.
 - Handheld is what we play. **In the dock it is not tested yet.**
-- **The setup app is new.** Every part of it was tried on its own, but a complete first install on a clean Windows PC has not been finished by
-  us yet. If it stops, [tell us where](../../issues), or build it [by hand](docs/BUILDING.md), which is how our own copy is made.
+- **The setup app is being finished.** Every part of it was tried on its own, but a complete first install from zero on a clean Windows PC has
+  not been finished by us yet. If it stops, [tell us where](../../issues), or build it [by hand](docs/BUILDING.md), which is how our own copy is made.
 - Only the US disc has been played by us. See [which copies work](#what-you-need).
 
 ## What you need
@@ -178,9 +191,11 @@ Linux, or no app? [docs/BUILDING.md](docs/BUILDING.md) has every step by hand.
 | **L3 + R3** together | Takes a screenshot straight from the GPU, without loss. It goes to `switch/infamous2-port/prints`. |
 | **+**, held for a second | Skips a cutscene. |
 
-The menus follow the console's language: English, Portuguese, Spanish, French, Russian and Simplified Chinese. *(New, not tested on the console yet.)*
+The menus follow the console's language: English, Portuguese, Spanish, French, Russian and Simplified Chinese. They work perfectly
+on our console. Only one person has tried them, so if a phrase sounds odd in your language, [tell us](../../issues).
+
 To leave, use **Quit game** in that menu, or HOME. Your saves are in `switch/infamous2-port/game` on the card, and an update leaves them alone. Each save also has a copy in
-`Infamous2savebackup`, at the root of the card, with the one before it beside it (`.old`). If the port's folder is ever deleted, install the game again and the copies come back by themselves.
+`Infamous2savebackup`, at the root of the card, with the one before it beside it (`.old`). In our 0.2.2 test, the copy was made at the first save. If the port's folder is ever deleted, install the game again and the copies come back by themselves.
 
 ### Docked mode and your console
 
@@ -212,7 +227,7 @@ The port keeps a diary of every session, in `switch/infamous2-port/logs` on the 
 - **In the app:** choose the card and press the logs button. You get one `.zip` with a readable report, and names and folders of your PC are
   taken out.
 - **On the console:** after a crash, the next start tells you, and shows a code to scan with your phone. It opens a report that is already
-  filled in. Nothing is sent by itself. *(New, not tested on the console yet.)*
+  filled in. Nothing is sent by itself. In 0.2.2, a real crash on our console wrote its report file by itself.
 
 Then open an [issue](../../issues/new/choose) and drop the `.zip` in. That is the best help you can give.
 
@@ -259,12 +274,15 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [x] The PC port's cheats in the in-game menu
 - [x] Hiding small far objects, and people far away thinking less often
 - [x] Start menu, in-game menu, cutscene skip, rumble, clean exit
+- [x] Menus in six languages
+- [x] A copy of every save in a second folder
+- [x] Session diary, and a report file after a crash
 
 **Being tested now**
-- [ ] Menu in six languages, overlay sizes, session diary, crash report
-- [ ] Balanced (1080p, 40 fps) and Quality (1080p, 30 fps) without running out of graphics memory
-- [ ] Fix for the black screen at the start
-- [ ] The setup app on a clean PC
+- [ ] Balanced and Quality at 1080p without running out of graphics memory (they play well, and are out of this version for safety)
+- [ ] Fix for the black screen at the start (seems to work)
+- [ ] The setup app, being finished: a complete first install on a clean PC is still missing
+- [ ] Overlay sizes
 - [ ] Battery time left in the overlay
 
 **Planned**

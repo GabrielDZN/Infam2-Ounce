@@ -29,7 +29,7 @@ Sem emulador no console. Três modos gráficos, menu de ajustes dentro do jogo e
 
 ## Veja rodando
 
-Todas as imagens são de um Switch 2 de verdade, no portátil, no modo Desempenho em 720p. O número no canto é o overlay do próprio port. Cada par é
+Estas imagens são de um Switch 2 de verdade, no portátil, no modo Desempenho em 720p. O número no canto é o overlay do próprio port. Cada par é
 o mesmo lugar, com segundos de diferença.
 
 | Só na bateria | Com carregador |
@@ -54,7 +54,8 @@ O port começou a partir do [fork de Switch 2 do Bryce4643](https://github.com/B
   [O que isso muda na bateria](#modo-docked-e-o-seu-console).
 - **O que é pequeno demais sai da frente.** Objetos que você nem notaria não são mais desenhados. No lugar mais pesado que achamos, o jogo foi
   de **24 para uns 45 fps**. O que está perto do Cole sempre fica.
-- **Três modos gráficos**, prontos em um menu inicial com chuva, trovões e toque na tela.
+- **Três modos gráficos**, escolhidos em um menu inicial com chuva, trovões e toque na tela. Esta versão tem o Desempenho; os dois em 1080p
+  [estão fora por enquanto](#a-imagem).
 - **Overlay em três tamanhos:** só o fps; com tempo do quadro e tempo de jogo; ou tudo, até cada núcleo do processador.
 - **Funciona com a cópia em disco.** O fork pedia a versão digital e o RPCS3. Agora basta o disco, sem RPCS3.
 - **Cheats.** Os 24 do port de PC, em uma aba do menu do jogo: vida, energia, pulo, poderes, karma, voo e locais salvos.
@@ -73,8 +74,18 @@ jogo. Sombras do sol completas, FXAA, um pouco menos de detalhe ao longe e objet
 
 Na aba **Avançado** do menu, você muda cada ajuste do seu jeito.
 
-**E o 1080p?** Dois modos, o Equilibrado (40 fps) e o Qualidade (30 fps, imagem mais bonita), já rodam, e tiramos os dois por enquanto: no nosso último teste,
-a placa de vídeo ficou sem memória em ambos. Uma partida fechou, e na outra o console desligou sozinho. Eles voltam quando isso estiver resolvido.
+**E o 1080p?** São dois modos, o Equilibrado e o Qualidade (imagem mais bonita), e os dois rodam bem. Jogamos cada um por uns seis minutos na 0.2.2,
+com carregador, e as duas partidas fecharam normalmente. O Equilibrado fez **34 fps** em média, e o Qualidade, **30 fps**.
+
+**Eles não estão na 0.2.3, por segurança.** Em outras duas partidas da 0.2.2 em 1080p, a placa de vídeo ficou sem memória. Uma, no Qualidade, fechou
+depois de 46 segundos. Na outra, no Equilibrado, o console desligou sozinho depois de uns 96 segundos, e ainda não provamos o motivo. Os dois modos
+voltam quando isso estiver resolvido.
+
+| Nos trilhos: **30 fps** | Do alto de uma torre: **30 fps** |
+|:-:|:-:|
+| ![Modo Qualidade em 1080p: Cole nos trilhos à noite, a 30 fps](docs/shots/quality-rails.jpg) | ![Modo Qualidade em 1080p: as ruas vistas do alto de uma torre, a 30 fps](docs/shots/quality-tower.jpg) |
+
+*Modo Qualidade em 1080p, com carregador, na versão 0.2.2. Este modo não está na 0.2.3.*
 
 ## Quantos fps faz
 
@@ -92,12 +103,14 @@ Médias, medidas em um Switch 2 no portátil com os registros do próprio port:
 | Pela cidade, só na bateria, com ajustes mais leves | 540p | 0.1.8 | 44 |
 | Pela cidade, só na bateria | 720p | 0.2.0 | 34 |
 | O lugar mais pesado que achamos | 720p, modo docked | 0.1.2 | 24, ou **44 a 46** escondendo objetos pequenos |
+| Modo Equilibrado, uma partida de seis minutos | 1080p, com carregador | 0.2.2 | 34 |
+| Modo Qualidade, uma partida de seis minutos | 1080p, com carregador | 0.2.2 | 30 |
 | Andando pela cidade | 1080p, modo docked | 0.1.1 | 36 |
 | O lugar mais pesado | 1080p, modo docked | 0.1.1 | 24 |
 
 "Modo docked" é o console nas mãos com uma fonte externa ligada. A linha de 540p são uns seis minutos em três partidas, de 36
 a 46 fps conforme o lugar. A dos ajustes mais leves (um nível de sombra do sol, metade das pessoas, objetos mais simples ao longe) são 14 minutos.
-As duas linhas de 720p têm de três a cinco minutos cada, quase sempre em lugares pesados.
+As duas linhas de 720p têm de três a cinco minutos cada, quase sempre em lugares pesados. Nada em 1080p [está na 0.2.3](#a-imagem).
 
 A resolução é escolhida quando o jogo abre: abra na bateria para 540p, ou já com o carregador para 720p.
 
@@ -114,12 +127,12 @@ Isto é uma **beta**. O jogo roda, salva, vibra e fecha direito. Problemas conhe
 
 - **A versão 0.2.3 em si ainda não foi montada nem jogada por nós.** Ela é a 0.2.2, que nós jogamos, com tudo acima de 720p desligado. Na 0.2.2, em 1080p, o console
   desligou sozinho uma vez, e ainda não provamos o motivo.
-- Às vezes a tela fica preta ao iniciar. A versão mais nova tenta de novo sozinha; se continuar preta, feche o jogo pelo HOME e abra outra vez.
-  *(O conserto ainda não foi confirmado no console.)*
+- **A tela preta ao iniciar parece resolvida.** Em todas as partidas da 0.2.1 e da 0.2.2 cujo registro nós lemos, o jogo abriu a placa de vídeo na
+  primeira tentativa. Se ela ainda aparecer para você, feche o jogo pelo HOME e abra outra vez.
 - Objetos pequenos podem surgir de repente ao longe.
 - Jogamos no portátil. **No dock ainda não foi testado.**
-- **O aplicativo é novo.** Cada parte foi testada separada, mas ainda não terminamos uma primeira instalação completa em um Windows limpo. Se ele
-  parar, [conte onde](../../issues), ou monte [à mão](docs/BUILDING.md), que é como a nossa cópia é feita.
+- **O aplicativo está sendo finalizado.** Cada parte foi testada separada, mas ainda não terminamos uma primeira instalação completa, do zero, em
+  um Windows limpo. Se ele parar, [conte onde](../../issues), ou monte [à mão](docs/BUILDING.md), que é como a nossa cópia é feita.
 - Só jogamos com o disco dos EUA. Veja [quais cópias funcionam](#o-que-você-precisa).
 
 ## O que você precisa
@@ -180,10 +193,12 @@ Linux, ou prefere sem aplicativo? O [docs/BUILDING.md](docs/BUILDING.md) (em ing
 | **L3 + R3** juntos | Tira um print direto da placa de vídeo, sem perda. Fica em `switch/infamous2-port/prints`. |
 | **+**, segurando por um segundo | Pula uma cutscene. |
 
-Os menus seguem o idioma do console: português, inglês, espanhol, francês, russo e chinês simplificado. *(Novidade, ainda não testada no console.)*
+Os menus seguem o idioma do console: português, inglês, espanhol, francês, russo e chinês simplificado. Eles funcionam
+perfeitamente no nosso console. Só uma pessoa testou, então, se alguma frase soar estranha no seu idioma, [conte para a gente](../../issues).
+
 Para fechar, use **Sair do jogo** nesse menu, ou o HOME. Seus saves ficam em `switch/infamous2-port/game`, no cartão, e uma atualização não
 mexe neles. Cada save também tem uma cópia em `Infamous2savebackup`,
-na raiz do cartão, com a anterior ao lado (`.old`). Se a pasta do port for apagada, é só instalar de novo: as cópias voltam sozinhas.
+na raiz do cartão, com a anterior ao lado (`.old`). No nosso teste da 0.2.2, a cópia foi feita já no primeiro save. Se a pasta do port for apagada, é só instalar de novo: as cópias voltam sozinhas.
 
 ### Modo docked e o seu console
 
@@ -215,7 +230,7 @@ O port guarda um diário de cada partida em `switch/infamous2-port/logs`, no car
 - **No aplicativo:** escolha o cartão e clique no botão dos logs. Sai um `.zip` só, com um relatório fácil de ler e sem os nomes e pastas do
   seu PC.
 - **No console:** depois de uma queda, a próxima abertura avisa e mostra um código para ler com o celular. Ele abre um relato já preenchido.
-  Nada é enviado sozinho. *(Novidade, ainda não testada no console.)*
+  Nada é enviado sozinho. Na 0.2.2, uma queda de verdade no nosso console gravou o arquivo de relato sozinha.
 
 Depois abra um [relato](../../issues/new/choose) e arraste o `.zip` para lá. Pode ser em português. É a melhor ajuda que você pode dar.
 
@@ -262,12 +277,15 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [x] Cheats do port de PC no menu do jogo
 - [x] Objetos pequenos distantes escondidos, e pessoas longe pensando menos vezes
 - [x] Menu inicial, menu dentro do jogo, pular cutscenes, vibração e saída limpa
+- [x] Menus em seis idiomas
+- [x] Uma cópia de cada save em outra pasta
+- [x] Diário da partida, e um arquivo de relato depois de uma queda
 
 **Em teste agora**
-- [ ] Menu em seis idiomas, tamanhos do overlay, diário da partida e relato de queda
-- [ ] Equilibrado (1080p, 40 fps) e Qualidade (1080p, 30 fps) sem faltar memória na placa de vídeo
-- [ ] Conserto da tela preta ao iniciar
-- [ ] O aplicativo em um PC limpo
+- [ ] Equilibrado e Qualidade em 1080p sem faltar memória na placa de vídeo (rodam bem, e estão fora desta versão por segurança)
+- [ ] Conserto da tela preta ao iniciar (parece funcionar)
+- [ ] O aplicativo, sendo finalizado: ainda falta uma primeira instalação completa em um PC limpo
+- [ ] Tamanhos do overlay
 - [ ] Tempo restante de bateria no overlay
 
 **Planejado**
