@@ -108,6 +108,10 @@ jogo ficou abaixo de 30 fps em menos de 1% deles. As duas linhas de 720p têm de
 
 A resolução é escolhida quando o jogo abre: abra na bateria para 540p, ou já com o carregador para 720p.
 
+**O seu pode ficar um pouco abaixo.** Estes números são da nossa montagem, que o compilador também ajustou com uma gravação do nosso jogo. Essa
+gravação é feita a partir do jogo, então não pode ser compartilhada, e o aplicativo monta sem ela. Na única vez que comparamos as duas, o ajuste deu 6%.
+Se quiser, [faça a sua](docs/BUILDING.md) (em inglês).
+
 **Ainda não segura 60 fps.** Quase sempre quem limita é o processador: a tarefa principal do jogo ocupa cerca de 90% de um núcleo. As
 cutscenes rodam a 30 fps, como no PS3. Os números são médias, e um momento cheio de gente pode ficar abaixo deles.
 

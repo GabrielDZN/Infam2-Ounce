@@ -20,7 +20,7 @@ VOLUMES = os.environ.get("SWITCH2_VOLUMES", "switch2-286")
 STEPS = ("deps", "glslang", "bink", "lift", "compile", "link")
 SHARE = {"image": .12, "deps": .02, "glslang": .03, "bink": .03, "lift": .20, "compile": .50, "link": .10}   # of the build's time, roughly
 NRO = "Infamous2Recomp-286.nro"
-FREE_GB, CARD_GB = 65, 16
+FREE_GB, LEAST_GB, CARD_GB = 65, 35, 16        # asked for; without this much it does not start
 VERSION_FILE = "versao.txt"                     # beside EBOOT.elf on the card
 SAVES, COPIES = ("game", "gamedata", "dev_hdd0", "home", "00000001", "savedata"), "Infamous2savebackup"      # as engine/libs/system/save_backup.h
 NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}
@@ -98,13 +98,13 @@ def check_pc():
     own = own_linux()
     mem, free = linux.memory() if own else docker_memory(), shutil.disk_usage(ROOT).free / (1 << 30)
     built = os.path.isfile(os.path.join(WORK, "app-build.json"))
-    need = 12 if built else FREE_GB
+    need, least = (12, 12) if built else (FREE_GB, LEAST_GB)
     state = "ok" if mem else "bad" if not docker() else "warn"
     first = ("pc_docker" if mem else "pc_docker_none" if not docker() else "pc_docker_off", state, "")
     if own:
         first = ("pc_linux", "ok", "") if linux.available() else ("pc_linux_none", "bad", "")
     return [first,
-            ("pc_space", "ok" if free >= need else "bad", f"{free:.0f} GB / {need} GB"),
+            ("pc_space", "ok" if free >= need else "warn" if free >= least else "bad", f"{free:.0f} GB / {need} GB"),
             ("pc_memory", "ok" if mem >= 6.5 else "warn", f"{mem:.0f} GB" if mem else "?")]
 
 

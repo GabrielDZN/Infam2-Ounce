@@ -108,6 +108,9 @@ under 30 fps for less than 1% of them. The two 720p lines are three to five minu
 
 The resolution is chosen when the game starts: start it on battery for 540p, or with the charger in for 720p.
 
+**Yours may be a little slower.** These come from our own build, which the compiler also tuned with a recording of our play. That recording is made from the
+game, so it cannot be shared, and the setup app builds without it. The one time we compared the two, tuning gave 6%. [Make your own](docs/BUILDING.md) if you like.
+
 **It does not hold 60 fps yet.** What stands in the way most of the time is the processor: the game's main task still fills about 90% of one
 core. Cutscenes run at 30 fps, as on the PS3. These are averages, and a crowded moment can drop below them.
 
