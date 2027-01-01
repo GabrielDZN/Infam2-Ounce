@@ -112,9 +112,10 @@ static const hz_menu_item s_items[] = {
     {"Desfazer tudo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta ao que era quando o jogo abriu", ACT_UNDO},
     {"Tirar print", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou, jogando, aperte L3 e R3 juntos", ACT_SHOT},
     {"Fechar", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Ou aperte B", ACT_CLOSE},
-    {"Voltar ao menu inicial", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Reabre o jogo no menu. Salve a partida antes", ACT_RESTART},
     {"Sair do jogo", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Volta para o hbmenu. Salve a partida antes", ACT_QUIT},
-    /* with HZ_DEV=1 only (s_n leaves them out) */
+    /* with HZ_DEV=1 only (s_n leaves them out). To open the game again in the same process is what went before every failure above 720p
+     * (hz_entry.c), so players close it: for our own builds. */
+    {"Voltar ao menu inicial", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Reabre o jogo no menu. Salve a partida antes", ACT_RESTART},
     {"Gravar log de 60 s", 0, K_ACTION, 0, 0, 0, 0, 0, 0, 0, 0, 0, "Desempenho detalhado e onde o tempo vai", ACT_REPORT},
 #ifdef __SWITCH2__
 #endif
@@ -638,7 +639,7 @@ void hz_menu_start(void)
     if (started) return;
     started = 1;
     mutexInit(&s_view_lock);
-    while (!hz_dev() && s_n > 0 && s_items[s_n - 1].action == ACT_REPORT) --s_n;
+    while (!hz_dev() && s_n > 0 && (s_items[s_n - 1].action == ACT_REPORT || s_items[s_n - 1].action == ACT_RESTART)) --s_n;
     { const char *e = getenv("HZ_FPS_HUD"); s_hud_on = !e || !*e ? HZ_HUD_FULL : !strcmp(e, "desligado") ? HZ_HUD_OFF : !strcmp(e, "simples") ? HZ_HUD_SIMPLE : !strcmp(e, "medio") ? HZ_HUD_MEDIUM : HZ_HUD_FULL;
       hz_perf_start(); }
     cheats_start();
