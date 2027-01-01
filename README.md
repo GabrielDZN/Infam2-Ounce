@@ -9,6 +9,7 @@ No emulator on the console. Three picture modes, a settings menu inside the game
 
 [![Beta](https://img.shields.io/badge/status-beta-f2b200)](#where-it-stands)
 [![Switch 2 with kaiHEN](https://img.shields.io/badge/Switch%202-kaiHEN%20homebrew-E60012?logo=nintendoswitch&logoColor=white)](#what-you-need)
+[![With a charger: about 50 fps, up to 60](https://img.shields.io/badge/with%20a%20charger-about%2050%2C%20up%20to%2060%20fps-1baf7a)](#how-fast-it-runs)
 [![On battery: about 45 fps](https://img.shields.io/badge/on%20battery-about%2045%20fps-1baf7a)](#how-fast-it-runs)
 [![Renderer: Vulkan](https://img.shields.io/badge/renderer-Vulkan%20(OunceVK)-AC162C?logo=vulkan&logoColor=white)](docs/BUILDING.md#how-it-works)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2a78d6)](LICENSE)
@@ -19,22 +20,28 @@ No emulator on the console. Three picture modes, a settings menu inside the game
 
 </div>
 
-![New Marais on the Switch 2](docs/shots/hero.jpg)
+![Riding the rails at 54 fps](docs/shots/hero.jpg)
+
+*On the rails in New Marais: 54 fps at 720p, with a charger.*
 
 > **Nothing of the game is in here, and there is no ready-made `.nro`.** You build the program on your PC, from your own copy of the game.
 > What comes out holds the game, so it is yours alone: please don't share it. [Why?](#faq)
 
 ## See it run
 
-All pictures come from a real Switch 2, taken in handheld mode. The number in the corner is the port's own overlay.
+All pictures come from a real Switch 2, in handheld mode, in Performance at 720p. The number in the corner is the port's own overlay. Each pair is
+the same spot, seconds apart.
 
-| Performance | Balanced (test) | Quality (test) |
-|:-:|:-:|:-:|
-| ![A busy street in Performance](docs/shots/city-performance.jpg) | ![The same street in Balanced](docs/shots/city-balanced.jpg) | ![The same street in Quality](docs/shots/city-quality.jpg) |
-
-| A fight | On the rails |
+| On battery | With a charger |
 |:-:|:-:|
-| ![Lightning in a fight](docs/shots/combat.jpg) | ![Riding the rails](docs/shots/rails.jpg) |
+| ![A fight at 39 fps](docs/shots/fight-battery.jpg) | ![The same fight at 55 fps](docs/shots/fight-charger.jpg) |
+| A fight: **39 fps** | **55 fps** |
+| ![From the top of the cathedral, 34 fps](docs/shots/cathedral-battery.jpg) | ![The same view at 56 fps](docs/shots/cathedral-charger.jpg) |
+| The top of the cathedral: **34 fps** | **56 fps** |
+| ![A street at 36 fps](docs/shots/street-battery.jpg) | ![The same street at 50 fps](docs/shots/street-charger.jpg) |
+| A street: **36 fps** | **50 fps** |
+
+On battery the game normally starts at 540p, which is faster: about 45 fps. [All the numbers](#how-fast-it-runs).
 
 ## What this version adds
 
@@ -55,7 +62,7 @@ what came on top:
   back to the homebrew menu.
 - **It keeps a diary.** Every session is written down on your card, second by second, so a problem can be found instead of guessed.
 
-| The heaviest spot, every small object kept | The same spot, small objects hidden |
+| A heavy view on battery, every small object kept: **25 fps** | The same view, small objects hidden: **31 fps** |
 |:-:|:-:|
 | ![Before](docs/shots/cull-off.jpg) | ![After](docs/shots/cull-on.jpg) |
 
@@ -65,7 +72,7 @@ what came on top:
 |---|:-:|:-:|:-:|
 | Drawn at | 720p, or 540p on battery | 1080p | 1080p |
 | Aims for | **up to 60 fps** | 40 fps | 30 fps |
-| Screen | 60 Hz | 120 Hz with VRR | 60 Hz |
+| Screen | 120 Hz with VRR | 120 Hz with VRR | 60 Hz |
 | Sun shadows | full | full | full, with soft edges |
 | Edges | FXAA | FXAA | SMAA |
 | Far detail | slightly reduced | slightly reduced | full |
@@ -73,22 +80,23 @@ what came on top:
 | People / traffic | 75% / 50% | 75% / 50% | 100% / 100% |
 | Best for | playing now | a sharper picture on the console's own screen | looking around |
 
-Performance is the default, and the one we play with. Balanced and Quality are **not tested yet** in their final form: try them, and
+Performance is the default, and the one we play with. With VRR the screen follows the game's frame rate, so 40 to 50 fps look smoother. Balanced and Quality are **not tested yet** in their final form: try them, and
 [tell us](../../issues) what you see. In the menu's **Advanced** section you can change every setting yourself.
 
 ## How fast it runs
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/fps-dark.svg">
-  <img alt="Handheld Switch 2. On the rails at 540p: 25.1 fps in 0.0.16, 40.6 in 0.0.19. In the heaviest spot at 720p: 24.3 fps, and 44.5 with small objects hidden" src="docs/fps-light.svg" width="760">
+  <img alt="Same spot, on battery and with a charger, 720p: top of the cathedral 34 and 56 fps, a fight 39 and 55, the rails 35 and 54, a street 36 and 50" src="docs/fps-light.svg" width="760">
 </picture>
 
-Measured on one Switch 2 in handheld mode, with logs of about a minute:
+Averages, measured on one Switch 2 in handheld mode with the port's own logs:
 
 | Where | Picture | Version | Frames per second |
 |---|---|:-:|:-:|
+| Around the city, **with a charger** | 720p, docked mode | 0.2.0 | **about 50, up to 60 in lighter places** |
 | Around the city, **on battery** | 540p | 0.1.8 | **about 45** |
-| Around the city, with a charger | 540p, docked mode | 0.1.8 | 52 |
+| Around the city, on battery | 720p | 0.2.0 | 34 |
 | Walking through New Marais | 720p, docked mode | 0.1.3 | **41 to 48** |
 | The heaviest spot we found | 720p, docked mode | 0.1.2 | 24, or **44 to 46** with small objects hidden |
 | Walking through the city | 1080p, docked mode | 0.1.1 | 36 |
@@ -97,8 +105,10 @@ Measured on one Switch 2 in handheld mode, with logs of about a minute:
 | On the rails | 720p | 0.1.0 | 36 to 38 |
 | On the rails | 540p | 0.0.19 | 40.6 |
 
-"Docked mode" is the console in your hands with external power connected. The two 0.1.8 lines are averages of real play, 16 minutes on
-battery and a minute and a half with the charger, not of the same route. On battery the game was under 30 fps for less than 1% of the time.
+"Docked mode" is the console in your hands with external power connected. The 540p line is 16 minutes of real play, and the game was
+under 30 fps for less than 1% of them. The two 720p lines are three to five minutes each, mostly in heavy places.
+
+The resolution is chosen when the game starts: start it on battery for 540p, or with the charger in for 720p.
 
 **It does not hold 60 fps yet.** What stands in the way most of the time is the processor: the game's main task still fills about 90% of one
 core. Cutscenes run at 30 fps, as on the PS3. These are averages, and a crowded moment can drop below them.
@@ -164,16 +174,12 @@ Linux, or no app? [docs/BUILDING.md](docs/BUILDING.md) has every step by hand.
 1. On the console, open any game while you **hold R**. The homebrew menu comes up with all of the memory, and the port needs it.
 2. Pick **inFAMOUS 2 port**. The start menu opens; press **+** to play.
 
-![The start menu](docs/shots/start-menu.jpg)
-
 | Buttons | |
 |---|---|
 | **L + R + ZL + ZR**, or **+** and **−** together | The menu inside the game: picture, world detail, effects, overlay. Changes show at once. |
 | **R**, in that menu | The cheats. **L** goes back to the settings. What changes your save at once asks for A twice: copy your save first. |
 | **L3 + R3** together | Takes a screenshot straight from the GPU, without loss. It goes to `switch/infamous2-port/prints`. |
 | **+**, held for a second | Skips a cutscene. |
-
-![The menu inside the game](docs/shots/game-menu.jpg)
 
 The menus follow the console's language: English, Portuguese, Spanish, French, Russian and Simplified Chinese. *(New, not tested on the console yet.)*
 To leave, use **Quit game** in that menu, or HOME. Your saves are in `switch/infamous2-port/game` on the card, and an update leaves them alone.
@@ -222,7 +228,7 @@ game. So everybody builds their own, and nobody should pass theirs on.
 No. The game's PS3 code is translated to C on your PC and compiled for the console's processor. Its graphics are drawn with Vulkan.
 
 **Will I get 60 fps?**<br>
-Not steadily, not yet. Performance aims for it and averages about 45 on battery, more with a charger. [Here are the real numbers](#how-fast-it-runs).
+Not steadily, not yet. With a charger the game reaches 60 in lighter places and averages about 50. On battery it averages about 45. [Here are the real numbers](#how-fast-it-runs).
 
 **Where do I get the game?**<br>
 From your own disc or your own purchase. RPCS3's guide shows [how to copy a disc](https://rpcs3.net/quickstart#dumping_drives). Please don't
@@ -264,6 +270,7 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [ ] Battery time left in the overlay
 
 **Planned**
+- [ ] **Frame generation with LSFG** (your own copy of Lossless Scaling): 30 to 60 fps at 720p on battery, 1080p with a charger, and 120 fps after that
 - [ ] A steadier frame rate, closer to 60: less work for the game's main task
 - [ ] FSR 2, then FSR 3.1, for a sharp 1080p that costs less
 - [ ] Objects that come into view more softly

@@ -9,6 +9,7 @@ Sem emulador no console. Três modos gráficos, menu de ajustes dentro do jogo e
 
 [![Beta](https://img.shields.io/badge/situa%C3%A7%C3%A3o-beta-f2b200)](#em-que-pé-está)
 [![Switch 2 com kaiHEN](https://img.shields.io/badge/Switch%202-homebrew%20com%20kaiHEN-E60012?logo=nintendoswitch&logoColor=white)](#o-que-você-precisa)
+[![Com carregador: uns 50 fps, chega a 60](https://img.shields.io/badge/com%20carregador-uns%2050%2C%20chega%20a%2060%20fps-1baf7a)](#quantos-fps-faz)
 [![Na bateria: uns 45 fps](https://img.shields.io/badge/na%20bateria-uns%2045%20fps-1baf7a)](#quantos-fps-faz)
 [![Vulkan](https://img.shields.io/badge/imagem-Vulkan%20(OunceVK)-AC162C?logo=vulkan&logoColor=white)](docs/BUILDING.md#how-it-works)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-2a78d6)](LICENSE)
@@ -19,22 +20,28 @@ Sem emulador no console. Três modos gráficos, menu de ajustes dentro do jogo e
 
 </div>
 
-![New Marais no Switch 2](docs/shots/hero.jpg)
+![Deslizando nos trilhos a 54 fps](docs/shots/hero.jpg)
+
+*Nos trilhos de New Marais: 54 fps em 720p, com carregador.*
 
 > **Aqui não tem nada do jogo, e não existe `.nro` pronto.** Você monta o programa no seu PC, com a sua própria cópia. O resultado contém o
 > jogo, então é só seu: por favor, não compartilhe. [Por quê?](#perguntas-frequentes)
 
 ## Veja rodando
 
-Todas as imagens são de um Switch 2 de verdade, no modo portátil. O número no canto é o overlay do próprio port.
+Todas as imagens são de um Switch 2 de verdade, no portátil, no modo Desempenho em 720p. O número no canto é o overlay do próprio port. Cada par é
+o mesmo lugar, com segundos de diferença.
 
-| Desempenho | Equilibrado (teste) | Qualidade (teste) |
-|:-:|:-:|:-:|
-| ![Uma rua movimentada no Desempenho](docs/shots/city-performance.jpg) | ![A mesma rua no Equilibrado](docs/shots/city-balanced.jpg) | ![A mesma rua na Qualidade](docs/shots/city-quality.jpg) |
-
-| Uma luta | Nos trilhos |
+| Só na bateria | Com carregador |
 |:-:|:-:|
-| ![Raios em uma luta](docs/shots/combat.jpg) | ![Deslizando nos trilhos](docs/shots/rails.jpg) |
+| ![Uma luta a 39 fps](docs/shots/fight-battery.jpg) | ![A mesma luta a 55 fps](docs/shots/fight-charger.jpg) |
+| Uma luta: **39 fps** | **55 fps** |
+| ![Do alto da catedral, 34 fps](docs/shots/cathedral-battery.jpg) | ![A mesma vista a 56 fps](docs/shots/cathedral-charger.jpg) |
+| O alto da catedral: **34 fps** | **56 fps** |
+| ![Uma rua a 36 fps](docs/shots/street-battery.jpg) | ![A mesma rua a 50 fps](docs/shots/street-charger.jpg) |
+| Uma rua: **36 fps** | **50 fps** |
+
+Na bateria, o jogo normalmente abre em 540p, que é mais rápido: uns 45 fps. [Todos os números](#quantos-fps-faz).
 
 ## O que esta versão traz
 
@@ -55,7 +62,7 @@ O port começou a partir do [fork de Switch 2 do Bryce4643](https://github.com/B
   saída limpa para o menu de homebrew.
 - **Ele mantém um diário.** Cada partida fica anotada no seu cartão, segundo a segundo. Assim dá para achar um problema em vez de adivinhar.
 
-| O lugar mais pesado, com todos os objetos pequenos | O mesmo lugar, com eles escondidos |
+| Uma vista pesada na bateria, com todos os objetos pequenos: **25 fps** | A mesma vista, com eles escondidos: **31 fps** |
 |:-:|:-:|
 | ![Antes](docs/shots/cull-off.jpg) | ![Depois](docs/shots/cull-on.jpg) |
 
@@ -65,7 +72,7 @@ O port começou a partir do [fork de Switch 2 do Bryce4643](https://github.com/B
 |---|:-:|:-:|:-:|
 | Resolução | 720p, ou 540p na bateria | 1080p | 1080p |
 | Meta | **até 60 fps** | 40 fps | 30 fps |
-| Tela | 60 Hz | 120 Hz com VRR | 60 Hz |
+| Tela | 120 Hz com VRR | 120 Hz com VRR | 60 Hz |
 | Sombras do sol | completas | completas | completas, com bordas suaves |
 | Serrilhado | FXAA | FXAA | SMAA |
 | Detalhe ao longe | um pouco menor | um pouco menor | completo |
@@ -73,22 +80,23 @@ O port começou a partir do [fork de Switch 2 do Bryce4643](https://github.com/B
 | Pessoas / trânsito | 75% / 50% | 75% / 50% | 100% / 100% |
 | Melhor para | jogar agora | imagem mais nítida na tela do console | olhar a cidade com calma |
 
-O Desempenho é o padrão, e é com ele que jogamos. O Equilibrado e a Qualidade **ainda não foram testados** na forma final: experimente e
+O Desempenho é o padrão, e é com ele que jogamos. Com o VRR, a tela acompanha o fps do jogo, e 40 a 50 fps ficam mais lisos. O Equilibrado e a Qualidade **ainda não foram testados** na forma final: experimente e
 [conte para a gente](../../issues) o que viu. Na aba **Avançado** do menu, você muda cada ajuste do seu jeito.
 
 ## Quantos fps faz
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/fps-dark-pt.svg">
-  <img alt="Switch 2 no portátil. Nos trilhos em 540p: 25,1 fps na 0.0.16 e 40,6 na 0.0.19. No lugar mais pesado em 720p: 24,3 fps, e 44,5 escondendo objetos pequenos" src="docs/fps-light-pt.svg" width="760">
+  <img alt="Mesmo lugar, na bateria e com carregador, em 720p: alto da catedral 34 e 56 fps, luta 39 e 55, trilhos 35 e 54, rua 36 e 50" src="docs/fps-light-pt.svg" width="760">
 </picture>
 
-Medido em um Switch 2 no portátil, com registros de cerca de um minuto:
+Médias, medidas em um Switch 2 no portátil com os registros do próprio port:
 
 | Onde | Imagem | Versão | Fps |
 |---|---|:-:|:-:|
+| Pela cidade, **com carregador** | 720p, modo docked | 0.2.0 | **uns 50, e chega a 60 em lugares mais leves** |
 | Pela cidade, **só na bateria** | 540p | 0.1.8 | **uns 45** |
-| Pela cidade, com carregador | 540p, modo docked | 0.1.8 | 52 |
+| Pela cidade, só na bateria | 720p | 0.2.0 | 34 |
 | Andando por New Marais | 720p, modo docked | 0.1.3 | **41 a 48** |
 | O lugar mais pesado que achamos | 720p, modo docked | 0.1.2 | 24, ou **44 a 46** escondendo objetos pequenos |
 | Andando pela cidade | 1080p, modo docked | 0.1.1 | 36 |
@@ -97,8 +105,10 @@ Medido em um Switch 2 no portátil, com registros de cerca de um minuto:
 | Nos trilhos | 720p | 0.1.0 | 36 a 38 |
 | Nos trilhos | 540p | 0.0.19 | 40,6 |
 
-"Modo docked" é o console nas mãos com uma fonte externa ligada. As duas linhas da 0.1.8 são médias de jogo de verdade, 16 minutos na
-bateria e um minuto e meio com carregador, e não do mesmo trajeto. Na bateria, o jogo ficou abaixo de 30 fps em menos de 1% do tempo.
+"Modo docked" é o console nas mãos com uma fonte externa ligada. A linha de 540p são 16 minutos de jogo de verdade, e o
+jogo ficou abaixo de 30 fps em menos de 1% deles. As duas linhas de 720p têm de três a cinco minutos cada, quase sempre em lugares pesados.
+
+A resolução é escolhida quando o jogo abre: abra na bateria para 540p, ou já com o carregador para 720p.
 
 **Ainda não segura 60 fps.** Quase sempre quem limita é o processador: a tarefa principal do jogo ocupa cerca de 90% de um núcleo. As
 cutscenes rodam a 30 fps, como no PS3. Os números são médias, e um momento cheio de gente pode ficar abaixo deles.
@@ -165,16 +175,12 @@ Linux, ou prefere sem aplicativo? O [docs/BUILDING.md](docs/BUILDING.md) (em ing
 1. No console, abra qualquer jogo **segurando R**. O menu de homebrew aparece com toda a memória livre, e o port precisa disso.
 2. Escolha **inFAMOUS 2 port**. O menu inicial abre; aperte **+** para jogar.
 
-![O menu inicial](docs/shots/start-menu.jpg)
-
 | Botões | |
 |---|---|
 | **L + R + ZL + ZR**, ou **+** e **−** juntos | O menu dentro do jogo: imagem, detalhes, efeitos, overlay. As mudanças aparecem na hora. |
 | **R**, dentro desse menu | Os cheats. **L** volta aos ajustes. Os que mudam o save na hora pedem A duas vezes: copie o save antes. |
 | **L3 + R3** juntos | Tira um print direto da placa de vídeo, sem perda. Fica em `switch/infamous2-port/prints`. |
 | **+**, segurando por um segundo | Pula uma cutscene. |
-
-![O menu dentro do jogo](docs/shots/game-menu.jpg)
 
 Os menus seguem o idioma do console: português, inglês, espanhol, francês, russo e chinês simplificado. *(Novidade, ainda não testada no console.)*
 Para fechar, use **Sair do jogo** nesse menu, ou o HOME. Seus saves ficam em `switch/infamous2-port/game`, no cartão, e uma atualização não
@@ -224,7 +230,7 @@ jogo. Por isso cada um monta o seu, e ninguém deve passar adiante.
 Não. O código de PS3 do jogo é traduzido para C no seu PC e compilado para o processador do console. A imagem é desenhada com Vulkan.
 
 **Vou ter 60 fps?**<br>
-Ainda não de forma estável. O Desempenho mira nisso e faz uns 45 em média na bateria, e mais com carregador. [Os números reais estão aqui](#quantos-fps-faz).
+Ainda não de forma estável. Com carregador, o jogo chega a 60 em lugares mais leves e faz uns 50 em média. Na bateria, a média é de uns 45. [Os números reais estão aqui](#quantos-fps-faz).
 
 **Onde consigo o jogo?**<br>
 Do seu disco ou da sua compra. O guia do RPCS3 mostra [como copiar um disco](https://rpcs3.net/quickstart#dumping_drives). Por favor, não peça
@@ -266,6 +272,7 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [ ] Tempo restante de bateria no overlay
 
 **Planejado**
+- [ ] **Geração de quadros com LSFG** (com a sua cópia do Lossless Scaling): de 30 para 60 fps em 720p na bateria, 1080p com carregador, e 120 fps depois disso
 - [ ] Fps mais firme e mais perto de 60: menos trabalho para a tarefa principal do jogo
 - [ ] FSR 2 e depois FSR 3.1, para um 1080p nítido que pesa menos
 - [ ] Objetos surgindo com mais suavidade
