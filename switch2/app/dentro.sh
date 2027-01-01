@@ -2,7 +2,8 @@
 # Runs inside the app's own Linux (linux.py), from the port's folder on the Windows side.
 #   setup <id>          one step of making it: work/linux-setup/step.sh with step.env, once for each id
 #   ready               keeps the environment the build needs
-#   run <step> <jobs>   switch2/scripts/<step>.sh, with the folders where the Docker build has them
+#   run <step> <jobs> <Windows' time> [argument]
+#                       switch2/scripts/<step>.sh, with the folders where the Docker build has them
 #   kept                is a translated game here?
 #   note [save]         what the last build was: work/app-build.json kept in here too, or said
 #   forget              the translated game goes away; the tools stay
@@ -20,7 +21,7 @@ setup)
     /bin/sh "$R/work/linux-setup/step.sh" < /dev/null
     touch "$H/done-$2" ;;
 ready) cat "$H/base.env" "$R/work/linux-setup/step.env" > "$H/env" ;;
-kept) [ -f "$H/port/CMakeLists.txt" ] && [ -n "$(ls -A "$H/build" 2>/dev/null)" ] ;;
+kept) [ -f "$H/port/CMakeLists.txt" ] && { [ -f "$H/app-build.json" ] || [ -n "$(ls -A "$H/build" 2>/dev/null)" ]; } ;;
 note) if [ $# -gt 1 ]; then cp "$R/work/app-build.json" "$H/app-build.json"; else cat "$H/app-build.json"; fi ;;
 forget)
     for m in /src/work/port-switch2 /src/work/build-switch2; do ! mountpoint -q $m || umount $m; done
@@ -37,7 +38,7 @@ run)
         mountpoint -q /src/work/$v-switch2 || mount --bind "$H/$v" /src/work/$v-switch2
     done
     cd /src
-    export HOME=/tmp JOBS="$3"
-    exec bash "/src/switch2/scripts/$2.sh" ;;
+    export HOME=/tmp JOBS="$3" INFAM2_NOW="$4"
+    exec bash /src/switch2/app/relogio.sh bash "/src/switch2/scripts/$2.sh" "${@:5}" ;;
 *) exit 2 ;;
 esac

@@ -18,7 +18,7 @@ DEVKIT = "707bcc9f2ce4042bd34eff03b6d3f7eb2670aa2b"        # github.com/ouncebre
 DEVKIT_IMAGE = "ounce-devkit:" + DEVKIT[:12]
 VOLUMES = os.environ.get("SWITCH2_VOLUMES", "switch2-286")
 STEPS = ("deps", "glslang", "bink", "lift", "compile", "link")
-SHARE = {"image": .12, "deps": .02, "glslang": .03, "bink": .03, "lift": .20, "compile": .50, "link": .10}   # of the build's time, roughly
+SHARE = {"image": .12, "deps": .02, "glslang": .03, "bink": .03, "lift": .20, "compile": .50, "link": .10, "post": .01}   # of the build's time, roughly
 NRO = "Infamous2Recomp-286.nro"
 FREE_GB, LEAST_GB, CARD_GB = 65, 35, 16        # asked for; without this much it does not start
 VERSION_FILE = "versao.txt"                     # beside EBOOT.elf on the card
@@ -27,6 +27,16 @@ NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}
 # What a new version may change and still keep the translated game of the last build (as the port's own scripts judge it)
 PARTIAL = re.compile(r"^(engine/(libs|runtime|include)|natives/main|switch/(horizon|natives|lsfg)|switch2/(horizon2|scripts))/")
 FULL = re.compile(r"^switch2/scripts/(deps|glslang|bink|lift|compile)\.sh$|^switch/natives/.*\.(txt|py)$|(^|/)CMakeLists\.txt$")
+# What the translation writes among the sources (switch/scripts/generate_natives.py): a part of the translated game, not of the version
+MADE = ("natives/spu/job204_skip_iter.inc", "natives/spu/edge223_bones.h", "switch/natives/job220_k_7470_f1.inc", "switch/natives/audio/gen/aud_gain2_block.inc",
+        "switch/natives/job217_f_46D0.inc", "switch/natives/job217_f_5E58.inc", "switch/natives/job217_f_6740.inc")
+# What a failed build's own words mean, for the log
+CAUSES = ((r"still dirty after \d+ tries|Clock skew detected|modification time .* in the future|still in the future",
+           "files dated in the future, or a wrong clock: check the PC's date, time and time zone, restart the PC, then Start again"),
+          (r"No space left on device|Disk quota exceeded", "the disk is full"),
+          (r"(?m)(^|: )Killed\b|Killed signal|LLVM ERROR: out of memory|std::bad_alloc|Cannot allocate memory", "the build ran out of memory: close other programs, then Start again"),
+          (r"Temporary failure in name resolution|unable to resolve host|Could not resolve|Network is unreachable|Connection (timed out|refused|reset)", "no internet"),
+          (r"Read-only file system|Input/output error|Transport endpoint", "the disk or its connection to the build's Linux failed"))
 SOURCES = ("engine", "natives", "switch", "switch2", "base", "patches", "port_src", "toolkit", "tools")
 
 
@@ -97,7 +107,7 @@ def check_pc():
     """[(key, "ok" | "warn" | "bad", value)]: what builds, space, memory"""
     own = own_linux()
     mem, free = linux.memory() if own else docker_memory(), shutil.disk_usage(ROOT).free / (1 << 30)
-    built = os.path.isfile(os.path.join(WORK, "app-build.json"))
+    built = bool(built_here().get("version"))
     need, least = (12, 12) if built else (FREE_GB, LEAST_GB)
     state = "ok" if mem else "bad" if not docker() else "warn"
     first = ("pc_docker" if mem else "pc_docker_none" if not docker() else "pc_docker_off", state, "")
@@ -240,8 +250,10 @@ def prepare(on, log, source, update, key, base, share):
 
 # ---- the build -------------------------------------------------------------------------------------------------------------
 def fingerprints():
-    """(of everything the translated game depends on, of the rest, {file: [its content, its time]})"""
+    """(of everything the translated game depends on, of the rest, {file: [its content, its time]}, the first two as versions
+    up to 0.2.4 wrote them: with the files of MADE, when they are there)"""
     full, part, names, files = hashlib.sha256(), hashlib.sha256(), [], {}
+    old_full, old_part, old_names = hashlib.sha256(), hashlib.sha256(), []
     for top in SOURCES:
         for dp, dn, fn in os.walk(os.path.join(ROOT, top)):
             dn[:] = sorted(d for d in dn if d not in ("__pycache__", ".git", "app", "node_modules", "tests"))
@@ -252,28 +264,43 @@ def fingerprints():
                     continue
                 with open(p, "rb") as h:
                     data = hashlib.sha256(h.read().replace(b"\r\n", b"\n")).digest()
-                files[rel] = [data.hex()[:24], os.stat(p).st_mtime_ns]
                 keep = PARTIAL.match(rel) and not FULL.search(rel)
+                (old_part if keep else old_full).update(rel.encode() + data)
+                if rel.startswith("switch/natives/"):
+                    old_names.append(rel)
+                if rel in MADE:
+                    continue
+                files[rel] = [data.hex()[:24], os.stat(p).st_mtime_ns]
                 (part if keep else full).update(rel.encode() + data)
                 if rel.startswith("switch/natives/"):
                     names.append(rel)
     full.update("\n".join(names).encode())      # a native added or taken away changes the translation
-    return full.hexdigest(), part.hexdigest(), files
+    old_full.update("\n".join(old_names).encode())
+    return full.hexdigest(), part.hexdigest(), files, (old_full.hexdigest(), old_part.hexdigest())
 
 
-def steady(files, was):
-    """The build goes by the files' times, and a new version arrives with all of them new: what did not change gets the time it
-    had in the last build back, and what changed is newer than that build. Without this an update would build everything again."""
-    old, when = was.get("files") or {}, was.get("when", 0)
+def steady(files, old):
+    """The build goes by the files' times, and a new version arrives with all of them new, or, as a zip has no time zone, hours
+    old or hours in the future. old: the files the build tree last saw (None: there is no tree). What did not change since gets its
+    time of then back, and what changed is dated now, which is after all that was compiled. Without this an update would build
+    everything again, or miss a change. Nothing stays in the future: see relogio.sh, which looks once more with the Linux's clock."""
+    now = time.time_ns()
     for rel, (data, at) in files.items():
-        want = old[rel][1] if rel in old and old[rel][0] == data else None if at > when else time.time_ns()
-        if want is not None and want != at:
+        same = old is None or rel in old and old[rel][0] == data
+        want = min(at, now, old[rel][1] if old else now) if same else now
+        if want != at:
             os.utime(os.path.join(ROOT, *rel.split("/")), ns=(want, want))
             files[rel][1] = want
 
 
+def cause(text):
+    """what a failed step's words mean, or "" """
+    return next((why for pattern, why in CAUSES if re.search(pattern, text)), "")
+
+
 def built_here():
-    """what the last build in this folder was: {full, part, version}, or {}. (The one kept beside the tools is asked in build_in.)"""
+    """What the last build in this folder was: {full, part, version, files}, or {}. (The one kept beside the tools is asked in build_in.)
+    full "": its translation did not end; part "": its program is not done; version: of the last one that was done"""
     try:
         with open(os.path.join(WORK, "app-build.json"), encoding="utf-8") as f:
             was = json.load(f)
@@ -288,7 +315,7 @@ def last_build():
     try:
         if not own_linux() and not docker_memory() or not host.kept():
             return None
-        return (built_here() or json.loads(host.note() or "{}")).get("version")
+        return (built_here() or json.loads(host.note() or "{}")).get("version") or None
     except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
         return None
 
@@ -328,11 +355,11 @@ class WithDocker:
     def memory(self):
         return docker_memory()
 
-    def command(self, step, jobs):
+    def command(self, step, jobs, *more):
         user = [] if os.name == "nt" else ["--user", f"{os.getuid()}:{os.getgid()}"]
-        return [self.d, "run", "--rm", *user, "-e", "HOME=/tmp", "-e", f"JOBS={jobs}", "-v", f"{ROOT}:/src",
+        return [self.d, "run", "--rm", *user, "-e", "HOME=/tmp", "-e", f"JOBS={jobs}", "-e", f"INFAM2_NOW={int(time.time())}", "-v", f"{ROOT}:/src",
                 "-v", f"{self.volumes[0]}:/src/work/port-switch2", "-v", f"{self.volumes[1]}:/src/work/build-switch2", "-w", "/src", "inf2-switch2",
-                "bash", f"/src/switch2/scripts/{step}.sh"]
+                "bash", "/src/switch2/app/relogio.sh", "bash", f"/src/switch2/scripts/{step}.sh", *more]
 
     def note(self, save=False):
         """work/app-build.json, kept with the translated game itself too: a new version unpacked in another folder finds it"""
@@ -366,8 +393,8 @@ class WithLinux:
     def memory(self):
         return linux.memory()
 
-    def command(self, step, jobs):
-        return linux.inside(ROOT, "run", step, jobs)
+    def command(self, step, jobs, *more):
+        return linux.inside(ROOT, "run", step, jobs, str(int(time.time())), *more)
 
     def note(self, save=False):
         r = subprocess.run(linux.inside(ROOT, "note", *(["save"] if save else [])), capture_output=True, stdin=subprocess.DEVNULL, **NO_WINDOW)
@@ -406,9 +433,15 @@ def build(on, log, base, share, fresh=False):
 
 
 def build_in(host, on, log, base, share, fresh):
-    full, part, files = fingerprints()
+    full, part, files, older = fingerprints()
     mark = os.path.join(WORK, "app-build.json")
     out = os.path.join(WORK, "out-switch2", NRO)
+
+    def remember(full, part, done):              # here, and beside the translated game: see built_here
+        with open(mark, "w", encoding="utf-8") as f:
+            json.dump({"full": full, "part": part, "version": done, "when": time.time_ns(), "files": files}, f)
+        host.note(True)
+
     if fresh:                                    # the player's choice: nothing of the last build is used
         on.say("from the start: the last build is put away")
         host.forget()
@@ -416,44 +449,54 @@ def build_in(host, on, log, base, share, fresh):
             if os.path.isfile(p):
                 os.remove(p)
     was, there = built_here(), not fresh and host.kept()
-    if there and was.get("full") != full:        # another folder's build, in the same tools
-        try:
-            was = {**json.loads(host.note()), "part": ""}      # (its program is in that folder: joined again here)
-        except (ValueError, TypeError):
-            pass
-    kept = there and was.get("full") == full
-    log.line(f"last build: {was.get('version', 'none')}, {'its translated game is used' if kept else 'all of it is made'}")
-    if kept and was.get("part") == part and os.path.isfile(out):
+    if there and (was.get("full"), was.get("part")) in ((full, part), older) and os.path.isfile(out):
+        log.line(f"last build: {was.get('version')}")
         on.say("the program is up to date")
         return
-    if kept:
-        steady(files, was)
+    tree = was                                   # what the tools have now: another folder's build may have been the last one in them
+    if there:
+        try:
+            note = json.loads(host.note())
+            tree = note if isinstance(note, dict) else was
+        except ValueError:
+            pass
+    kept = there and tree.get("full") in (full, older[0]) and was.get("full") != ""
+    log.line(f"last build: {tree.get('version') or 'not finished' if tree else 'none'}, {'its translated game is used' if kept else 'all of it is made'}")
+    steady(files, (tree.get("files") or {}) if there else None)
     on.part("tools")
     host.tools(on, log, base, share * SHARE["image"])
     at = base + share * SHARE["image"]
     on.progress(at)
-    ready = all(os.path.exists(os.path.join(ROOT, *p.split("/"))) for p in
-                ("deps/glslang-install-switch2/lib/cmake/glslang/glslang-config.cmake", "deps/sdl2-inc/SDL2/SDL.h", "work/bink-sdk-switch2"))
-    steps = STEPS if not kept else ("compile", "link") if ready else [s for s in STEPS if s != "lift"]
+    here = lambda p: os.path.exists(os.path.join(ROOT, *p.split("/")))      # noqa: E731
+    ready = all(map(here, ("deps/glslang-install-switch2/lib/cmake/glslang/glslang-config.cmake", "deps/sdl2-inc/SDL2/SDL.h", "work/bink-sdk-switch2")))
+    steps = list(STEPS) if not kept else ["compile", "link"] if ready else [s for s in STEPS if s != "lift"]
+    if kept and not all(map(here, MADE)):        # a new version's folders came without them: the translated game makes them again, in moments
+        steps.insert(steps.index("compile"), "post")
     left = sum(SHARE[s] for s in steps)
     mem = host.memory()
     jobs = os.environ.get("JOBS") or str(3 if mem >= 22 else 2 if mem >= 14 else 1)
-    if not kept and os.path.isfile(mark):
+    if there:                                    # before anything is compiled: a build that stops goes on from what it has
+        remember(full if kept else "", "", tree.get("version", "") if kept else "")
+    elif os.path.isfile(mark):
         os.remove(mark)
     for s in steps:
-        on.part("step_" + s)
-        cmd = host.command(s, jobs)
+        if s != "post":
+            on.part("step_" + s)
+        cmd = host.command("lift", jobs, "post-only") if s == "post" else host.command(s, jobs)
         size = share * (1 - SHARE["image"]) * SHARE[s] / left
+        began = time.time()
         code, last = run(on, log, cmd, at, size, follow=True)
         if code:
-            raise Fail("build_failed", "\n".join(last[-8:]))
+            why = cause("\n".join(last)) or cause(tail(newest_log(began) or "", 1 << 18))
+            log.line(f"CAUSE: {why or 'not known: see the lines above'}")
+            raise Fail("build_failed", "\n".join(([why] if why else []) + last[-8:]))
+        if s == "lift":                          # the longest wait: whatever comes after it, it is not repeated
+            remember(full, "", "")
         at += size
         on.progress(at)
     if not os.path.isfile(out):
         raise Fail("build_failed", "no " + out)
-    with open(mark, "w", encoding="utf-8") as f:
-        json.dump({"full": full, "part": part, "version": version(), "when": time.time_ns(), "files": files}, f)
-    host.note(True)
+    remember(full, part, version())
 
 
 # ---- the card ----------------------------------------------------------------------------------------------------------------
