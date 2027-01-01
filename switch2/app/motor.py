@@ -21,6 +21,8 @@ STEPS = ("deps", "glslang", "bink", "lift", "compile", "link")
 SHARE = {"image": .12, "deps": .02, "glslang": .03, "bink": .03, "lift": .20, "compile": .50, "link": .10}   # of the build's time, roughly
 NRO = "Infamous2Recomp-286.nro"
 FREE_GB, CARD_GB = 65, 16
+VERSION_FILE = "versao.txt"                     # beside EBOOT.elf on the card
+SAVES, COPIES = ("game", "gamedata", "dev_hdd0", "home", "00000001", "savedata"), "Infamous2savebackup"      # as engine/libs/system/save_backup.h
 NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}
 # What a new version may change and still keep the translated game of the last build (as the port's own scripts judge it)
 PARTIAL = re.compile(r"^(engine/(libs|runtime|include)|natives/main|switch/(horizon|natives|lsfg)|switch2/(horizon2|scripts))/")
@@ -238,8 +240,8 @@ def prepare(on, log, source, update, key, base, share):
 
 # ---- the build -------------------------------------------------------------------------------------------------------------
 def fingerprints():
-    """(of everything the translated game depends on, of the rest)"""
-    full, part, names = hashlib.sha256(), hashlib.sha256(), []
+    """(of everything the translated game depends on, of the rest, {file: [its content, its time]})"""
+    full, part, names, files = hashlib.sha256(), hashlib.sha256(), [], {}
     for top in SOURCES:
         for dp, dn, fn in os.walk(os.path.join(ROOT, top)):
             dn[:] = sorted(d for d in dn if d not in ("__pycache__", ".git", "app", "node_modules", "tests"))
@@ -250,12 +252,57 @@ def fingerprints():
                     continue
                 with open(p, "rb") as h:
                     data = hashlib.sha256(h.read().replace(b"\r\n", b"\n")).digest()
+                files[rel] = [data.hex()[:24], os.stat(p).st_mtime_ns]
                 keep = PARTIAL.match(rel) and not FULL.search(rel)
                 (part if keep else full).update(rel.encode() + data)
                 if rel.startswith("switch/natives/"):
                     names.append(rel)
     full.update("\n".join(names).encode())      # a native added or taken away changes the translation
-    return full.hexdigest(), part.hexdigest()
+    return full.hexdigest(), part.hexdigest(), files
+
+
+def steady(files, was):
+    """The build goes by the files' times, and a new version arrives with all of them new: what did not change gets the time it
+    had in the last build back, and what changed is newer than that build. Without this an update would build everything again."""
+    old, when = was.get("files") or {}, was.get("when", 0)
+    for rel, (data, at) in files.items():
+        want = old[rel][1] if rel in old and old[rel][0] == data else None if at > when else time.time_ns()
+        if want is not None and want != at:
+            os.utime(os.path.join(ROOT, *rel.split("/")), ns=(want, want))
+            files[rel][1] = want
+
+
+def built_here():
+    """what the last build in this folder was: {full, part, version}, or {}. (The one kept beside the tools is asked in build_in.)"""
+    try:
+        with open(os.path.join(WORK, "app-build.json"), encoding="utf-8") as f:
+            was = json.load(f)
+        return was if isinstance(was, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def last_build():
+    """its version, when the translated game of it is still here for this PC's next one; else None. Asks the tools: not in the window's thread"""
+    host = WithLinux() if own_linux() else WithDocker()
+    try:
+        if not own_linux() and not docker_memory() or not host.kept():
+            return None
+        return (built_here() or json.loads(host.note() or "{}")).get("version")
+    except (OSError, ValueError, AttributeError, subprocess.SubprocessError):
+        return None
+
+
+def on_card(dest):
+    """the version of the game that is at `dest` already; "?" = one from before it was written down; None = none"""
+    home = os.path.join(dest, "switch", "infamous2-port")
+    if not os.path.isfile(os.path.join(home, "EBOOT.elf")):
+        return None
+    try:
+        with open(os.path.join(home, VERSION_FILE), encoding="utf-8") as f:
+            return f.read(40).strip() or "?"
+    except (OSError, UnicodeError):
+        return "?"
 
 
 def volume(d, name):
@@ -287,6 +334,16 @@ class WithDocker:
                 "-v", f"{self.volumes[0]}:/src/work/port-switch2", "-v", f"{self.volumes[1]}:/src/work/build-switch2", "-w", "/src", "inf2-switch2",
                 "bash", f"/src/switch2/scripts/{step}.sh"]
 
+    def note(self, save=False):
+        """work/app-build.json, kept with the translated game itself too: a new version unpacked in another folder finds it"""
+        cmd = [self.d, "run", "--rm", "-v", f"{WORK}:/w", "-v", f"{self.volumes[1]}:/b", "inf2-switch2",
+               *(("cp", "/w/app-build.json", "/b/.app-build.json") if save else ("cat", "/b/.app-build.json"))]
+        r = subprocess.run(cmd, capture_output=True, **NO_WINDOW)
+        return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
+
+    def forget(self):
+        subprocess.run([self.d, "volume", "rm", *self.volumes], capture_output=True, **NO_WINDOW)
+
     def rest(self):
         pass
 
@@ -312,6 +369,14 @@ class WithLinux:
     def command(self, step, jobs):
         return linux.inside(ROOT, "run", step, jobs)
 
+    def note(self, save=False):
+        r = subprocess.run(linux.inside(ROOT, "note", *(["save"] if save else [])), capture_output=True, stdin=subprocess.DEVNULL, **NO_WINDOW)
+        return r.stdout.decode("utf-8", "replace") if r.returncode == 0 else ""
+
+    def forget(self):
+        if linux.listed():
+            subprocess.run(linux.inside(ROOT, "forget"), capture_output=True, stdin=subprocess.DEVNULL, **NO_WINDOW)
+
     def rest(self):
         linux.stop()        # what a stopped build left running in there ends too, and Windows has its memory back
 
@@ -332,32 +397,44 @@ def free_space():
         os.remove(mark)
 
 
-def build(on, log, base, share):
+def build(on, log, base, share, fresh=False):
     host = WithLinux() if own_linux() else WithDocker()
     try:
-        build_in(host, on, log, base, share)
+        build_in(host, on, log, base, share, fresh)
     finally:
         host.rest()
 
 
-def build_in(host, on, log, base, share):
-    full, part = fingerprints()
+def build_in(host, on, log, base, share, fresh):
+    full, part, files = fingerprints()
     mark = os.path.join(WORK, "app-build.json")
-    try:
-        with open(mark, encoding="utf-8") as f:
-            was = json.load(f)
-    except (OSError, ValueError):
-        was = {}
-    kept = was.get("full") == full and host.kept()
     out = os.path.join(WORK, "out-switch2", NRO)
+    if fresh:                                    # the player's choice: nothing of the last build is used
+        on.say("from the start: the last build is put away")
+        host.forget()
+        for p in (mark, out):
+            if os.path.isfile(p):
+                os.remove(p)
+    was, there = built_here(), not fresh and host.kept()
+    if there and was.get("full") != full:        # another folder's build, in the same tools
+        try:
+            was = {**json.loads(host.note()), "part": ""}      # (its program is in that folder: joined again here)
+        except (ValueError, TypeError):
+            pass
+    kept = there and was.get("full") == full
+    log.line(f"last build: {was.get('version', 'none')}, {'its translated game is used' if kept else 'all of it is made'}")
     if kept and was.get("part") == part and os.path.isfile(out):
         on.say("the program is up to date")
         return
+    if kept:
+        steady(files, was)
     on.part("tools")
     host.tools(on, log, base, share * SHARE["image"])
     at = base + share * SHARE["image"]
     on.progress(at)
-    steps = ("compile", "link") if kept else STEPS
+    ready = all(os.path.exists(os.path.join(ROOT, *p.split("/"))) for p in
+                ("deps/glslang-install-switch2/lib/cmake/glslang/glslang-config.cmake", "deps/sdl2-inc/SDL2/SDL.h", "work/bink-sdk-switch2"))
+    steps = STEPS if not kept else ("compile", "link") if ready else [s for s in STEPS if s != "lift"]
     left = sum(SHARE[s] for s in steps)
     mem = host.memory()
     jobs = os.environ.get("JOBS") or str(3 if mem >= 22 else 2 if mem >= 14 else 1)
@@ -375,7 +452,8 @@ def build_in(host, on, log, base, share):
     if not os.path.isfile(out):
         raise Fail("build_failed", "no " + out)
     with open(mark, "w", encoding="utf-8") as f:
-        json.dump({"full": full, "part": part, "version": version()}, f)
+        json.dump({"full": full, "part": part, "version": version(), "when": time.time_ns(), "files": files}, f)
+    host.note(True)
 
 
 # ---- the card ----------------------------------------------------------------------------------------------------------------
@@ -384,6 +462,19 @@ def files_of(top):
         for f in fn:
             p = os.path.join(dp, f)
             yield p, os.path.relpath(p, top)
+
+
+def keep_saves(log, home, dest):
+    """A second copy, outside the port's folder, of each save on the card that has none. The game makes them by itself from now on."""
+    saves, copies = os.path.join(home, *SAVES), os.path.join(dest, COPIES)
+    for name in os.listdir(saves) if os.path.isdir(saves) else ():
+        src, dst = os.path.join(saves, name), os.path.join(copies, name)
+        if os.path.isfile(os.path.join(src, "PARAM.SFO")) and not os.path.isfile(os.path.join(dst, "PARAM.SFO")):
+            shutil.rmtree(dst + ".new", ignore_errors=True)
+            shutil.rmtree(dst, ignore_errors=True)
+            shutil.copytree(src, dst + ".new")
+            os.rename(dst + ".new", dst)
+            log.line(f"save copied: {name}")
 
 
 def place(on, log, ready, dest, base, share):
@@ -401,6 +492,7 @@ def place(on, log, ready, dest, base, share):
             todo.append((src, dst, size))
     total = sum(t[2] for t in todo)
     os.makedirs(home, exist_ok=True)
+    keep_saves(log, home, dest)
     if shutil.disk_usage(dest).free < total + (64 << 20):
         raise Fail("card_full", f"{total / (1 << 30):.1f} GB")
     done = 0
@@ -429,6 +521,8 @@ def place(on, log, ready, dest, base, share):
             for p in (("switch", "env.txt.example"), ("switch2", "env-switch2.txt")):
                 with open(os.path.join(ROOT, *p), encoding="utf-8") as g:
                     f.write(g.read() + "\n")
+    with open(os.path.join(home, VERSION_FILE), "w", encoding="utf-8") as f:
+        f.write(version() + "\n")
     log.line(f"placed {len(todo)} files, {total} bytes, in {home}")
     return home
 
@@ -440,7 +534,7 @@ def awake(yes):
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if yes else 0x80000000)
 
 
-def everything(on, source, update, key, dest):
+def everything(on, source, update, key, dest, fresh=False):
     """the Start button; returns where the game was put"""
     source, dest = os.path.abspath(source), os.path.abspath(dest)      # the tools run in the port's own folder
     update, key = (os.path.abspath(p) if p else "" for p in (update, key))
@@ -455,7 +549,7 @@ def everything(on, source, update, key, dest):
     try:
         ready = prepare(on, log, source, update, key, 0, .08)
         start_docker(on)
-        build(on, log, .08, .80)
+        build(on, log, .08, .80, fresh)
         home = place(on, log, ready, dest, .88, .12)
         on.progress(1)
         return home

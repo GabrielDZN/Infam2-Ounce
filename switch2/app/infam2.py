@@ -87,7 +87,7 @@ def window():
             kept = json.load(f)
     except (OSError, ValueError):
         kept = {}
-    S = {"lang": kept.get("lang") or system_language(), "busy": False, "stop": False, "status": None, "needs": "", "look": 0, "pc": None, "page": None, "home": "", "card": True, "new": None}
+    S = {"lang": kept.get("lang") or system_language(), "busy": False, "stop": False, "status": None, "needs": "", "look": 0, "pc": None, "page": None, "home": "", "card": True, "new": None, "have": None, "here": None}
     V = {n: tk.StringVar(value=kept.get(n, "")) for n in ("game", "update", "key", "dest")}
     q, words = queue.Queue(), []                      # words: (widget, key), said again when the language changes
 
@@ -288,6 +288,23 @@ def window():
     again = button(side, "again", lambda: check())
     again.pack(side="right")
 
+    # -- a build of before, when there is one
+    fresh_on = tk.BooleanVar(value=False)
+    had = tk.Frame(body, bg=NIGHT)
+    had_says = tk.Label(had, bg=NIGHT, fg=GREEN, font=F["body"], anchor="w")
+    had_says.pack(side="left")
+    box = tk.Checkbutton(had, variable=fresh_on, bg=NIGHT, fg=INK, selectcolor=FIELD, activebackground=NIGHT, activeforeground=INK, font=F["body"], highlightthickness=0, bd=0, cursor="hand2")
+    box.pack(side="right")
+    words.append((box, "fresh"))
+
+    def show_have():
+        if S["have"]:
+            had_says.configure(text=tr("have", S["have"]))
+            had.pack(fill="x", pady=(0, px(8)), before=status)
+        else:
+            fresh_on.set(False)
+            had.pack_forget()
+
     # -- the work
     status = tk.Label(body, bg=NIGHT, fg=INK, font=F["bold"], anchor="w", justify="left")
     status.pack(fill="x")
@@ -324,7 +341,9 @@ def window():
     def show_hints():
         kind = S["needs"]
         for n in ("game", "update", "dest"):
-            if n != "game" or not V["game"].get():
+            if n == "dest" and S["here"]:
+                hints[n].configure(text=tr("dest_has", S["here"]), fg=GREEN)
+            elif n != "game" or not V["game"].get():
                 hints[n].configure(text=tr(n + "_hint"), fg=SOFT)
         for w in rows["key"][:4]:
             w.grid() if kind else w.grid_remove()
@@ -351,6 +370,7 @@ def window():
             w.configure(bg=CYAN if c == code else PANEL, fg=NIGHT if c == code else SOFT)
         show_hints()
         show_pc()
+        show_have()
         if S.get("copy"):
             hints["game"].configure(text=tr(*S["copy"][0]), fg=S["copy"][1])
         if S["new"]:
@@ -371,7 +391,15 @@ def window():
             pass
 
     def check():
-        threading.Thread(target=lambda: q.put(("pc", motor.check_pc())), daemon=True).start()
+        def work():
+            q.put(("pc", motor.check_pc()))
+            q.put(("have", motor.last_build()))
+        threading.Thread(target=work, daemon=True).start()
+
+    def look_dest(*_):
+        d = V["dest"].get().strip()
+        S["here"] = motor.on_card(d) if d else None
+        show_hints()
 
     def look(*_):
         S["look"] += 1
@@ -421,14 +449,15 @@ def window():
         steps()
         remember()
         go.configure(text=tr("stop"))
-        show_status("first")
+        fresh, S["have"] = fresh_on.get(), None if fresh_on.get() else S["have"]
+        show_status("again_build" if S["have"] else "first")
         a = [V[n].get().strip() for n in ("game", "update", "key", "dest")]
         if not S["needs"]:
             a[2] = ""
 
         def work():
             try:
-                q.put(("end", "done", (motor.everything(On(), *a),), GREEN))
+                q.put(("end", "done", (motor.everything(On(), *a, fresh),), GREEN))
             except motor.Stopped:
                 q.put(("end", "stopped", (), YELLOW))
             except motor.Fail as e:
@@ -471,6 +500,11 @@ def window():
                     S["pc"] = m[1]
                     show_pc()
                     fit()
+                elif m[0] == "have":
+                    if not S["busy"]:
+                        S["have"] = m[1]
+                        show_have()
+                        fit()
                 elif m[0] == "copy" and m[1] == S["look"]:
                     i = m[2]
                     if i.get("problem"):
@@ -490,6 +524,7 @@ def window():
                         S["home"] = V["dest"].get().strip()
                         S["card"] = os.path.dirname(os.path.abspath(S["home"])) == os.path.abspath(S["home"])      # a drive's root
                         steps("next")
+                    look_dest()
                     check()
                 elif m[0] == "new" and m[1]:
                     S["new"] = m[1]
@@ -529,9 +564,11 @@ def window():
     root.protocol("WM_DELETE_WINDOW", leave)
     body.bind("<Configure>", wrap)
     V["game"].trace_add("write", look)
+    V["dest"].trace_add("write", look_dest)
     speak(S["lang"])
     check()
     look()
+    look_dest()
     said = os.path.join(motor.WORK, "update.txt")          # what the change to this version came to
     if os.path.isfile(said):
         with open(said, encoding="utf-8") as f:
@@ -555,6 +592,7 @@ def main():
     ap.add_argument("--update", default="")
     ap.add_argument("--key", default="")
     ap.add_argument("--to")
+    ap.add_argument("--fresh", action="store_true", help="build everything again, whatever the last build left")
     ap.add_argument("--logs")
     a = ap.parse_args()
     lang = system_language()
@@ -567,7 +605,7 @@ def main():
         if not (a.game and a.to):
             ap.error("--game and --to go together")
         try:
-            print(t(lang, "done", motor.everything(Terminal(), a.game, a.update, a.key, a.to)))
+            print(t(lang, "done", motor.everything(Terminal(), a.game, a.update, a.key, a.to, a.fresh)))
             print(t(lang, "done_how"))
         except motor.Fail as e:
             sys.exit(t(lang, e.key, e.more) + (f"\n{e.more}" if e.key == "build_failed" else ""))

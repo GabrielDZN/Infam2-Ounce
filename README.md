@@ -71,6 +71,7 @@ what came on top:
 | | Performance | Balanced (test) | Quality (test) |
 |---|:-:|:-:|:-:|
 | Drawn at | 720p, or 540p on battery | 1080p | 1080p |
+| Charger | not needed | needed | needed |
 | Aims for | **up to 60 fps** | 40 fps | 30 fps |
 | Screen | 120 Hz with VRR | 120 Hz with VRR | 60 Hz |
 | Sun shadows | full | full | full, with soft edges |
@@ -78,9 +79,10 @@ what came on top:
 | Far detail | slightly reduced | slightly reduced | full |
 | Small objects | hidden | hidden | almost all kept |
 | People / traffic | 75% / 50% | 75% / 50% | 100% / 100% |
+| Lights at night | as on PS3 | as on PS3 | smoother |
 | Best for | playing now | a sharper picture on the console's own screen | looking around |
 
-Performance is the default, and the one we play with. With VRR the screen follows the game's frame rate, so 40 to 50 fps look smoother. Balanced and Quality are **not tested yet** in their final form: try them, and
+Performance is the default, and the one we play with. With VRR the screen follows the game's frame rate, so 40 to 50 fps look smoother. Balanced and Quality need the charger: without it, the game starts in Performance that time and keeps your choice. Both are **not tested yet** in their final form: try them, and
 [tell us](../../issues) what you see. In the menu's **Advanced** section you can change every setting yourself.
 
 ## How fast it runs
@@ -159,7 +161,8 @@ This is a **beta**. The game plays, saves, rumbles and quits cleanly. Known prob
 2. **Choose your game**, then **choose your microSD card** (or any folder, to copy it over yourself). You can leave the update field empty:
    the app gets the update from Sony's own server.
 3. Press **Start** and wait. The first time takes about 30 to 60 minutes on a PC with 4 cores, plus the downloads. Later versions take a few
-   minutes, because the translated game is kept.
+   minutes: the app finds the build it made before, and the game already on your card, and only does what changed. *Build everything from scratch* is
+   there for when you want it.
 
 If it stops, it says why, and it goes on from there the next time. Your copy of the game is only read, never changed.
 
@@ -178,7 +181,8 @@ Linux, or no app? [docs/BUILDING.md](docs/BUILDING.md) has every step by hand.
 | **+**, held for a second | Skips a cutscene. |
 
 The menus follow the console's language: English, Portuguese, Spanish, French, Russian and Simplified Chinese. *(New, not tested on the console yet.)*
-To leave, use **Quit game** in that menu, or HOME. Your saves are in `switch/infamous2-port/game` on the card, and an update leaves them alone.
+To leave, use **Quit game** in that menu, or HOME. Your saves are in `switch/infamous2-port/game` on the card, and an update leaves them alone. Each save also has a copy in
+`Infamous2savebackup`, at the root of the card, with the one before it beside it (`.old`). If the port's folder is ever deleted, install the game again and the copies come back by themselves.
 
 ### Docked mode and your console
 
@@ -244,7 +248,7 @@ Not this one. For that, see [4evry1's port](https://github.com/4evry1/infamous2-
 The app looks for a new version every time it opens and shows what changed. Click **Update now**, then **Start**. Saves and settings stay.
 
 **How do I remove it?**<br>
-Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the card, and the app's folder from the PC. Copy your saves out first.
+Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the card, and the app's folder from the PC. Your saves stay in `Infamous2savebackup`, for the day you install it again.
 
 ## Roadmap
 

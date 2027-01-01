@@ -86,6 +86,7 @@ static Result rate_set(int m, u32 hz)
     clkrstCloseSession(&s);
     return rc;
 }
+static int heavy(void) { const char *e = getenv("PS3RECOMP_RENDER_SCALE"); return e && atof(e) > 1.1; }   /* 1080p, chosen with the charger in */
 static void say(const char *text)
 {
     mutexLock(&s_lock);
@@ -379,7 +380,7 @@ static void keeper(void *unused)
         }
         if (may && !cable) {
             const int first = !on || had, settled = first ? 0 : climb_look();
-            if (first) { if (on) say("SEM FONTE EXTERNA: MODO PORTÁTIL"); climb_start(on ? "it was pulled" : "the start"); on = 1; }
+            if (first) { if (on) say(heavy() ? "SEM CARREGADOR: ABRA DE NOVO PARA MAIS FPS" : "SEM FONTE EXTERNA: MODO PORTÁTIL"); climb_start(on ? "it was pulled" : "the start"); on = 1; }
             if (first || settled || turn % FULL_LOOK == 0) look(HZ2_DOCK_ON);
             if (settled) log_info("settled");
         } else if (may && (!on || !had || turn % FULL_LOOK == 0)) {   /* again now and then: sleep and the HOME menu may have lowered it */

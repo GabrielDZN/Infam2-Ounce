@@ -219,7 +219,7 @@ static int write_report(const session *s, const char *diary, const char *head, c
     fprintf(f, "fim: %s\ntempo de jogo: %s\nversao: %s (%s)\nsistema: %s\n", s->ended ? "o programa fechou pelo caminho normal (menu ou HOME)" : "sem o fim normal: travou, fechou sozinho ou o console desligou",
             s_last.played, s->version[0] ? s->version : "?", s->build[0] ? s->build : "?", s->system[0] ? s->system : "?");
     fprintf(f, "\n== AJUSTES PRINCIPAIS\n");
-    static const char *const keys[] = {"HZ_MODE", "HZ_MODE_OTHER", "HZ_DEV", "PS3RECOMP_FPS_CAP", "PS3RECOMP_RENDER_SCALE", "HZ_OUTPUT", "HZ_SCREEN_HZ", "HZ_BATTERY_540", "HZ_OPT", "HZ_MAIN",
+    static const char *const keys[] = {"HZ_MODE", "HZ_DEV", "PS3RECOMP_FPS_CAP", "PS3RECOMP_RENDER_SCALE", "HZ_OUTPUT", "HZ_SCREEN_HZ", "HZ_BATTERY_540", "HZ_OPT", "HZ_MAIN",
         "HZ_DRAW_THREADS", "HZ_JOB_THREADS", "HZ_FAR_PEOPLE", "HZ_DETAIL_CULL", "HZ_CULL_NEAR", "HZ_SHADOW_SIZE_CULL", "HZ_DETAIL_SHADOWS", "HZ_PED_DENSITY", "HZ_TRAFFIC", "PS3RECOMP_AA", "PS3RECOMP_ENG_TEXCACHE"};
     for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; ++i) {
         char with[64], value[64];

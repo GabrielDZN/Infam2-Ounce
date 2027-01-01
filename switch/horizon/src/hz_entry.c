@@ -735,6 +735,7 @@ static void default_environment(void)
         {"PS3_HDD0_ROOT", HZ_APP "/game/dev_hdd0"},
         {"PS3_DEV_FLASH", HZ_APP "/game/dev_flash"},
         {"PS3_GAMEDATA_ROOT", HZ_APP "/game/gamedata"},
+        {"PS3_SAVE_BACKUP", "sdmc:/Infamous2savebackup"},   /* a second copy of each save (save_backup.h) */
         {"PS3_TITLE", "inFAMOUS 2"},
         {"GCM_SEMA_ACQUIRE", "1"}, {"GCM_SEMA_ACQUIRE_MS", "200"},
         /* 5000 (2026-11-15): with 1000 the title's park patches (900-940 ms, runs 41-43) were within
@@ -1255,9 +1256,10 @@ int __wrap_main(int argc, char **argv)
     }
 #ifdef __SWITCH2__
     {   /* Without a power cable the console holds the GPU at its handheld rate (hz2_dock.c): 720p becomes 540p for this run */
+        const int cable = hz2_dock_cable(), docked = appletGetOperationMode() == AppletOperationMode_Console;
+        if (cable == 0 && !docked) hz_launcher_on_battery();
         const char *scale = getenv("PS3RECOMP_RENDER_SCALE");
         const double times = scale && *scale ? atof(scale) : 1;
-        const int cable = hz2_dock_cable(), docked = appletGetOperationMode() == AppletOperationMode_Console;
         const int less = env_number("HZ_BATTERY_540", 0) == 1 && cable == 0 && !docked && times > .8 && times < 1.1;
         if (less) setenv("HZ_RES_NOW", "3", 1); else unsetenv("HZ_RES_NOW");
         fprintf(stderr, "[hz] power cable %s, %s: internal resolution %s\n", cable < 0 ? "unknown" : cable ? "in" : "out", docked ? "docked" : "handheld", less ? "540p" : "as set");

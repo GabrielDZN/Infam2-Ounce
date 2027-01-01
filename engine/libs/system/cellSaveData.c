@@ -67,6 +67,7 @@ static char s_save_root[1024] = "./gamedata/dev_hdd0/home/00000001/savedata";
 /* $PS3_GAMEDATA_ROOT replaces the cwd-relative "./gamedata", so a port can keep
  * the player's saves in one fixed place (e.g. ~/Library/Application Support/...)
  * no matter which directory the game was launched from. */
+static void backup_start(const char* saves);
 static void adopt_gamedata_root(void)
 {
     static int s_done = 0;
@@ -75,6 +76,7 @@ static void adopt_gamedata_root(void)
     const char* env = getenv("PS3_GAMEDATA_ROOT");
     if (env && *env)
         snprintf(s_save_root, sizeof(s_save_root), "%s/dev_hdd0/home/00000001/savedata", env);
+    backup_start(s_save_root);
 }
 
 /* Ensure directory (and parents) exist */
@@ -153,6 +155,8 @@ static int dir_has_save(const char* path)
     HOST_STAT_T st;
     return HOST_STAT(sfo, &st) == 0;
 }
+
+#include "save_backup.h"
 
 
 /* ---------------------------------------------------------------------------
@@ -1162,6 +1166,7 @@ static int savedata_delete_dir(const char* dirName)
 #endif
     }
     const int gone = !dir_exists(path);
+    if (gone) backup_forget(dirName);
     printf("[cellSaveData] list dialog: delete '%s' -> %s\n", dirName, gone ? "deleted" : "FAILED");
     return gone;
 }
@@ -1374,6 +1379,7 @@ static s32 savedata_execute(const char* dirName, int is_save,
 {
     __atomic_add_fetch(&s_savedata_busy, 1, __ATOMIC_ACQ_REL);
     const s32 r = savedata_execute_run(dirName, is_save, setBuf, funcStat, funcFile, userdata);
+    if (is_save && r == CELL_OK) backup_keep(dirName);   /* still busy: a quit waits for the copy too */
     __atomic_sub_fetch(&s_savedata_busy, 1, __ATOMIC_ACQ_REL);
     return r;
 }

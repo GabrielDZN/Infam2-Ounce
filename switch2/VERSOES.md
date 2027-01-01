@@ -6,8 +6,14 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
-## 0.2.1 beta (31/12/2026)
+## 0.2.2 beta (31/12/2026)
 - A primeira versão pública.
+- Backup dos saves: cada save gravado é copiado também para `Infamous2savebackup`, na raiz do cartão, e a cópia anterior fica ao lado (`.old`). Se a pasta do port for apagada, as cópias voltam sozinhas na primeira abertura.
+- Os três modos ficam lado a lado na aba Gráficos: Desempenho, Equilibrado (1080p, 40 fps, VRR) e Qualidade (1080p, 30 fps, imagem mais bonita). Os dois de 1080p só valem com carregador: sem ele, o jogo abre em Desempenho e guarda a escolha.
+- Quem vinha da 0.2.0 com o Desempenho gravado ficava sem o VRR. Agora ele liga sozinho.
+- O programa de instalação reconhece o que já montou e o jogo que já está no cartão, e faz só o que mudou. Há uma opção para montar tudo do zero.
+
+## 0.2.1 (31/12/2026)
 - O modo Desempenho usa a tela em 120 Hz com VRR: ela acompanha o fps do jogo, e 40 a 50 fps ficam mais lisos.
 - Tela preta ao abrir: o port agora espera a tela de carregamento soltar o vídeo antes de abrir a placa. Se não soltar, insiste por até 20 segundos.
 

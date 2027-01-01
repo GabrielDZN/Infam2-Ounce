@@ -71,6 +71,7 @@ O port começou a partir do [fork de Switch 2 do Bryce4643](https://github.com/B
 | | Desempenho | Equilibrado (teste) | Qualidade (teste) |
 |---|:-:|:-:|:-:|
 | Resolução | 720p, ou 540p na bateria | 1080p | 1080p |
+| Carregador | não precisa | precisa | precisa |
 | Meta | **até 60 fps** | 40 fps | 30 fps |
 | Tela | 120 Hz com VRR | 120 Hz com VRR | 60 Hz |
 | Sombras do sol | completas | completas | completas, com bordas suaves |
@@ -78,9 +79,10 @@ O port começou a partir do [fork de Switch 2 do Bryce4643](https://github.com/B
 | Detalhe ao longe | um pouco menor | um pouco menor | completo |
 | Objetos pequenos | escondidos | escondidos | quase todos ficam |
 | Pessoas / trânsito | 75% / 50% | 75% / 50% | 100% / 100% |
+| Luzes à noite | como no PS3 | como no PS3 | mais lisas |
 | Melhor para | jogar agora | imagem mais nítida na tela do console | olhar a cidade com calma |
 
-O Desempenho é o padrão, e é com ele que jogamos. Com o VRR, a tela acompanha o fps do jogo, e 40 a 50 fps ficam mais lisos. O Equilibrado e a Qualidade **ainda não foram testados** na forma final: experimente e
+O Desempenho é o padrão, e é com ele que jogamos. Com o VRR, a tela acompanha o fps do jogo, e 40 a 50 fps ficam mais lisos. O Equilibrado e o Qualidade precisam do carregador: sem ele, o jogo abre em Desempenho naquela vez e guarda a sua escolha. Os dois **ainda não foram testados** na forma final: experimente e
 [conte para a gente](../../issues) o que viu. Na aba **Avançado** do menu, você muda cada ajuste do seu jeito.
 
 ## Quantos fps faz
@@ -160,7 +162,8 @@ Isto é uma **beta**. O jogo roda, salva, vibra e fecha direito. Problemas conhe
 2. **Escolha o jogo** e depois **o cartão microSD** (ou qualquer pasta, para copiar você mesmo). O campo da atualização pode ficar vazio: o
    aplicativo baixa a oficial do servidor da Sony.
 3. Clique em **Começar** e espere. A primeira vez leva de 30 a 60 minutos em um PC de 4 núcleos, mais os downloads. As próximas versões levam
-   poucos minutos, porque o jogo já traduzido é guardado.
+   poucos minutos: o aplicativo reconhece o que já montou e o jogo que já está no cartão, e faz só o que mudou. Se quiser, marque *Montar tudo
+   do zero*.
 
 Se parar, ele diz o motivo e continua de onde estava na próxima vez. A sua cópia do jogo só é lida, nunca modificada.
 
@@ -180,7 +183,8 @@ Linux, ou prefere sem aplicativo? O [docs/BUILDING.md](docs/BUILDING.md) (em ing
 
 Os menus seguem o idioma do console: português, inglês, espanhol, francês, russo e chinês simplificado. *(Novidade, ainda não testada no console.)*
 Para fechar, use **Sair do jogo** nesse menu, ou o HOME. Seus saves ficam em `switch/infamous2-port/game`, no cartão, e uma atualização não
-mexe neles.
+mexe neles. Cada save também tem uma cópia em `Infamous2savebackup`,
+na raiz do cartão, com a anterior ao lado (`.old`). Se a pasta do port for apagada, é só instalar de novo: as cópias voltam sozinhas.
 
 ### Modo docked e o seu console
 
@@ -246,7 +250,7 @@ Este não. Para ele, veja o [port do 4evry1](https://github.com/4evry1/infamous2
 O aplicativo procura uma versão nova toda vez que abre e mostra o que mudou. Clique em **Atualizar agora** e depois em **Começar**. Saves e ajustes ficam.
 
 **Como removo?**<br>
-Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e a pasta do aplicativo no PC. Copie seus saves antes.
+Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e a pasta do aplicativo no PC. Seus saves continuam em `Infamous2savebackup`, para quando você instalar de novo.
 
 ## Roadmap
 

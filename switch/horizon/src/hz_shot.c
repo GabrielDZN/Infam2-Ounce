@@ -28,8 +28,8 @@ static void *shot_thread(void *unused)
     localtime_r(&now, &tm);
     char stamp[32], path[160];
     strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tm);
-    const char *mode = getenv("HZ_MODE"), *other = getenv("HZ_MODE_OTHER");
-    if (mode && !strcmp(mode, "avancado")) mode = other && strcmp(other, "livre") ? other : "ajustes";
+    const char *mode = getenv("HZ_MODE");
+    if (mode && !strcmp(mode, "avancado")) mode = "ajustes";
     mkdir(HZ_SHOT_DIR, 0777);
     snprintf(path, sizeof path, HZ_SHOT_DIR "/%s-%s.png", stamp, mode && *mode ? mode : "ajustes");
     s_ok = rsx_vk_shot(path);

@@ -4,6 +4,8 @@
 #   ready               keeps the environment the build needs
 #   run <step> <jobs>   switch2/scripts/<step>.sh, with the folders where the Docker build has them
 #   kept                is a translated game here?
+#   note [save]         what the last build was: work/app-build.json kept in here too, or said
+#   forget              the translated game goes away; the tools stay
 set -eu
 R="$PWD"; H=/var/infam2; mkdir -p "$H"
 # Nothing of Windows' PATH: its programs have the same names as the build's.
@@ -19,6 +21,10 @@ setup)
     touch "$H/done-$2" ;;
 ready) cat "$H/base.env" "$R/work/linux-setup/step.env" > "$H/env" ;;
 kept) [ -f "$H/port/CMakeLists.txt" ] && [ -n "$(ls -A "$H/build" 2>/dev/null)" ] ;;
+note) if [ $# -gt 1 ]; then cp "$R/work/app-build.json" "$H/app-build.json"; else cat "$H/app-build.json"; fi ;;
+forget)
+    for m in /src/work/port-switch2 /src/work/build-switch2; do ! mountpoint -q $m || umount $m; done
+    rm -rf "$H/port" "$H/build" "$H/app-build.json" ;;
 run)
     . "$H/env"
     mkdir -p /src "$H/port" "$H/build"

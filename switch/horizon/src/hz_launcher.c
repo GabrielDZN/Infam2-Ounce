@@ -68,15 +68,13 @@ static const choice c_aa[] = {{"Desligada", "off"}, {"FXAA", "fxaa"}, {"SMAA", "
 static const choice c_sharp[] = {{"Desligada", "0"}, {"Leve", "0.30"}, {"Forte", "0.60"}};
 static const choice c_tex[] = {{"2048", "2048"}, {"4096 (padrão)", "4096"}};
 static const choice c_hud[] = {{"Desligado", "desligado"}, {"Simples", "simples"}, {"Médio", "medio"}, {"Completo", "completo"}};
-static const choice c_mode[] = {{"Desempenho", "desempenho"}, {"Avançado", "avancado"}};
-static const choice c_other[] = {{"Seus ajustes", "livre"}, {"Equilibrado (teste)", "equilibrado"}, {"Qualidade (teste)", "qualidade"}};
+static const choice c_mode[] = {{"Desempenho", "desempenho"}, {"Equilibrado (teste)", "equilibrado"}, {"Qualidade (teste)", "qualidade"}, {"Avançado", "avancado"}};
 static const choice c_hz[] = {{"60 Hz", "60"}, {"120 Hz com VRR (padrão)", "120"}};
 static const choice c_lang[] = {{"Automático", "auto"}, {"Português", "pt"}, {"English", "en"}, {"Русский", "ru"}, {"中文", "zh"}, {"Français", "fr"}, {"Español", "es"}};
 #define C(x) x, (int)(sizeof x / sizeof x[0])
 
-/* The picture modes: Desempenho is the one the first section offers; the other two are chosen in Avançado. A mode writes these keys,
- * one column each, and moves the rows below that have one of them; changing one of those by hand, here or in the game, leaves the
- * modes ("Avançado", "Seus ajustes"). The 0.1.3 configuration of 31/12/2026 is Desempenho. */
+/* The picture modes, in the first section's row. A mode writes these keys, one column each, and moves the rows below that have one of
+ * them; changing one of those by hand, here or in the game, leaves the modes ("Avançado"). The 0.1.3 configuration of 31/12/2026 is Desempenho. */
 enum { FREE = -1, MODES = 3 };
 static const struct { const char *key, *value[MODES]; } s_modes[] = {
     {"HZ_OPT",                 {"2",    "2",    "2"}},
@@ -98,6 +96,7 @@ static const struct { const char *key, *value[MODES]; } s_modes[] = {
     {"HZ_SHADOW_SIZE_CULL",    {"0.10", "0.10", "0"}},
     {"HZ_FAR_PEOPLE",          {"sempre", "sempre", "leve"}},
     {"HZ_DETAIL_AUTO",         {"1",    "1",    "1"}},
+    {"PS3RECOMP_LIGHT_DITHER", {"0",    "0",    "1"}},
 };
 enum { MODE_KEYS = sizeof s_modes / sizeof s_modes[0] };
 
@@ -115,8 +114,7 @@ static const item s_items[] = {
     {"Vibração", "PS3_RUMBLE_STRENGTH", C(c_rumble), 2, "Força da vibração dos controles"},
     {"Som do menu", "HZ_MENU_SOUND", C(c_onoff), 1, "Chuva e trovões baixinhos aqui no menu inicial"},
     {"AVANÇADO", NULL, NULL, 0, 0, NULL},
-    {"Outros modos", "HZ_MODE_OTHER", C(c_other), 0, "Mudar qualquer coisa nesta aba troca o modo gráfico para Avançado"},
-    {"Limite de fps", "PS3RECOMP_FPS_CAP", C(c_cap), 2, "30 é o ritmo original; sem limite serve para medir"},
+    {"Limite de fps", "PS3RECOMP_FPS_CAP", C(c_cap), 2, "Mudar qualquer coisa nesta aba troca o modo gráfico para Avançado"},
     {"Resolução interna", "PS3RECOMP_RENDER_SCALE", C(c_scale), 1, "Menor = mais fps e menos nitidez. Acima de 720p ainda é teste"},
     {"Resolução na bateria", "HZ_BATTERY_540", C(c_battery), 0, "Sem fonte externa, o console segura a placa de vídeo. Vale para 720p"},
     {"Saída na tela", "HZ_OUTPUT", C(c_output), 0, "Em 1080p, o FSR amplia a resolução interna. Pesa na placa de vídeo"},
@@ -252,8 +250,8 @@ static int row_of(const char *key)
 static int s_apply;   /* env.txt has no mode yet (a new card, or a build before 0.1.5): it gets Desempenho, also when nobody touches the menu */
 static int mode_now(void)   /* the column of s_modes, or FREE */
 {
-    const int m = s_pick[row_of("HZ_MODE")], other = s_pick[row_of("HZ_MODE_OTHER")];
-    return !m ? 0 : other > 0 ? other : FREE;
+    const int m = s_pick[row_of("HZ_MODE")];
+    return m >= 0 && m < MODES ? m : FREE;
 }
 static void mode_rows(void)   /* the rows that have one of the mode's keys show what it writes */
 {
@@ -264,10 +262,13 @@ static void mode_rows(void)   /* the rows that have one of the mode's keys show 
             if (s_items[i].choices[c].value && same(s_items[i].choices[c].value, s_modes[k].value[mode])) s_pick[i] = c;
     }
 }
+static int s_loaded;
 static void load(void)
 {
+    s_loaded = 1;
     const int first = s_first_start > 0;   /* the triangle cut goes to its new default */
     if (!getenv("HZ_BATTERY_540")) setenv("HZ_BATTERY_540", "1", 1);   /* env.txt from before 0.1.7 */
+    if (!getenv("PS3RECOMP_LIGHT_DITHER")) setenv("PS3RECOMP_LIGHT_DITHER", "0", 1);   /* ...and from before 0.2.2 */
     for (int i = 0; i < N; ++i) {
         const item *it = &s_items[i];
         const char *v = it->key ? getenv(it->key) : NULL;
@@ -278,30 +279,39 @@ static void load(void)
         for (int c = 0; c < it->count; ++c)
             if (it->choices[c].value && same(it->choices[c].value, v)) { s_pick[i] = c; break; }
     }
-    const int m = row_of("HZ_MODE"), other = row_of("HZ_MODE_OTHER");
-    const char *named = getenv("HZ_MODE");
+    const int m = row_of("HZ_MODE");
+    const char *named = getenv("HZ_MODE"), *const other = getenv("HZ_MODE_OTHER");
     s_apply = !named || !*named;
     if (s_apply) { mode_rows(); return; }
-    if (s_pick[m] < 0) s_pick[m] = 1;
-    if (s_pick[other] < 0) s_pick[other] = 0;
+    if (s_pick[m] < 0) s_pick[m] = MODES;
+    for (int c = 1; c < MODES && other && s_pick[m] == MODES; ++c) if (!strcmp(c_mode[c].value, other)) s_pick[m] = c;   /* until 0.2.1 these two had a row of their own */
     const int mode = mode_now();
+    /* HZ_MODES: which version of the modes wrote the file. One that did not say so (until 0.2.1) had Desempenho at 60 Hz: as it was
+     * left by that mode, it follows the mode to what it is now. */
+    const char *const made = getenv("HZ_MODES");
+    if (mode == 0 && (!made || atoi(made) < 2)) {
+        const char *const screen = getenv("HZ_SCREEN_HZ");
+        if (screen && same(screen, "60")) { setenv("HZ_SCREEN_HZ", "120", 1); s_pick[row_of("HZ_SCREEN_HZ")] = 1; s_apply = 1; }
+    }
     for (int k = 0; k < MODE_KEYS && mode != FREE; ++k) {   /* something was changed since, in the game's own menu or by hand in env.txt */
         const char *v = getenv(s_modes[k].key);
-        if (!v || !same(s_modes[k].value[mode], v)) { s_pick[m] = 1; s_pick[other] = 0; break; }
+        if (!v || !same(s_modes[k].value[mode], v)) { s_pick[m] = MODES; break; }
     }
 }
 static void changed(int row)   /* by hand: the mode's rows follow the mode, and the mode follows them */
 {
-    const int m = row_of("HZ_MODE"), other = row_of("HZ_MODE_OTHER");
-    if (row == other) s_pick[m] = 1;
-    if (row == m || row == other) { mode_rows(); return; }
+    const int m = row_of("HZ_MODE");
+    if (row == m) { mode_rows(); return; }
     for (int k = 0; k < MODE_KEYS; ++k)
-        if (row == row_of(s_modes[k].key)) { s_pick[m] = 1; s_pick[other] = 0; }
+        if (row == row_of(s_modes[k].key)) s_pick[m] = MODES;
 }
 static int store(void)
 {
-    hz_pair p[N + MODE_KEYS];
+    hz_pair p[N + MODE_KEYS + 2];
     int n = 0;
+    p[n++] = (hz_pair){"HZ_MODES", "2"};
+    p[n++] = (hz_pair){"HZ_MODE_OTHER", NULL};
+    unsetenv("HZ_MODE_OTHER");
     for (int i = 0; i < N; ++i) {
         const item *it = &s_items[i];
         if (!it->key || s_pick[i] < 0) continue;
@@ -318,16 +328,24 @@ static int store(void)
     hz_launcher_early();   /* the level just chosen, for this run too */
     return hz_launcher_env_write(ENV_FILE, p, n);
 }
+/* Equilibrado and Qualidade draw 1080p, which the handheld rates cannot: without external power this run, and only this run, has
+ * Desempenho's settings. 1 = it was changed. After hz_launcher_run. */
+int hz_launcher_on_battery(void)
+{
+    if (!s_loaded || mode_now() <= 0) return 0;
+    for (int k = 0; k < MODE_KEYS; ++k) setenv(s_modes[k].key, s_modes[k].value[0], 1);
+    hz_loading_note(hz_t("Sem carregador: abrindo no modo Desempenho"));
+    fprintf(stderr, "[launcher] no external power: %s runs as desempenho this time\n", mode_now() == 1 ? "equilibrado" : "qualidade");
+    return 1;
+}
 static const char *value_of(int i) { return s_pick[i] < 0 ? s_other[i] : s_items[i].choices[s_pick[i]].label; }
 static const char *value_in(int lang, int i) { return s_pick[i] < 0 ? s_other[i] : hz_t_in(lang, value_of(i)); }
 static const char *hint_of(int lang, int i)
 {
-    static const char *const modes[MODES] = {"Já vem pronto. É o mais leve e o mais testado", "1080p, 40 fps, com a tela em 120 Hz e VRR",
-        "1080p, 30 fps, com mais detalhes ao longe e sombras suaves"};
-    static char free_[192];
-    const int m = row_of("HZ_MODE"), other = row_of("HZ_MODE_OTHER"), mode = mode_now();
-    if (i == m && mode) { snprintf(free_, sizeof free_, hz_t_in(lang, "Vale o que está na aba Avançado: %s"), value_in(lang, other)); return free_; }
-    return hz_t_in(lang, i == m || (i == other && mode > 0) ? modes[mode] : s_items[i].hint);
+    static const char *const modes[MODES] = {"Já vem pronto. É o mais leve e o mais testado", "1080p, 40 fps, com VRR. Sem carregador, abre em Desempenho",
+        "1080p, 30 fps, a imagem mais bonita. Sem carregador, abre em Desempenho"};
+    const int mode = mode_now();
+    return hz_t_in(lang, i != row_of("HZ_MODE") ? s_items[i].hint : mode == FREE ? "O que você escolheu na aba Avançado ou no menu do jogo." : modes[mode]);
 }
 static void language(void)   /* the row's choice counts at once */
 {
@@ -358,10 +376,11 @@ static void about_mode(hz_ui_about *a)
     const int people = (int)(number_of("HZ_PED_DENSITY", 1) * 100 + .5), cars = (int)(number_of("HZ_TRAFFIC", 1) * 100 + .5);
     const char *const cap = will_be("PS3RECOMP_FPS_CAP"), *const aa = will_be("PS3RECOMP_AA");
     memset(a, 0, sizeof *a);
-    a->title = hz_t(mode == FREE ? "Seus ajustes" : mode ? c_other[mode].label : c_mode[0].label);
+    a->title = hz_t(mode == FREE ? "Seus ajustes" : c_mode[mode].label);
     a->best = hz_t(mode == FREE ? "O que você escolheu na aba Avançado ou no menu do jogo." : best[mode]);
 #define FACT(name_, ...) do { a->fact[a->count].name = hz_t(name_); snprintf(a->fact[a->count++].value, sizeof a->fact[0].value, __VA_ARGS__); } while (0)
     if (lines == 720 && shown == 720 && atoi(will_be("HZ_BATTERY_540"))) FACT("Resolução", "%s", hz_t("720p (540p na bateria)"));
+    else if (mode > 0) FACT("Resolução", "%s", hz_t("1080p, com carregador"));
     else if (lines == shown) FACT("Resolução", hz_t("%dp"), lines);
     else FACT("Resolução", hz_t("%dp, na tela %sp"), lines, shown == 1080 ? "1080" : "720");
     FACT("Sombras", "%s", hz_t(atoi(will_be("HZ_DETAIL_SHADOWS")) >= 0 && *will_be("HZ_DETAIL_SHADOWS") ? "reduzidas" : atoi(will_be("PS3RECOMP_SOFT_SHADOWS")) > 0 ? "completas e suaves" : "completas"));
