@@ -6,8 +6,8 @@
  * memory is above the handheld rate (561 and 2133 MHz): fastcars-recomp-nx2 measured it with the memory alone at 3200, and KaiKart
  * keeps both down on battery for it. Here it cost 0.0.18 and 0.1.7 half of the CPU: the memory was at 3200 when the port opened
  * (the rates outlive the program that set them) and nothing put it down. So both go to the handheld rates as the port opens
- * (hz2_dock_calm), when the power goes and on the way out, and the CPU's real speed is measured all along. On battery the GPU is
- * then tried one small step up at a time, and stays only where the CPU keeps its speed.
+ * (hz2_dock_calm), when the power goes and on the way out, and the CPU's real speed is measured all along. On battery the GPU
+ * stays there too: one step up, 612 MHz, was enough to halve the CPU (0.1.8).
  *
  * External power: psm's input current limit is 100 mA with a PC's port but 0 with a wall charger (0.1.7), so the charger's type and
  * "enough power" are asked too, a battery that goes up says it whatever psm says, and a CPU at half its speed says the opposite.
@@ -191,7 +191,8 @@ static void go_to(int n)
 /* Without a cable: the climb, a look at a time. top: the highest step the CPU allowed (or may still allow). What each step took a
  * frame is kept: should a rate past the firmware's own limit make the GPU slower than a lower one, the lower one stays. */
 static struct { int step, top, looks, bad, settled, stuck; hz_gpu_sum was; float ms[STEPS], draws[STEPS]; } s_climb;
-static int s_battery_top = -1;      /* the highest step the CPU allowed on battery, once a climb found it */
+static int s_battery_top = 0;       /* the highest step on battery: none. 612 MHz, the first one above 561, already halved the CPU at every start
+                                     * of 0.1.8; -1 = look for it again, a step at a time */
 static void climb_start(const char *why)
 {
     memset(&s_climb, 0, sizeof s_climb);

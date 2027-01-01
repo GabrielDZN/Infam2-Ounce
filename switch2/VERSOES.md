@@ -6,7 +6,12 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
-## 0.1.8 (31/12/2026)
+## 0.2.0 beta (31/12/2026)
+- A primeira versão pública.
+- Cheats do port de PC no menu do jogo: – e + abre, R vai para os cheats, L volta. São 24, nos seis idiomas. Os que mudam o save pedem A duas vezes.
+- Na bateria, a placa de vídeo fica na velocidade normal do portátil. Qualquer aumento, por menor que seja, faz o console cortar o processador pela metade.
+
+## 0.1.8 (31/12/2026, testada: de 27 para 43 a 47 fps sem cabo, com o processador inteiro)
 - O "modo D" virou modo docked: aumenta as frequências da placa de vídeo quando o console reconhece uma fonte externa. Liga sozinho, sem opção no menu e sem atalho.
 - Um aviso curto diz quando a fonte externa entra ou sai no meio do jogo.
 - Só na bateria, a placa de vídeo sobe só um pouco, até onde o processador não é cortado.
