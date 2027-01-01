@@ -70,7 +70,7 @@ static const choice c_tex[] = {{"2048", "2048"}, {"4096 (padrão)", "4096"}};
 static const choice c_hud[] = {{"Desligado", "desligado"}, {"Simples", "simples"}, {"Médio", "medio"}, {"Completo", "completo"}};
 static const choice c_mode[] = {{"Desempenho", "desempenho"}, {"Avançado", "avancado"}};
 static const choice c_other[] = {{"Seus ajustes", "livre"}, {"Equilibrado (teste)", "equilibrado"}, {"Qualidade (teste)", "qualidade"}};
-static const choice c_hz[] = {{"60 Hz (padrão)", "60"}, {"120 Hz com VRR (teste)", "120"}};
+static const choice c_hz[] = {{"60 Hz", "60"}, {"120 Hz com VRR (padrão)", "120"}};
 static const choice c_lang[] = {{"Automático", "auto"}, {"Português", "pt"}, {"English", "en"}, {"Русский", "ru"}, {"中文", "zh"}, {"Français", "fr"}, {"Español", "es"}};
 #define C(x) x, (int)(sizeof x / sizeof x[0])
 
@@ -84,7 +84,7 @@ static const struct { const char *key, *value[MODES]; } s_modes[] = {
     {"PS3RECOMP_RENDER_SCALE", {"1.0",  "1.5",  "1.5"}},
     {"HZ_BATTERY_540",         {"1",    "0",    "0"}},
     {"HZ_OUTPUT",              {"720",  "1080", "1080"}},
-    {"HZ_SCREEN_HZ",           {"60",   "120",  "60"}},
+    {"HZ_SCREEN_HZ",           {"120",  "120",  "60"}},
     {"HZ_PED_DENSITY",         {"0.75", "0.75", "1"}},
     {"HZ_TRAFFIC",             {"0.5",  "0.5",  "1"}},
     {"PS3RECOMP_AA",           {"fxaa", "fxaa", "smaa"}},
@@ -120,7 +120,7 @@ static const item s_items[] = {
     {"Resolução interna", "PS3RECOMP_RENDER_SCALE", C(c_scale), 1, "Menor = mais fps e menos nitidez. Acima de 720p ainda é teste"},
     {"Resolução na bateria", "HZ_BATTERY_540", C(c_battery), 0, "Sem fonte externa, o console segura a placa de vídeo. Vale para 720p"},
     {"Saída na tela", "HZ_OUTPUT", C(c_output), 0, "Em 1080p, o FSR amplia a resolução interna. Pesa na placa de vídeo"},
-    {"Tela", "HZ_SCREEN_HZ", C(c_hz), 0, "Com 120 Hz, 40 fps ficam lisos. No dock, depende da sua TV"},
+    {"Tela", "HZ_SCREEN_HZ", C(c_hz), 1, "Com VRR, a tela acompanha o fps do jogo. No dock, depende da sua TV"},
     {"Suavização", "PS3RECOMP_AA", C(c_aa), 1, "SMAA é melhor e um pouco mais pesada"},
     {"Nitidez", "PS3RECOMP_SHARPEN", C(c_sharp), 1, "Realça os contornos"},
     {"Sombras do sol", "HZ_DETAIL_SHADOWS", C(c_shadow), 2, "Completas deixam a luz no rosto do Cole certa, mas custam fps"},

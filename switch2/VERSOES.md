@@ -6,8 +6,12 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
-## 0.2.0 beta (31/12/2026)
+## 0.2.1 beta (31/12/2026)
 - A primeira versão pública.
+- O modo Desempenho usa a tela em 120 Hz com VRR: ela acompanha o fps do jogo, e 40 a 50 fps ficam mais lisos.
+- Tela preta ao abrir: o port agora espera a tela de carregamento soltar o vídeo antes de abrir a placa. Se não soltar, insiste por até 20 segundos.
+
+## 0.2.0 (31/12/2026, testada: em 720p, 49 fps com carregador e 34 sem)
 - Cheats do port de PC no menu do jogo: – e + abre, R vai para os cheats, L volta. São 24, nos seis idiomas. Os que mudam o save pedem A duas vezes.
 - Na bateria, a placa de vídeo fica na velocidade normal do portátil. Qualquer aumento, por menor que seja, faz o console cortar o processador pela metade.
 

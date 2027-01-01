@@ -7,6 +7,10 @@
 #include <hz_console.h>
 #include <switch.h>
 #include <string.h>
+#ifdef __SWITCH2__
+#include <stdio.h>
+void __real___nx_win_exit(void);   /* libounce's own (switch2/scripts/link.sh wraps it) */
+#endif
 
 static Framebuffer s_fb;
 static uint32_t *s_pixels;      /* the frame being drawn; NULL = not begun */
@@ -50,6 +54,20 @@ static void con_deinit(PrintConsole *con)
     if (!s_ready) return;
     if (s_pixels) con_flush(con);
     framebufferClose(&s_fb);
+#ifdef __SWITCH2__
+    /* framebufferClose gives up after 2 s when the display still holds a picture (the HOME menu on top, a start right after
+     * another program): the window then keeps the process's graphics root, and the Vulkan driver cannot open the GPU
+     * (0x200f3, a black game: 0.2.0). So it is asked again until the display lets go. */
+    const u64 from = armGetSystemTick();
+    int tries = 0, left;
+    while ((left = R_FAILED(nwindowReleaseVi2Layer(nwindowGetDefault()))) && armTicksToNs(armGetSystemTick() - from) < 20000000000ull) {
+        ++tries;
+        __real___nx_win_exit();   /* retires what framebufferClose left, waiting up to 2 s */
+        svcSleepThread(20000000ll);
+    }
+    if (tries) fprintf(stderr, "[hz] the start's window was still on the display: %s after %llu ms, %d tries\n", left ? "NOT let go" : "let go",
+                       (unsigned long long)(armTicksToNs(armGetSystemTick() - from) / 1000000ull), tries);
+#endif
     s_ready = false;
 }
 

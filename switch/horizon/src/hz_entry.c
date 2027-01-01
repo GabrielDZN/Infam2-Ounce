@@ -692,8 +692,10 @@ volatile int hz_screen_request;           /* 1 = the renderer wants the screen, 
 void hz_screen_handover(int request)
 {
     __atomic_store_n(&hz_screen_request, request, __ATOMIC_RELEASE);
-    for (int i = 0; i < 400 && __atomic_load_n(&hz_screen_request, __ATOMIC_ACQUIRE); ++i)
-        svcSleepThread(5000000ull);   /* at most 2 s: the main thread polls every 100 ms */
+    int i = 0;
+    for (; i < 5000 && __atomic_load_n(&hz_screen_request, __ATOMIC_ACQUIRE); ++i)
+        svcSleepThread(5000000ull);   /* the main thread polls every 100 ms, and may have to wait for the display (hz_console.c): at most 25 s */
+    if (i > 100) fprintf(stderr, "[hz] the screen changed hands after %d ms%s\n", i * 5, i < 5000 ? "" : " (it did NOT)");
 }
 static void screen(const char *format, ...)
 {
