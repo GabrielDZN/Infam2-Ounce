@@ -40,5 +40,11 @@ jobs:
         shell: bash
         run: |   # not marked as a pre-release: the page's download button and the app ask for the latest release, which leaves those out
           notes="docs/releases/$GITHUB_REF_NAME.md"
+          title="Infam2-Ounce $GITHUB_REF_NAME (beta)"
           if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
-          gh release create "$GITHUB_REF_NAME" Infam2-Ounce-Setup.zip --draft --title "Infam2-Ounce $GITHUB_REF_NAME (beta)" "$@"
+          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then      # made by hand on the site: it gets the zip and the notes
+            gh release upload "$GITHUB_REF_NAME" Infam2-Ounce-Setup.zip --clobber
+            if [ -f "$notes" ]; then gh release edit "$GITHUB_REF_NAME" --title "$title" --notes-file "$notes"; fi
+          else
+            gh release create "$GITHUB_REF_NAME" Infam2-Ounce-Setup.zip --draft --title "$title" "$@"
+          fi
