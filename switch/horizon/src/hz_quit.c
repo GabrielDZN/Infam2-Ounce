@@ -108,11 +108,32 @@ static void step(const char *text)
     report_write();
 }
 
+unsigned long long hz_memory_plain(unsigned long long *left)
+{
+    unsigned long long was = 0, still = 0;
+    for (u64 at = 0;;) {
+        MemoryInfo m;
+        u32 page;
+        if (R_FAILED(svcQueryMemory(&m, &page, at))) break;
+        if (m.type == MemType_Heap && (m.attr & MemAttr_IsUncached)) {
+            was += m.size;
+            if (m.device_refcount || m.ipc_refcount || R_FAILED(svcSetMemoryAttribute((void *)m.addr, m.size, MemAttr_IsUncached, 0))) still += m.size;
+        }
+        if (m.addr + m.size <= at) break;
+        at = m.addr + m.size;
+    }
+    if (left) *left = still;
+    return was;
+}
+
 /* Memory that a service or the GPU still holds, or whose attributes are not plain: hbloader cannot take the program out from
  * under such a block, and hbmenu gets the same heap. */
 static void odd_memory(void)
 {
     unsigned odd = 0;
+    unsigned long long left = 0;
+    const unsigned long long was = hz_memory_plain(&left);
+    snprintf(s_log + strlen(s_log), sizeof s_log - strlen(s_log), "memoria da placa de video devolvida: %llu KB de %llu KB\n", (was - left) >> 10, was >> 10);
     for (u64 at = 0;;) {
         MemoryInfo m;
         u32 page;

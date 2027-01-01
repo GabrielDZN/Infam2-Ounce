@@ -728,6 +728,22 @@ static void boot_refresh(int step)   /* a step of the start is done: the picture
 }
 
 /* ---- environment ----------------------------------------------------------------------------- */
+#ifdef __SWITCH2__
+/* 1 = this program ran before in the process it is in now: hbmenu and every program it starts share one, until the title is closed with HOME. */
+static int started_before(void)
+{
+    u64 pid = 0;
+    unsigned long long was = 0, tick = 0;
+    const unsigned long long now = armGetSystemTick();
+    svcGetProcessId(&pid, CUR_PROCESS_HANDLE);
+    FILE *f = fopen(HZ_APP "/logs/processo.txt", "r");
+    const int read = f && fscanf(f, "%llu %llu", &was, &tick) == 2;
+    if (f) fclose(f);
+    f = fopen(HZ_APP "/logs/processo.txt", "w");
+    if (f) { fprintf(f, "%llu %llu\n", (unsigned long long)pid, now); fclose(f); }
+    return read && pid && was == pid && now > tick;   /* the tick starts over with the console */
+}
+#endif
 static void default_environment(void)
 {
     static const char *const defaults[][2] = {
@@ -1230,6 +1246,11 @@ int __wrap_main(int argc, char **argv)
      * that number back, so everything written "to the screen" landed in stdout.log and the screen
      * stayed black (console runs 1 and 2, hz-0.1 / hz-0.2). */
     s_text_console_enabled = env_number("HZ_TEXT_CONSOLE", 1) != 0;
+#ifdef __SWITCH2__
+    unsigned long long uncached_left = 0;   /* before the first window: nothing of this start is on the GPU */
+    const unsigned long long uncached = hz_memory_plain(&uncached_left);
+    const int opened_before = started_before();
+#endif
     text_console_start();
     s_log_stdout = stdout;
     stream_to_log(stdout, open_log_sink(LOG_OUT, HZ_APP "/logs/stdout.log"));
@@ -1257,14 +1278,17 @@ int __wrap_main(int argc, char **argv)
 #ifdef __SWITCH2__
     {   /* Without a power cable the console holds the GPU at its handheld rate (hz2_dock.c): 720p becomes 540p for this run */
         const int cable = hz2_dock_cable(), docked = appletGetOperationMode() == AppletOperationMode_Console;
-        if (cable == 0 && !docked) hz_launcher_on_battery();
         const char *scale = getenv("PS3RECOMP_RENDER_SCALE");
         double times = scale && *scale ? atof(scale) : 1;
-        if (times > 1.01 && env_number("HZ_ABOVE_720", 0) != 1) {   /* the GPU's memory runs out above 720p (hz_launcher.c): whatever wrote this */
-            setenv("PS3RECOMP_RENDER_SCALE", "1.0", 1);
+        /* Above 720p, started again in the same process, the driver failed to take memory: one session ended and two switched the console off (0.2.2,
+         * 31/12/2026 and 01/01/2027); first starts never did. Not proven to be why. HZ_REOPEN_1080=1 to work on it. */
+        const int again = (opened_before || uncached > (4ull << 20)) && env_number("HZ_REOPEN_1080", 0) != 1;
+        fprintf(stderr, "[hz] %s start in this process; memory an earlier one left uncached: %llu KB, %llu KB of it cannot be made plain\n",
+                opened_before ? "not the first" : "first", uncached >> 10, uncached_left >> 10);
+        if (times > 1.01 && (again || times > 1.51 || (cable == 0 && !docked))) {
+            hz_launcher_plain(cable == 0 && !docked ? "Sem carregador: abrindo no modo Desempenho" : "1080p só depois de fechar pelo HOME: abrindo em Desempenho");
             times = 1;
         }
-        if (env_number("HZ_ABOVE_720", 0) != 1) setenv("HZ_OUTPUT", "720", 1);
         const int less = env_number("HZ_BATTERY_540", 0) == 1 && cable == 0 && !docked && times > .8 && times < 1.1;
         if (less) setenv("HZ_RES_NOW", "3", 1); else unsetenv("HZ_RES_NOW");
         fprintf(stderr, "[hz] power cable %s, %s: internal resolution %s\n", cable < 0 ? "unknown" : cable ? "in" : "out", docked ? "docked" : "handheld", less ? "540p" : "as set");
