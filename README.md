@@ -10,7 +10,7 @@ No emulator on the console. Three picture modes, a settings menu inside the game
 [![Beta](https://img.shields.io/badge/status-beta-f2b200)](#where-it-stands)
 [![Switch 2 with kaiHEN](https://img.shields.io/badge/Switch%202-kaiHEN%20homebrew-E60012?logo=nintendoswitch&logoColor=white)](#what-you-need)
 [![With a charger: about 50 fps, up to 60](https://img.shields.io/badge/with%20a%20charger-about%2050%2C%20up%20to%2060%20fps-1baf7a)](#how-fast-it-runs)
-[![On battery: about 45 fps](https://img.shields.io/badge/on%20battery-about%2045%20fps-1baf7a)](#how-fast-it-runs)
+[![On battery: about 40 fps](https://img.shields.io/badge/on%20battery-about%2040%20fps-1baf7a)](#how-fast-it-runs)
 [![Renderer: Vulkan](https://img.shields.io/badge/renderer-Vulkan%20(OunceVK)-AC162C?logo=vulkan&logoColor=white)](docs/BUILDING.md#how-it-works)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2a78d6)](LICENSE)
 
@@ -41,7 +41,7 @@ the same spot, seconds apart.
 | ![A street at 36 fps](docs/shots/street-battery.jpg) | ![The same street at 50 fps](docs/shots/street-charger.jpg) |
 | A street: **36 fps** | **50 fps** |
 
-On battery the game normally starts at 540p, which is faster: about 45 fps. [All the numbers](#how-fast-it-runs).
+On battery the game normally starts at 540p, which is faster: about 40 fps. [All the numbers](#how-fast-it-runs).
 
 ## What this version adds
 
@@ -97,14 +97,16 @@ Averages, measured on one Switch 2 in handheld mode with the port's own logs:
 | Where | Picture | Version | Frames per second |
 |---|---|:-:|:-:|
 | Around the city, **with a charger** | 720p, docked mode | 0.2.0 | **about 50, up to 60 in lighter places** |
-| Around the city, **on battery** | 540p | 0.1.8 | **about 45** |
+| Around the city, **on battery** | 540p | 0.1.8 and 0.2.1 | **about 40** |
+| Around the city, on battery, lighter settings | 540p | 0.1.8 | 44 |
 | Around the city, on battery | 720p | 0.2.0 | 34 |
 | The heaviest spot we found | 720p, docked mode | 0.1.2 | 24, or **44 to 46** with small objects hidden |
 | Walking through the city | 1080p, docked mode | 0.1.1 | 36 |
 | The heaviest spot | 1080p, docked mode | 0.1.1 | 24 |
 
-"Docked mode" is the console in your hands with external power connected. The 540p line is 16 minutes of real play, and the game was
-under 30 fps for less than 1% of them. The two 720p lines are three to five minutes each, mostly in heavy places.
+"Docked mode" is the console in your hands with external power connected. The 540p line is about six minutes in three sessions, from 36
+to 46 fps depending on where we were. The one with lighter settings (one level of sun shadows, half the people, simpler objects far away) is 14 minutes.
+The two 720p lines are three to five minutes each, mostly in heavy places.
 
 The resolution is chosen when the game starts: start it on battery for 540p, or with the charger in for 720p.
 
@@ -231,7 +233,7 @@ game. So everybody builds their own, and nobody should pass theirs on.
 No. The game's PS3 code is translated to C on your PC and compiled for the console's processor. Its graphics are drawn with Vulkan.
 
 **Will I get 60 fps?**<br>
-Not steadily, not yet. With a charger the game reaches 60 in lighter places and averages about 50. On battery it averages about 45. [Here are the real numbers](#how-fast-it-runs).
+Not steadily, not yet. With a charger the game reaches 60 in lighter places and averages about 50. On battery it averages about 40, and VRR keeps that smooth. [Here are the real numbers](#how-fast-it-runs).
 
 **Where do I get the game?**<br>
 From your own disc or your own purchase. RPCS3's guide shows [how to copy a disc](https://rpcs3.net/quickstart#dumping_drives). Please don't

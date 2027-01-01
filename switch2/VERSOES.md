@@ -13,7 +13,7 @@ O número fica em `switch/horizon/include/inf2_versao.h`.
 - Quem vinha da 0.2.0 com o Desempenho gravado ficava sem o VRR. Agora ele liga sozinho.
 - O programa de instalação reconhece o que já montou e o jogo que já está no cartão, e faz só o que mudou. Há uma opção para montar tudo do zero.
 
-## 0.2.1 (31/12/2026)
+## 0.2.1 (31/12/2026, testada: VRR liso, uns 38 fps na bateria em 540p)
 - O modo Desempenho usa a tela em 120 Hz com VRR: ela acompanha o fps do jogo, e 40 a 50 fps ficam mais lisos.
 - Tela preta ao abrir: o port agora espera a tela de carregamento soltar o vídeo antes de abrir a placa. Se não soltar, insiste por até 20 segundos.
 
