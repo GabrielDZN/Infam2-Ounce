@@ -107,7 +107,8 @@ Médias, medidas em um Switch 2 no portátil com os registros do próprio port:
 | Onde | Imagem | Versão | Fps |
 |---|---|:-:|:-:|
 | Pela cidade, **com carregador** | 720p, modo docked | 0.2.0 | **uns 50, e chega a 60 em lugares mais leves** |
-| Pela cidade, **só na bateria** | 540p | 0.1.8 e 0.2.1 | **uns 40** |
+| Pela cidade, **só na bateria**, uma partida de 85 minutos | 540p | 0.2.4 | **39** |
+| Pela cidade, só na bateria, **montado pelo aplicativo** | 540p | 0.2.4 | **37** |
 | Pela cidade, só na bateria, com ajustes mais leves | 540p | 0.1.8 | 44 |
 | Pela cidade, só na bateria | 720p | 0.2.0 | 34 |
 | O lugar mais pesado que achamos | 720p, modo docked | 0.1.2 | 24, ou **44 a 46** escondendo objetos pequenos |
@@ -115,14 +116,14 @@ Médias, medidas em um Switch 2 no portátil com os registros do próprio port:
 | Andando pela cidade | 1080p, modo docked | 0.1.1 | 36 |
 | O lugar mais pesado | 1080p, modo docked | 0.1.1 | 24 |
 
-"Modo docked" é o console nas mãos com uma fonte externa ligada. A linha de 540p são uns seis minutos em três partidas, de 36
-a 46 fps conforme o lugar. A dos ajustes mais leves (um nível de sombra do sol, metade das pessoas, objetos mais simples ao longe) são 14 minutos.
+"Modo docked" é o console nas mãos com uma fonte externa ligada. A partida de 85 minutos
+ficou abaixo de 30 fps em 4% do tempo e não perdeu força com o passar do tempo. A dos ajustes mais leves (um nível de sombra do sol, metade das pessoas, objetos mais simples ao longe) são 14 minutos.
 As duas linhas de 720p têm de três a cinco minutos cada, quase sempre em lugares pesados.
 
 A resolução é escolhida quando o jogo abre: abra na bateria para 540p, ou já com o carregador para 720p.
 
 **O seu pode ficar um pouco abaixo.** Estes números são da nossa montagem, que o compilador também ajustou com uma gravação do nosso jogo. Essa
-gravação é feita a partir do jogo, então não pode ser compartilhada, e o aplicativo monta sem ela. Na única vez que comparamos as duas, o ajuste deu 6%.
+gravação é feita a partir do jogo, então não pode ser compartilhada, e o aplicativo monta sem ela. Na bateria, a nossa deu 39 fps e a do aplicativo 37, uns 5% a menos.
 Se quiser, [faça a sua](docs/BUILDING.md) (em inglês).
 
 **Ainda não segura 60 fps.** Quase sempre quem limita é o processador: a tarefa principal do jogo ocupa cerca de 90% de um núcleo. As
@@ -137,8 +138,8 @@ Isto é uma **beta**. O jogo roda, salva, vibra e fecha direito. Problemas conhe
   primeira tentativa. Se ela ainda aparecer para você, feche o jogo pelo HOME e abra outra vez.
 - Objetos pequenos podem surgir de repente ao longe.
 - Jogamos no portátil. **No dock ainda não foi testado.**
-- **O aplicativo está sendo finalizado.** Cada parte foi testada separada, mas ainda não terminamos uma primeira instalação completa, do zero, em
-  um Windows limpo. Se ele parar, [conte onde](../../issues), ou monte [à mão](docs/BUILDING.md), que é como a nossa cópia é feita.
+- **O aplicativo é novo.** Fizemos com ele uma instalação completa, do zero, em um PC com Windows 11 que já tinha o WSL, e jogamos o resultado. Se o seu
+  parar, [conte onde](../../issues), ou monte [à mão](docs/BUILDING.md) (em inglês).
 - Só jogamos com o disco dos EUA. Veja [quais cópias funcionam](#o-que-você-precisa).
 
 ## O que você precisa
@@ -204,7 +205,7 @@ perfeitamente no nosso console. Só uma pessoa testou, então, se alguma frase s
 
 Para fechar, use **Sair do jogo** nesse menu, ou o HOME. Seus saves ficam em `switch/infamous2-port/game`, no cartão, e uma atualização não
 mexe neles. Cada save também tem uma cópia em `Infamous2savebackup`,
-na raiz do cartão, com a anterior ao lado (`.old`). No nosso teste da 0.2.2, a cópia foi feita já no primeiro save. Se a pasta do port for apagada, é só instalar de novo: as cópias voltam sozinhas *(essa parte foi testada no PC, ainda não no console)*.
+na raiz do cartão, com a anterior ao lado (`.old`). No nosso teste da 0.2.2, a cópia foi feita já no primeiro save. Se a pasta do port for apagada, é só instalar de novo: as cópias voltam sozinhas, como cinco dos nossos voltaram no console.
 
 ### Modo docked e o seu console
 
@@ -216,7 +217,7 @@ Só na bateria, a placa de vídeo e a memória ficam na velocidade normal do por
 processador pela metade, e o jogo cai para menos de 30 fps. O port cuida disso sozinho, e o modo Desempenho abre em 540p em vez de 720p.
 
 - No USB de um PC a bateria continua caindo, perto de 1% por minuto em uma medição curta. Com carregador de parede, ela subiu durante o jogo.
-- Só na bateria, medimos de 30 a 40% por hora.
+- Só na bateria, medimos uns 45% por hora na 0.2.4, pouco mais de duas horas com a carga cheia.
 - Desliga sozinho quando a bateria está caindo e abaixo de 20%, ou quando o console chega a 80 °C. Volta quando está tudo bem.
 - A velocidade volta ao normal quando você fecha o jogo.
 
@@ -286,16 +287,17 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [x] Menus em seis idiomas
 - [x] Uma cópia de cada save em outra pasta
 - [x] Diário da partida, e um arquivo de relato depois de uma queda
+- [x] O aplicativo: uma instalação completa, do zero, em um PC até agora
 
 **Em teste agora**
 - [ ] Qualidade (1080p) também quando o jogo é reaberto
 - [ ] Conserto da tela preta ao iniciar (parece funcionar)
-- [ ] O aplicativo, sendo finalizado: ainda falta uma primeira instalação completa em um PC limpo
 - [ ] Tamanhos do overlay
 - [ ] Tempo restante de bateria no overlay
 
 **Planejado**
 - [ ] **Geração de quadros com LSFG** (com a sua cópia do Lossless Scaling): de 30 para 60 fps em 720p na bateria, 1080p com carregador, e 120 fps depois disso
+- [ ] Logs bem menores, e um modo de economia de bateria com a tela em 60 Hz
 - [ ] Fps mais firme e mais perto de 60: menos trabalho para a tarefa principal do jogo
 - [ ] FSR 2 e depois FSR 3.1, para um 1080p nítido que pesa menos
 - [ ] Objetos surgindo com mais suavidade

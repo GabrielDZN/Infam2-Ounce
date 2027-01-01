@@ -106,7 +106,8 @@ Averages, measured on one Switch 2 in handheld mode with the port's own logs:
 | Where | Picture | Version | Frames per second |
 |---|---|:-:|:-:|
 | Around the city, **with a charger** | 720p, docked mode | 0.2.0 | **about 50, up to 60 in lighter places** |
-| Around the city, **on battery** | 540p | 0.1.8 and 0.2.1 | **about 40** |
+| Around the city, **on battery**, a session of 85 minutes | 540p | 0.2.4 | **39** |
+| Around the city, on battery, **built with the setup app** | 540p | 0.2.4 | **37** |
 | Around the city, on battery, lighter settings | 540p | 0.1.8 | 44 |
 | Around the city, on battery | 720p | 0.2.0 | 34 |
 | The heaviest spot we found | 720p, docked mode | 0.1.2 | 24, or **44 to 46** with small objects hidden |
@@ -114,14 +115,14 @@ Averages, measured on one Switch 2 in handheld mode with the port's own logs:
 | Walking through the city | 1080p, docked mode | 0.1.1 | 36 |
 | The heaviest spot | 1080p, docked mode | 0.1.1 | 24 |
 
-"Docked mode" is the console in your hands with external power connected. The 540p line is about six minutes in three sessions, from 36
-to 46 fps depending on where we were. The one with lighter settings (one level of sun shadows, half the people, simpler objects far away) is 14 minutes.
+"Docked mode" is the console in your hands with external power connected. The 85 minute session was
+under 30 fps for 4% of the time and did not slow down as it went on. The one with lighter settings (one level of sun shadows, half the people, simpler objects far away) is 14 minutes.
 The two 720p lines are three to five minutes each, mostly in heavy places.
 
 The resolution is chosen when the game starts: start it on battery for 540p, or with the charger in for 720p.
 
 **Yours may be a little slower.** These come from our own build, which the compiler also tuned with a recording of our play. That recording is made from the
-game, so it cannot be shared, and the setup app builds without it. The one time we compared the two, tuning gave 6%. [Make your own](docs/BUILDING.md) if you like.
+game, so it cannot be shared, and the setup app builds without it. On battery ours gave 39 fps and the one from the app 37, about 5% less. [Make your own](docs/BUILDING.md) if you like.
 
 **It does not hold 60 fps yet.** What stands in the way most of the time is the processor: the game's main task still fills about 90% of one
 core. Cutscenes run at 30 fps, as on the PS3. These are averages, and a crowded moment can drop below them.
@@ -135,8 +136,8 @@ This is a **beta**. The game plays, saves, rumbles and quits cleanly. Known prob
   first try. If you still see it, close the game with HOME and open it again.
 - Small objects can pop into view in the distance.
 - Handheld is what we play. **In the dock it is not tested yet.**
-- **The setup app is being finished.** Every part of it was tried on its own, but a complete first install from zero on a clean Windows PC has
-  not been finished by us yet. If it stops, [tell us where](../../issues), or build it [by hand](docs/BUILDING.md), which is how our own copy is made.
+- **The setup app is new.** We made one complete install with it from zero, on one Windows 11 PC that had WSL already, and played the result. If yours stops,
+  [tell us where](../../issues), or build it [by hand](docs/BUILDING.md).
 - Only the US disc has been played by us. See [which copies work](#what-you-need).
 
 ## What you need
@@ -200,7 +201,7 @@ The menus follow the console's language: English, Portuguese, Spanish, French, R
 on our console. Only one person has tried them, so if a phrase sounds odd in your language, [tell us](../../issues).
 
 To leave, use **Quit game** in that menu, or HOME. Your saves are in `switch/infamous2-port/game` on the card, and an update leaves them alone. Each save also has a copy in
-`Infamous2savebackup`, at the root of the card, with the one before it beside it (`.old`). In our 0.2.2 test, the copy was made at the first save. If the port's folder is ever deleted, install the game again and the copies come back by themselves *(that part was tested on a PC, not on the console yet)*.
+`Infamous2savebackup`, at the root of the card, with the one before it beside it (`.old`). In our 0.2.2 test, the copy was made at the first save. If the port's folder is ever deleted, install the game again and the copies come back by themselves, as five of ours did on the console.
 
 ### Docked mode and your console
 
@@ -212,7 +213,7 @@ the processor at half its speed, and the game drops under 30 fps. The port keeps
 720p.
 
 - With a PC's USB port the battery still goes down, close to 1% a minute in a short measurement. With a wall charger it went up while playing.
-- On battery alone, we measured 30 to 40% an hour.
+- On battery alone, we measured about 45% an hour in 0.2.4, which is a little over two hours on a full charge.
 - It switches itself off when the battery is falling and under 20%, or when the console reaches 80 °C. It comes back when things are fine.
 - The speed goes back to normal when you quit the game.
 
@@ -282,16 +283,17 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [x] Menus in six languages
 - [x] A copy of every save in a second folder
 - [x] Session diary, and a report file after a crash
+- [x] The setup app: a complete install from zero, on one PC so far
 
 **Being tested now**
 - [ ] Quality (1080p) also when the game is opened again
 - [ ] Fix for the black screen at the start (seems to work)
-- [ ] The setup app, being finished: a complete first install on a clean PC is still missing
 - [ ] Overlay sizes
 - [ ] Battery time left in the overlay
 
 **Planned**
 - [ ] **Frame generation with LSFG** (your own copy of Lossless Scaling): 30 to 60 fps at 720p on battery, 1080p with a charger, and 120 fps after that
+- [ ] Much smaller logs, and a battery saver with the screen at 60 Hz
 - [ ] A steadier frame rate, closer to 60: less work for the game's main task
 - [ ] FSR 2, then FSR 3.1, for a sharp 1080p that costs less
 - [ ] Objects that come into view more softly
