@@ -111,6 +111,8 @@ core. Cutscenes run at 30 fps, as on the PS3. These are averages, and a crowded 
 
 This is a **beta**. The game plays, saves, rumbles and quits cleanly. Known problems:
 
+- **Version 0.2.3 itself has not been built or played by us yet.** It is 0.2.2, which we played, with everything above 720p switched off. In 0.2.2, at 1080p, the console
+  switched itself off once, and we have not proven why.
 - The picture can stay black at the start now and then. The newest version tries again by itself; if it stays black, close the game with
   HOME and open it again. *(The fix is not confirmed on the console yet.)*
 - Small objects can pop into view in the distance.

@@ -112,6 +112,8 @@ cutscenes rodam a 30 fps, como no PS3. Os números são médias, e um momento ch
 
 Isto é uma **beta**. O jogo roda, salva, vibra e fecha direito. Problemas conhecidos:
 
+- **A versão 0.2.3 em si ainda não foi montada nem jogada por nós.** Ela é a 0.2.2, que nós jogamos, com tudo acima de 720p desligado. Na 0.2.2, em 1080p, o console
+  desligou sozinho uma vez, e ainda não provamos o motivo.
 - Às vezes a tela fica preta ao iniciar. A versão mais nova tenta de novo sozinha; se continuar preta, feche o jogo pelo HOME e abra outra vez.
   *(O conserto ainda não foi confirmado no console.)*
 - Objetos pequenos podem surgir de repente ao longe.
