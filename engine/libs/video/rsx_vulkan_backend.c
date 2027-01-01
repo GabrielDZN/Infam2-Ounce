@@ -12102,9 +12102,11 @@ static void vk_mdi_setup_after_const_gpu(void)
 /* The driver opens the GPU inside the first vkEnumeratePhysicalDevices, in a 64 MiB heap span that must be plain memory. A page the
  * system has not let go of yet (the start menu's screen, its sound) is enough for VK_ERROR_INITIALIZATION_FAILED (-3), and then
  * every later call says -3 too: 0.1.3 came up with no picture that way, twice in two starts. So a refusal is put away with the
- * driver's own call for that, on this same thread, and tried again a little later in another piece of the heap. What the driver
+ * driver's own call for that (or its exit hook, in a driver that does not have the call: 0.1.7 gave up after one try for want of
+ * it), on this same thread, and tried again a little later in another piece of the heap. What the driver
  * says about it goes to the log. */
 uint32_t nvkmd_nvgpu_native_release_default_platform(void) __attribute__((weak));   /* OunceVK, nvkmd_nvgpu_discovery.h: 0 = all closed */
+void __real___nx_gpu_exit(void) __attribute__((weak));   /* the driver's exit hook: it closes the same things, and can open again after */
 static VKAPI_ATTR VkBool32 VKAPI_CALL vk_switch_driver_says(VkDebugUtilsMessageSeverityFlagBitsEXT severity, VkDebugUtilsMessageTypeFlagsEXT type,
                                                             const VkDebugUtilsMessengerCallbackDataEXT* data, void* user)
 {
@@ -12133,8 +12135,11 @@ static void vk_switch_open_gpu(int debug_utils)
         const VkResult r = pvkEnumeratePhysicalDevices(s_vk.instance, &count, NULL);
         if (r == VK_SUCCESS) { VK_LOG("the GPU opened at try %d\n", n); break; }
         VK_LOG("the GPU did not open: try %d of %d, VkResult %d\n", n, (int)TRIES, (int)r);
-        if (n == TRIES || !nvkmd_nvgpu_native_release_default_platform) break;
-        const uint32_t left = nvkmd_nvgpu_native_release_default_platform();
+        if (n == TRIES) break;
+        uint32_t left = 0;
+        if (nvkmd_nvgpu_native_release_default_platform) left = nvkmd_nvgpu_native_release_default_platform();
+        else if (__real___nx_gpu_exit) { __real___nx_gpu_exit(); VK_LOG("the driver closed what it had opened (exit hook)\n"); }
+        else { VK_LOG("the driver has no way to close what it opened: no other try\n"); break; }
         if (left) { VK_LOG("the driver could not close what it had opened (0x%x): no other try\n", (unsigned)left); break; }
         aside[n] = aligned_alloc(65536, span);
         const struct timespec pause = { 0, 100000000L * n };

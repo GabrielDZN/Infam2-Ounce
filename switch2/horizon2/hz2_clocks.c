@@ -3,7 +3,7 @@
  * The port is CPU bound, and handheld Switch 2 runs homebrew at 1100 MHz. fastcars (docs/HANDOFF_SWITCH2_NEXT.md,
  * section F) measured on this hardware: the CPU alone to 1702 MHz (the firmware snaps it to 1689) holds, measured
  * ~1686 MHz; raising the GPU or the memory clock in handheld makes the firmware run the CPU at exactly half its set
- * rate, which clkrst does not report. So only the CPU is touched here (the GPU: hz2_dock.c, when the player asks), and the real speed is measured (dependent
+ * rate, which clkrst does not report (on battery: with external power it does not). So only the CPU is touched here (the rest: hz2_dock.c), and the real speed is measured (dependent
  * adds timed by the thread's own run time) and logged, so a throttle shows.
  *
  *   HZ2_CPU_MHZ=<MHz>   the CPU clock to ask for (default 1702; 0 = leave it alone). Read again every 10 s, so
@@ -12,6 +12,7 @@
  * clkrst rates outlive the process. The rate found at start is put back when the game closes (atexit, and
  * hz_quit.c for the menus and HOME > Close); after a crash the CPU stays at the set rate until the next reboot or launch. */
 #include "hz2_clocks.h"
+#include "hz2_dock.h"
 #include <switch.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -105,6 +106,7 @@ void hz2_clocks_start(void)
     }
     fprintf(stderr, "[hz2-clocks] CPU at %u MHz (measured %u); possible: %s\n", (unsigned)(s_original_hz / 1000000u),
             measure_mhz(), list);
+    hz2_dock_calm();
     atexit(hz2_clocks_restore);
     const u32 want = wanted_mhz();
     if (want && want * 1000000u != s_original_hz) apply(want);

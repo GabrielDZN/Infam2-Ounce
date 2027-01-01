@@ -94,6 +94,7 @@ if [ ! -f "$VK" ] || [ $DKP/portlibs/switch2/lib/libouncevk.a -nt "$VK" ]; then
     $DKP/devkitA64/bin/aarch64-none-elf-objcopy --weaken-symbol=posix_memalign \
         $DKP/portlibs/switch2/lib/libouncevk.a "$VK" || { echo "== FAILED: weakening libouncevk.a"; exit 1; }
 fi
+echo "== driver: $($DKP/devkitA64/bin/aarch64-none-elf-nm "$VK" 2>/dev/null | grep -cE " T (nvkmd_nvgpu_native_release_default_platform|__nx_gpu_exit)$") of 2 closing calls"
 # libounce with mi_manage_os_memory global, for hz2_heap.c's second malloc arena (libounce_hz.sh).
 HZLIB="$(bash "$S2/scripts/libounce_hz.sh")" || exit 1
 # devkitPro's Switch SDL2 (2.28.5, a Switch 1 portlib that libounce runs unchanged) serves the SDL calls the Horizon

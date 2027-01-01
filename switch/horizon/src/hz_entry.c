@@ -1534,7 +1534,13 @@ int __wrap_main(int argc, char **argv)
                 hz_cpu_log_10s(seconds, s_core_busy);
                 hz_rsx_ref_report(seconds);
                 hz_light_report();
-                hz_perf_clocks(cpu_mhz(), module_clock_mhz(PcvModuleId_GPU, PcvModule_GPU));
+                unsigned cpu_now = cpu_mhz();
+#ifdef __SWITCH2__
+                unsigned cpu_set = 0;
+                const unsigned cpu_real = hz2_clocks_measure(&cpu_set);   /* the console can run it at half of what it says */
+                if (cpu_real && cpu_real * 4 < cpu_set * 3) cpu_now = cpu_real;
+#endif
+                hz_perf_clocks(cpu_now, module_clock_mhz(PcvModuleId_GPU, PcvModule_GPU));
                 fprintf(stderr, "[hz-clocks] t=%us GPU %u MHz, memory %u MHz (0=unavailable; read-only)\n", seconds,
                         module_clock_mhz(PcvModuleId_GPU, PcvModule_GPU),
                         module_clock_mhz(PcvModuleId_EMC, PcvModule_EMC));

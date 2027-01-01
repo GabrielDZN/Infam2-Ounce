@@ -10,8 +10,12 @@ O número fica em `switch/horizon/include/inf2_versao.h`.
 - O "modo D" virou modo docked: aumenta as frequências da placa de vídeo quando o console reconhece uma fonte externa. Liga sozinho, sem opção no menu e sem atalho.
 - Um aviso curto diz quando a fonte externa entra ou sai no meio do jogo.
 - Só na bateria, a placa de vídeo sobe só um pouco, até onde o processador não é cortado.
+- Processador pela metade sem cabo: a memória ficava em 3200 MHz ao abrir o port, e na bateria isso basta para o console cortar o processador. Agora memória e placa de vídeo descem para as velocidades portáteis ao abrir, ao tirar a energia e ao fechar.
+- Carregador de parede reconhecido: além do que o console informa, o port olha se a bateria está subindo e a velocidade real do processador.
+- Tela preta ao abrir: a nova tentativa de abrir a placa de vídeo, que não funcionava desde a 0.1.4, agora acontece.
+- O overlay e o diário mostram a velocidade real do processador quando ele está cortado.
 
-## 0.1.7 (31/12/2026)
+## 0.1.7 (31/12/2026, testada: em 540p, perto de 60 fps com carregador e 27 sem)
 - Modo D sem cabo: o port não força mais 1007 MHz. Ele sobe a placa de vídeo aos poucos e para antes de o console cortar o processador pela metade.
 - Tirar o cabo no meio do jogo não derruba mais o processador: a placa desce na hora e a busca recomeça. Com o cabo de volta, ela retorna aos 1007 MHz.
 - Desempenho abre em 540p sem cabo e em 720p com cabo ("Resolução sem cabo", na aba Avançado).
