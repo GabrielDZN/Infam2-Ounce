@@ -20,7 +20,9 @@ VOLUMES = os.environ.get("SWITCH2_VOLUMES", "switch2-286")
 STEPS = ("deps", "glslang", "bink", "lift", "compile", "link")
 SHARE = {"image": .12, "deps": .02, "glslang": .03, "bink": .03, "lift": .20, "compile": .50, "link": .10, "post": .01}   # of the build's time, roughly
 NRO = "Infamous2Recomp-286.nro"
-FREE_GB, LEAST_GB, CARD_GB = 65, 35, 16        # asked for; without this much it does not start
+# On the PC's drive, while it builds (a whole first build was made in a drive that had 43 GB free; the card needs only CARD_GB):
+# asked for; without this much it does not start; and what an image or a package takes more, unpacked there before it goes to the card
+FREE_GB, LEAST_GB, UNPACK_GB, CARD_GB = 40, 35, 15, 16
 VERSION_FILE = "versao.txt"                     # beside EBOOT.elf on the card
 SAVES, COPIES = ("game", "gamedata", "dev_hdd0", "home", "00000001", "savedata"), "Infamous2savebackup"      # as engine/libs/system/save_backup.h
 NO_WINDOW = {"creationflags": 0x08000000} if os.name == "nt" else {}
@@ -103,18 +105,20 @@ def own_linux():
     return (os.name == "nt" or "INFAM2_FAKE_DISK" in os.environ) and os.environ.get("INFAM2_DOCKER") != "1"
 
 
-def check_pc():
-    """[(key, "ok" | "warn" | "bad", value)]: what builds, space, memory"""
+def check_pc(source=""):
+    """[(key, "ok" | "warn" | "bad", value)]: what builds, space for it on the PC (source: the copy of the game, when chosen), memory"""
     own = own_linux()
     mem, free = linux.memory() if own else docker_memory(), shutil.disk_usage(ROOT).free / (1 << 30)
     built = bool(built_here().get("version"))
     need, least = (12, 12) if built else (FREE_GB, LEAST_GB)
+    if source.lower().endswith((".iso", ".pkg")) and not os.path.isdir(os.path.join(ROOT, "game", "disc")):
+        need, least = need + UNPACK_GB, least + UNPACK_GB
     state = "ok" if mem else "bad" if not docker() else "warn"
     first = ("pc_docker" if mem else "pc_docker_none" if not docker() else "pc_docker_off", state, "")
     if own:
         first = ("pc_linux", "ok", "") if linux.available() else ("pc_linux_none", "bad", "")
     return [first,
-            ("pc_space", "ok" if free >= need else "warn" if free >= least else "bad", f"{free:.0f} GB / {need} GB"),
+            ("pc_space", "ok" if free >= need else "warn" if free >= least else "bad", f"{free:.0f} GB (min. {need} GB)"),
             ("pc_memory", "ok" if mem >= 6.5 else "warn", f"{mem:.0f} GB" if mem else "?")]
 
 
@@ -584,7 +588,7 @@ def everything(on, source, update, key, dest, fresh=False):
     log = Log()
     on.say(f"log: {log.path}")
     log.line(f"version {version()}")
-    for k, state, value in check_pc():
+    for k, state, value in check_pc(source):
         log.line(f"{k}: {state} {value}")
         if k == "pc_space" and state == "bad":
             raise Fail("no_space", value)

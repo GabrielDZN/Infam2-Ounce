@@ -395,8 +395,10 @@ def window():
             pass
 
     def check():
+        source = V["game"].get().strip()
+
         def work():
-            q.put(("pc", motor.check_pc()))
+            q.put(("pc", motor.check_pc(source)))
             q.put(("have", motor.last_build()))
         threading.Thread(target=work, daemon=True).start()
 
@@ -422,6 +424,7 @@ def window():
                 q.put(("copy", me, motor.look(path)))
             except Exception as e:                    # noqa: BLE001 (whatever a broken file does, the window says so)
                 q.put(("copy", me, {"problem": str(e) or type(e).__name__}))
+            q.put(("pc", motor.check_pc(path)))       # an image takes more space than a folder
         threading.Thread(target=work, daemon=True).start()
 
     class On:

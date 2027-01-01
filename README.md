@@ -147,7 +147,7 @@ This is a **beta**. The game plays, saves, rumbles and quits cleanly. Known prob
 | | |
 |---|---|
 | A Switch 2 with [kaiHEN](https://github.com/ouncebrew/kaihen) | It must already run homebrew. This project does not help with that part. |
-| A microSD card | About 16 GB free. |
+| A microSD card | About 16 GB free. **That is all the card needs.** |
 
 **To build it, once, on your PC**
 
@@ -155,7 +155,7 @@ This is a **beta**. The game plays, saves, rumbles and quits cleanly. Known prob
 |---|---|
 | Your copy of inFAMOUS 2 | A folder with `PS3_GAME`, an `.iso`, or a `.pkg`. An encrypted `.iso` needs its disc key (`.dkey` or `.ird`). |
 | A PC with Windows | Windows 10 or 11, 64-bit. |
-| Free space | 65 GB, on an NTFS drive. |
+| Free space **on the PC** | About 40 GB, on an NTFS drive; about 55 GB if your copy is an `.iso` or a `.pkg`, which is unpacked there. **This is not space on the microSD card**: it is only for Windows to build the game, and the app's **Free up space** button deletes the build tools afterwards. Version 0.2.4 of the app still shows 65 GB, more than it needs: it starts with 35 GB or more. |
 | Memory | 8 GB at least, 16 GB or more is much better. |
 | WSL | Part of Windows itself. If it is off, the app shows a button that turns it on; restart the PC after that. Nothing else has to be installed: the tools stay in the app's folder, and a button deletes them when you want. |
 | An internet connection | For the build tools, and Sony's own update files. |

@@ -149,7 +149,7 @@ Isto é uma **beta**. O jogo roda, salva, vibra e fecha direito. Problemas conhe
 | | |
 |---|---|
 | Um Switch 2 com [kaiHEN](https://github.com/ouncebrew/kaihen) | Já rodando homebrew. Este projeto não ajuda com essa parte. |
-| Um cartão microSD | Com uns 16 GB livres. |
+| Um cartão microSD | Com uns 16 GB livres. **É só isso que o cartão precisa.** |
 
 **Para montar, uma vez, no seu PC**
 
@@ -157,7 +157,7 @@ Isto é uma **beta**. O jogo roda, salva, vibra e fecha direito. Problemas conhe
 |---|---|
 | A sua cópia do inFAMOUS 2 | A pasta com `PS3_GAME`, um `.iso` ou um `.pkg`. Um `.iso` encriptado precisa da chave do disco (`.dkey` ou `.ird`). |
 | Um PC com Windows | Windows 10 ou 11, 64 bits. |
-| Espaço livre | 65 GB, em um drive NTFS. |
+| Espaço livre **no PC** | Uns 40 GB, em um drive NTFS; uns 55 GB se a sua cópia for um `.iso` ou um `.pkg`, que é descompactado ali. **Não é espaço no cartão microSD**: é só para o Windows montar o jogo, e depois o botão **Liberar espaço** do aplicativo apaga as ferramentas de montagem. A versão 0.2.4 do aplicativo ainda mostra 65 GB, mais do que precisa: ela começa com 35 GB ou mais. |
 | Memória | 8 GB no mínimo; 16 GB ou mais é bem melhor. |
 | WSL | Já faz parte do Windows. Se estiver desligado, o aplicativo mostra um botão que liga; depois é só reiniciar o PC. Nada mais precisa ser instalado: as ferramentas ficam na pasta do aplicativo, e um botão as apaga quando você quiser. |
 | Internet | Para as ferramentas e os arquivos de atualização da própria Sony. |

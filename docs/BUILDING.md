@@ -10,7 +10,7 @@ build on Linux.
 | | |
 |---|---|
 | Your copy of inFAMOUS 2 | A decrypted disc copy (the folder that holds `PS3_GAME`), an `.iso`, the PSN folder, or its `.pkg`. |
-| A PC | Windows with [Git for Windows](https://git-scm.com) (Git Bash) or Linux, with [Docker](https://www.docker.com), Python 3.8 or newer and about 65 GB free. Each lifted code unit takes several GB of RAM to compile, so give Docker as much memory as you can. |
+| A PC | Windows with [Git for Windows](https://git-scm.com) (Git Bash) or Linux, with [Docker](https://www.docker.com), Python 3.8 or newer and about 40 GB free on the PC's own drive, only for the build (about 55 GB with an `.iso` or a `.pkg`, which is unpacked there). Each lifted code unit takes several GB of RAM to compile, so give Docker as much memory as you can. |
 | A Switch 2 running kaiHEN | A microSD card with about 16 GB free and the homebrew menu. |
 
 ## Build
