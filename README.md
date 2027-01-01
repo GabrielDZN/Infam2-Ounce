@@ -5,7 +5,7 @@
 # Infam2-Ounce: inFAMOUS 2 on Nintendo Switch 2
 
 **Your own PS3 copy of inFAMOUS 2, rebuilt as a native Switch 2 homebrew program.**<br>
-No emulator on the console. Three picture modes, a settings menu inside the game, and an app that builds it all for you.
+No emulator on the console. Up to 60 fps, a settings menu inside the game, and an app that builds it all for you.
 
 [![Beta](https://img.shields.io/badge/status-beta-f2b200)](#where-it-stands)
 [![Switch 2 with kaiHEN](https://img.shields.io/badge/Switch%202-kaiHEN%20homebrew-E60012?logo=nintendoswitch&logoColor=white)](#what-you-need)
@@ -195,7 +195,7 @@ The menus follow the console's language: English, Portuguese, Spanish, French, R
 on our console. Only one person has tried them, so if a phrase sounds odd in your language, [tell us](../../issues).
 
 To leave, use **Quit game** in that menu, or HOME. Your saves are in `switch/infamous2-port/game` on the card, and an update leaves them alone. Each save also has a copy in
-`Infamous2savebackup`, at the root of the card, with the one before it beside it (`.old`). In our 0.2.2 test, the copy was made at the first save. If the port's folder is ever deleted, install the game again and the copies come back by themselves.
+`Infamous2savebackup`, at the root of the card, with the one before it beside it (`.old`). In our 0.2.2 test, the copy was made at the first save. If the port's folder is ever deleted, install the game again and the copies come back by themselves *(that part was tested on a PC, not on the console yet)*.
 
 ### Docked mode and your console
 

@@ -5,7 +5,7 @@
 # Infam2-Ounce: inFAMOUS 2 no Nintendo Switch 2
 
 **A sua cópia de PS3 do inFAMOUS 2, refeita como um programa nativo do Switch 2.**<br>
-Sem emulador no console. Três modos gráficos, menu de ajustes dentro do jogo e um aplicativo que monta tudo para você.
+Sem emulador no console. Até 60 fps, menu de ajustes dentro do jogo e um aplicativo que monta tudo para você.
 
 [![Beta](https://img.shields.io/badge/situa%C3%A7%C3%A3o-beta-f2b200)](#em-que-pé-está)
 [![Switch 2 com kaiHEN](https://img.shields.io/badge/Switch%202-homebrew%20com%20kaiHEN-E60012?logo=nintendoswitch&logoColor=white)](#o-que-você-precisa)
@@ -198,7 +198,7 @@ perfeitamente no nosso console. Só uma pessoa testou, então, se alguma frase s
 
 Para fechar, use **Sair do jogo** nesse menu, ou o HOME. Seus saves ficam em `switch/infamous2-port/game`, no cartão, e uma atualização não
 mexe neles. Cada save também tem uma cópia em `Infamous2savebackup`,
-na raiz do cartão, com a anterior ao lado (`.old`). No nosso teste da 0.2.2, a cópia foi feita já no primeiro save. Se a pasta do port for apagada, é só instalar de novo: as cópias voltam sozinhas.
+na raiz do cartão, com a anterior ao lado (`.old`). No nosso teste da 0.2.2, a cópia foi feita já no primeiro save. Se a pasta do port for apagada, é só instalar de novo: as cópias voltam sozinhas *(essa parte foi testada no PC, ainda não no console)*.
 
 ### Modo docked e o seu console
 
