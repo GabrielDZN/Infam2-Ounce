@@ -1259,7 +1259,12 @@ int __wrap_main(int argc, char **argv)
         const int cable = hz2_dock_cable(), docked = appletGetOperationMode() == AppletOperationMode_Console;
         if (cable == 0 && !docked) hz_launcher_on_battery();
         const char *scale = getenv("PS3RECOMP_RENDER_SCALE");
-        const double times = scale && *scale ? atof(scale) : 1;
+        double times = scale && *scale ? atof(scale) : 1;
+        if (times > 1.01 && env_number("HZ_ABOVE_720", 0) != 1) {   /* the GPU's memory runs out above 720p (hz_launcher.c): whatever wrote this */
+            setenv("PS3RECOMP_RENDER_SCALE", "1.0", 1);
+            times = 1;
+        }
+        if (env_number("HZ_ABOVE_720", 0) != 1) setenv("HZ_OUTPUT", "720", 1);
         const int less = env_number("HZ_BATTERY_540", 0) == 1 && cable == 0 && !docked && times > .8 && times < 1.1;
         if (less) setenv("HZ_RES_NOW", "3", 1); else unsetenv("HZ_RES_NOW");
         fprintf(stderr, "[hz] power cable %s, %s: internal resolution %s\n", cable < 0 ? "unknown" : cable ? "in" : "out", docked ? "docked" : "handheld", less ? "540p" : "as set");

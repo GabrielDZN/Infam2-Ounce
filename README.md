@@ -66,24 +66,15 @@ what came on top:
 |:-:|:-:|
 | ![Before](docs/shots/cull-off.jpg) | ![After](docs/shots/cull-on.jpg) |
 
-## The three modes
+## The picture
 
-| | Performance | Balanced (test) | Quality (test) |
-|---|:-:|:-:|:-:|
-| Drawn at | 720p, or 540p on battery | 1080p | 1080p |
-| Charger | not needed | needed | needed |
-| Aims for | **up to 60 fps** | 40 fps | 30 fps |
-| Screen | 120 Hz with VRR | 120 Hz with VRR | 60 Hz |
-| Sun shadows | full | full | full, with soft edges |
-| Edges | FXAA | FXAA | SMAA |
-| Far detail | slightly reduced | slightly reduced | full |
-| Small objects | hidden | hidden | almost all kept |
-| People / traffic | 75% / 50% | 75% / 50% | 100% / 100% |
-| Lights at night | as on PS3 | as on PS3 | smoother |
-| Best for | playing now | a sharper picture on the console's own screen | looking around |
+**Performance** is the mode of this beta, ready when you start: 720p with a charger, 540p on battery, up to 60 fps, and a 120 Hz screen with VRR that follows
+the game's frame rate. Full sun shadows, FXAA, slightly less detail far away, and small distant objects hidden.
 
-Performance is the default, and the one we play with. With VRR the screen follows the game's frame rate, so 40 to 50 fps look smoother. Balanced and Quality need the charger: without it, the game starts in Performance that time and keeps your choice. Both are **not tested yet** in their final form: try them, and
-[tell us](../../issues) what you see. In the menu's **Advanced** section you can change every setting yourself.
+In the menu's **Advanced** section you can change each setting yourself.
+
+**What about 1080p?** Two modes, Balanced (40 fps) and Quality (30 fps, nicer picture), already run, and we took them out for now: in our last test the graphics
+chip ran out of memory in both. One session closed, and in the other the console switched itself off. They come back when that is solved.
 
 ## How fast it runs
 
@@ -260,7 +251,7 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 **Done**
 - [x] Disc copies, without RPCS3
 - [x] Drawing work spread over several cores, and 167 rewritten functions
-- [x] 1080p output with FSR 1
+- [x] 1080p output with FSR 1 (made, off in this version)
 - [x] Docked mode on external power
 - [x] The processor at full speed on battery
 - [x] The PC port's cheats in the in-game menu
@@ -269,7 +260,7 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 
 **Being tested now**
 - [ ] Menu in six languages, overlay sizes, session diary, crash report
-- [ ] Balanced (40 fps at 120 Hz with VRR) and Quality
+- [ ] Balanced (1080p, 40 fps) and Quality (1080p, 30 fps) without running out of graphics memory
 - [ ] Fix for the black screen at the start
 - [ ] The setup app on a clean PC
 - [ ] Battery time left in the overlay

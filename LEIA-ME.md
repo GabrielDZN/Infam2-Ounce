@@ -66,24 +66,15 @@ O port começou a partir do [fork de Switch 2 do Bryce4643](https://github.com/B
 |:-:|:-:|
 | ![Antes](docs/shots/cull-off.jpg) | ![Depois](docs/shots/cull-on.jpg) |
 
-## Os três modos
+## A imagem
 
-| | Desempenho | Equilibrado (teste) | Qualidade (teste) |
-|---|:-:|:-:|:-:|
-| Resolução | 720p, ou 540p na bateria | 1080p | 1080p |
-| Carregador | não precisa | precisa | precisa |
-| Meta | **até 60 fps** | 40 fps | 30 fps |
-| Tela | 120 Hz com VRR | 120 Hz com VRR | 60 Hz |
-| Sombras do sol | completas | completas | completas, com bordas suaves |
-| Serrilhado | FXAA | FXAA | SMAA |
-| Detalhe ao longe | um pouco menor | um pouco menor | completo |
-| Objetos pequenos | escondidos | escondidos | quase todos ficam |
-| Pessoas / trânsito | 75% / 50% | 75% / 50% | 100% / 100% |
-| Luzes à noite | como no PS3 | como no PS3 | mais lisas |
-| Melhor para | jogar agora | imagem mais nítida na tela do console | olhar a cidade com calma |
+O **Desempenho** é o modo desta beta e já vem pronto: 720p com carregador, 540p na bateria, até 60 fps, e a tela em 120 Hz com VRR, que acompanha o fps do
+jogo. Sombras do sol completas, FXAA, um pouco menos de detalhe ao longe e objetos pequenos distantes escondidos.
 
-O Desempenho é o padrão, e é com ele que jogamos. Com o VRR, a tela acompanha o fps do jogo, e 40 a 50 fps ficam mais lisos. O Equilibrado e o Qualidade precisam do carregador: sem ele, o jogo abre em Desempenho naquela vez e guarda a sua escolha. Os dois **ainda não foram testados** na forma final: experimente e
-[conte para a gente](../../issues) o que viu. Na aba **Avançado** do menu, você muda cada ajuste do seu jeito.
+Na aba **Avançado** do menu, você muda cada ajuste do seu jeito.
+
+**E o 1080p?** Dois modos, o Equilibrado (40 fps) e o Qualidade (30 fps, imagem mais bonita), já rodam, e tiramos os dois por enquanto: no nosso último teste,
+a placa de vídeo ficou sem memória em ambos. Uma partida fechou, e na outra o console desligou sozinho. Eles voltam quando isso estiver resolvido.
 
 ## Quantos fps faz
 
@@ -263,7 +254,7 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 **Pronto**
 - [x] Cópia em disco, sem RPCS3
 - [x] Trabalho de desenho dividido entre vários núcleos, e 167 funções refeitas
-- [x] Saída em 1080p com FSR 1
+- [x] Saída em 1080p com FSR 1 (feita, desligada nesta versão)
 - [x] Modo docked com fonte externa
 - [x] Processador na velocidade cheia na bateria
 - [x] Cheats do port de PC no menu do jogo
@@ -272,7 +263,7 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 
 **Em teste agora**
 - [ ] Menu em seis idiomas, tamanhos do overlay, diário da partida e relato de queda
-- [ ] Equilibrado (40 fps em 120 Hz com VRR) e Qualidade
+- [ ] Equilibrado (1080p, 40 fps) e Qualidade (1080p, 30 fps) sem faltar memória na placa de vídeo
 - [ ] Conserto da tela preta ao iniciar
 - [ ] O aplicativo em um PC limpo
 - [ ] Tempo restante de bateria no overlay

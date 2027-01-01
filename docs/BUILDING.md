@@ -58,7 +58,7 @@ Every setting is a line in `switch/infamous2-port/env-286.txt`, copied from `env
 | Setting | |
 |---|---|
 | `HZ_DEV=1` | The test tools: the 60-second log (hold ZL + ZR for 1.5 s), and the build's own switches in the start menu. |
-| `HZ_MODE=desempenho\|equilibrado\|qualidade\|avancado` | The picture mode. The two of 1080p run as `desempenho` without external power. |
+| `HZ_MODE=desempenho\|avancado` | The picture mode. Above 720p the GPU runs out of memory for now; `HZ_ABOVE_720=1` lifts that limit for work on it. |
 | `HZ_DETAIL_CULL=<0..0.2>` | Hides objects that look smaller than this. `HZ_CULL_NEAR=<m>` spares everything that close to Cole. |
 | `HZ_DETAIL_STEP=<0..8>` | The game's own detail ladder as a floor. 0 = full detail. |
 | `HZ_DETAIL_LOD=<0.1..1>` | Scales the distance at which objects get detailed. Lower is faster but brings pop-in close. |

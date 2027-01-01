@@ -61,8 +61,8 @@ typedef struct {
 /* To take an option away, delete its lines here: nothing else counts on their number or order. */
 static const hz_menu_item s_items[] = {
     {"QUALIDADE", 0, K_HEADER},
-    {"Resolução interna *", "PS3RECOMP_RENDER_SCALE", K_CHOICE, 0, 5, 1, 1, "1.0", 0, 0, 0, "0.75|1.0|1.25|1.5|1.75|2.0",
-     "* 1.0=720p 1.5=1080p. Salve e reabra o jogo"},
+    {"Resolução interna *", "PS3RECOMP_RENDER_SCALE", K_CHOICE, 0, 1, 1, 1, "1.0", 0, 0, 0, "0.75|1.0",
+     "* 0.75=540p 1.0=720p. Salve e reabra o jogo"},
     {"Antisserrilhamento", "PS3RECOMP_AA", K_CHOICE, 0, 2, 1, 1, "off", 0, 0, 0, "off|fxaa|smaa", "SMAA é melhor e mais pesado que FXAA"},
     {"Filtro de texturas", "PS3RECOMP_ANISO", K_CHOICE, 0, 4, 1, 1, "16", 0, 0, 0, "1|2|4|8|16", "Nitidez do chão e das ruas ao longe"},
     {"Nitidez", "PS3RECOMP_SHARPEN", K_FLOAT, 0, 1, 0.1, 0.5, "0", OFF_AT_MIN, "Desligada", "0", "", "Realça os contornos"},

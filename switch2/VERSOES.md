@@ -6,8 +6,11 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
-## 0.2.2 beta (31/12/2026)
+## 0.2.3 beta (31/12/2026)
 - A primeira versão pública.
+- Os modos em 1080p (Equilibrado e Qualidade) saíram por enquanto: nos dois, a placa de vídeo ficou sem memória. Uma partida caiu, e na outra o console desligou sozinho 20 segundos depois. Quem tinha algum deles gravado, ou 1080p no Avançado, abre em Desempenho.
+
+## 0.2.2 (31/12/2026, testada: backup do save funcionou; em 1080p faltou memória na placa de vídeo)
 - Backup dos saves: cada save gravado é copiado também para `Infamous2savebackup`, na raiz do cartão, e a cópia anterior fica ao lado (`.old`). Se a pasta do port for apagada, as cópias voltam sozinhas na primeira abertura.
 - Os três modos ficam lado a lado na aba Gráficos: Desempenho, Equilibrado (1080p, 40 fps, VRR) e Qualidade (1080p, 30 fps, imagem mais bonita). Os dois de 1080p só valem com carregador: sem ele, o jogo abre em Desempenho e guarda a escolha.
 - Quem vinha da 0.2.0 com o Desempenho gravado ficava sem o VRR. Agora ele liga sozinho.
