@@ -9,7 +9,7 @@ No emulator on the console. Three picture modes, a settings menu inside the game
 
 [![Beta](https://img.shields.io/badge/status-beta-f2b200)](#where-it-stands)
 [![Switch 2 with kaiHEN](https://img.shields.io/badge/Switch%202-kaiHEN%20homebrew-E60012?logo=nintendoswitch&logoColor=white)](#what-you-need)
-[![Handheld: 41 to 48 fps](https://img.shields.io/badge/handheld%20720p-41%20to%2048%20fps-1baf7a)](#how-fast-it-runs)
+[![On battery: about 45 fps](https://img.shields.io/badge/on%20battery-about%2045%20fps-1baf7a)](#how-fast-it-runs)
 [![Renderer: Vulkan](https://img.shields.io/badge/renderer-Vulkan%20(OunceVK)-AC162C?logo=vulkan&logoColor=white)](docs/BUILDING.md#how-it-works)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2a78d6)](LICENSE)
 
@@ -50,6 +50,7 @@ what came on top:
 - **Three picture modes**, ready to pick in a start menu with rain, thunder and touch support.
 - **An overlay in three sizes:** frame rate only, or with frame time and play time, or everything down to each processor core.
 - **Disc copies work.** The fork needed the digital version and RPCS3. Now a disc copy is enough, and RPCS3 is not needed.
+- **Cheats.** The PC port's 24, in a tab of the in-game menu: health, energy, jump, powers, karma, flight, saved spots.
 - **Little comforts:** skip cutscenes by holding **+**, rumble as strong as you like, Switch 2 buttons in the game's hints, and a clean way
   back to the homebrew menu.
 - **It keeps a diary.** Every session is written down on your card, second by second, so a problem can be found instead of guessed.
@@ -62,7 +63,7 @@ what came on top:
 
 | | Performance | Balanced (test) | Quality (test) |
 |---|:-:|:-:|:-:|
-| Drawn at | 720p | 1080p | 1080p |
+| Drawn at | 720p, or 540p on battery | 1080p | 1080p |
 | Aims for | **up to 60 fps** | 40 fps | 30 fps |
 | Screen | 60 Hz | 120 Hz with VRR | 60 Hz |
 | Sun shadows | full | full | full, with soft edges |
@@ -86,6 +87,8 @@ Measured on one Switch 2 in handheld mode, with logs of about a minute:
 
 | Where | Picture | Version | Frames per second |
 |---|---|:-:|:-:|
+| Around the city, **on battery** | 540p | 0.1.8 | **about 45** |
+| Around the city, with a charger | 540p, docked mode | 0.1.8 | 52 |
 | Walking through New Marais | 720p, docked mode | 0.1.3 | **41 to 48** |
 | The heaviest spot we found | 720p, docked mode | 0.1.2 | 24, or **44 to 46** with small objects hidden |
 | Walking through the city | 1080p, docked mode | 0.1.1 | 36 |
@@ -94,8 +97,8 @@ Measured on one Switch 2 in handheld mode, with logs of about a minute:
 | On the rails | 720p | 0.1.0 | 36 to 38 |
 | On the rails | 540p | 0.0.19 | 40.6 |
 
-"Docked mode" is the console in your hands with external power connected. On battery, 0.1.6 went from 47 to 30 fps in the same spot. Later
-versions change that, and it is still to be measured.
+"Docked mode" is the console in your hands with external power connected. The two 0.1.8 lines are averages of real play, 16 minutes on
+battery and a minute and a half with the charger, not of the same route. On battery the game was under 30 fps for less than 1% of the time.
 
 **It does not hold 60 fps yet.** What stands in the way most of the time is the processor: the game's main task still fills about 90% of one
 core. Cutscenes run at 30 fps, as on the PS3. These are averages, and a crowded moment can drop below them.
@@ -108,6 +111,8 @@ This is a **beta**. The game plays, saves, rumbles and quits cleanly. Known prob
   HOME and open it again. *(The fix is not confirmed on the console yet.)*
 - Small objects can pop into view in the distance.
 - Handheld is what we play. **In the dock it is not tested yet.**
+- **The setup app is new.** Every part of it was tried on its own, but a complete first install on a clean Windows PC has not been finished by
+  us yet. If it stops, [tell us where](../../issues), or build it [by hand](docs/BUILDING.md), which is how our own copy is made.
 - Only the US disc has been played by us. See [which copies work](#what-you-need).
 
 ## What you need
@@ -164,6 +169,7 @@ Linux, or no app? [docs/BUILDING.md](docs/BUILDING.md) has every step by hand.
 | Buttons | |
 |---|---|
 | **L + R + ZL + ZR**, or **+** and **−** together | The menu inside the game: picture, world detail, effects, overlay. Changes show at once. |
+| **R**, in that menu | The cheats. **L** goes back to the settings. What changes your save at once asks for A twice: copy your save first. |
 | **L3 + R3** together | Takes a screenshot straight from the GPU, without loss. It goes to `switch/infamous2-port/prints`. |
 | **+**, held for a second | Skips a cutscene. |
 
@@ -177,10 +183,12 @@ To leave, use **Quit game** in that menu, or HOME. Your saves are in `switch/inf
 Docked mode raises the graphics chip from 561 to 1007 MHz, the same speed Nintendo uses in the dock. **It needs external power**, and it turns on
 by itself when the console sees some. There is nothing to switch on. A PC's USB port is enough for the console to notice.
 
-On battery, the console does not let the chip go that far. The port raises it only a little, up to where the processor is not held back, and the
-Performance mode opens at 540p instead of 720p.
+On battery, the chip and the memory stay at the console's normal handheld speed. Anything above it, even one small step, makes the console run
+the processor at half its speed, and the game drops under 30 fps. The port keeps them there, and the Performance mode opens at 540p instead of
+720p.
 
-- It uses more battery: close to 1% a minute in a short measurement, even on a PC's USB port.
+- With a PC's USB port the battery still goes down, close to 1% a minute in a short measurement. With a wall charger it went up while playing.
+- On battery alone, we measured 30 to 40% an hour.
 - It switches itself off when the battery is falling and under 20%, or when the console reaches 80 °C. It comes back when things are fine.
 - The speed goes back to normal when you quit the game.
 
@@ -214,7 +222,7 @@ game. So everybody builds their own, and nobody should pass theirs on.
 No. The game's PS3 code is translated to C on your PC and compiled for the console's processor. Its graphics are drawn with Vulkan.
 
 **Will I get 60 fps?**<br>
-Not steadily, not yet. Performance aims for it and averages 41 to 48 in the city. [Here are the real numbers](#how-fast-it-runs).
+Not steadily, not yet. Performance aims for it and averages about 45 on battery, more with a charger. [Here are the real numbers](#how-fast-it-runs).
 
 **Where do I get the game?**<br>
 From your own disc or your own purchase. RPCS3's guide shows [how to copy a disc](https://rpcs3.net/quickstart#dumping_drives). Please don't
@@ -243,6 +251,8 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [x] Drawing work spread over several cores, and 167 rewritten functions
 - [x] 1080p output with FSR 1
 - [x] Docked mode on external power
+- [x] The processor at full speed on battery
+- [x] The PC port's cheats in the in-game menu
 - [x] Hiding small far objects, and people far away thinking less often
 - [x] Start menu, in-game menu, cutscene skip, rumble, clean exit
 
@@ -250,7 +260,8 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [ ] Menu in six languages, overlay sizes, session diary, crash report
 - [ ] Balanced (40 fps at 120 Hz with VRR) and Quality
 - [ ] Fix for the black screen at the start
-- [ ] Speed and battery life on battery alone, and time left in the overlay
+- [ ] The setup app on a clean PC
+- [ ] Battery time left in the overlay
 
 **Planned**
 - [ ] A steadier frame rate, closer to 60: less work for the game's main task
@@ -258,6 +269,8 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [ ] Objects that come into view more softly
 - [ ] Lighter loading
 - [ ] A dock profile, starting at 1440p
+- [ ] Trophy pop-ups, and a list of them
+- [ ] The game's own DLC (outfits, Amps, powers), for those who have its files
 - [ ] A list of mods with an on/off switch
 - [ ] HD Rumble that feels like a Switch 2 game
 

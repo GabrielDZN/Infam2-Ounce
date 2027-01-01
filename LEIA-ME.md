@@ -9,7 +9,7 @@ Sem emulador no console. Três modos gráficos, menu de ajustes dentro do jogo e
 
 [![Beta](https://img.shields.io/badge/situa%C3%A7%C3%A3o-beta-f2b200)](#em-que-pé-está)
 [![Switch 2 com kaiHEN](https://img.shields.io/badge/Switch%202-homebrew%20com%20kaiHEN-E60012?logo=nintendoswitch&logoColor=white)](#o-que-você-precisa)
-[![Portátil: 41 a 48 fps](https://img.shields.io/badge/port%C3%A1til%20720p-41%20a%2048%20fps-1baf7a)](#quantos-fps-faz)
+[![Na bateria: uns 45 fps](https://img.shields.io/badge/na%20bateria-uns%2045%20fps-1baf7a)](#quantos-fps-faz)
 [![Vulkan](https://img.shields.io/badge/imagem-Vulkan%20(OunceVK)-AC162C?logo=vulkan&logoColor=white)](docs/BUILDING.md#how-it-works)
 [![Licença: MIT](https://img.shields.io/badge/licen%C3%A7a-MIT-2a78d6)](LICENSE)
 
@@ -50,6 +50,7 @@ O port começou a partir do [fork de Switch 2 do Bryce4643](https://github.com/B
 - **Três modos gráficos**, prontos em um menu inicial com chuva, trovões e toque na tela.
 - **Overlay em três tamanhos:** só o fps; com tempo do quadro e tempo de jogo; ou tudo, até cada núcleo do processador.
 - **Funciona com a cópia em disco.** O fork pedia a versão digital e o RPCS3. Agora basta o disco, sem RPCS3.
+- **Cheats.** Os 24 do port de PC, em uma aba do menu do jogo: vida, energia, pulo, poderes, karma, voo e locais salvos.
 - **Pequenos confortos:** pular cutscenes segurando **+**, vibração na força que você quiser, botões do Switch 2 nos avisos do jogo e uma
   saída limpa para o menu de homebrew.
 - **Ele mantém um diário.** Cada partida fica anotada no seu cartão, segundo a segundo. Assim dá para achar um problema em vez de adivinhar.
@@ -62,7 +63,7 @@ O port começou a partir do [fork de Switch 2 do Bryce4643](https://github.com/B
 
 | | Desempenho | Equilibrado (teste) | Qualidade (teste) |
 |---|:-:|:-:|:-:|
-| Resolução | 720p | 1080p | 1080p |
+| Resolução | 720p, ou 540p na bateria | 1080p | 1080p |
 | Meta | **até 60 fps** | 40 fps | 30 fps |
 | Tela | 60 Hz | 120 Hz com VRR | 60 Hz |
 | Sombras do sol | completas | completas | completas, com bordas suaves |
@@ -86,6 +87,8 @@ Medido em um Switch 2 no portátil, com registros de cerca de um minuto:
 
 | Onde | Imagem | Versão | Fps |
 |---|---|:-:|:-:|
+| Pela cidade, **só na bateria** | 540p | 0.1.8 | **uns 45** |
+| Pela cidade, com carregador | 540p, modo docked | 0.1.8 | 52 |
 | Andando por New Marais | 720p, modo docked | 0.1.3 | **41 a 48** |
 | O lugar mais pesado que achamos | 720p, modo docked | 0.1.2 | 24, ou **44 a 46** escondendo objetos pequenos |
 | Andando pela cidade | 1080p, modo docked | 0.1.1 | 36 |
@@ -94,8 +97,8 @@ Medido em um Switch 2 no portátil, com registros de cerca de um minuto:
 | Nos trilhos | 720p | 0.1.0 | 36 a 38 |
 | Nos trilhos | 540p | 0.0.19 | 40,6 |
 
-"Modo docked" é o console nas mãos com uma fonte externa ligada. Só na bateria, a 0.1.6 caiu de 47 para 30 fps no mesmo lugar. As versões
-seguintes mudam isso, e ainda falta medir.
+"Modo docked" é o console nas mãos com uma fonte externa ligada. As duas linhas da 0.1.8 são médias de jogo de verdade, 16 minutos na
+bateria e um minuto e meio com carregador, e não do mesmo trajeto. Na bateria, o jogo ficou abaixo de 30 fps em menos de 1% do tempo.
 
 **Ainda não segura 60 fps.** Quase sempre quem limita é o processador: a tarefa principal do jogo ocupa cerca de 90% de um núcleo. As
 cutscenes rodam a 30 fps, como no PS3. Os números são médias, e um momento cheio de gente pode ficar abaixo deles.
@@ -108,6 +111,8 @@ Isto é uma **beta**. O jogo roda, salva, vibra e fecha direito. Problemas conhe
   *(O conserto ainda não foi confirmado no console.)*
 - Objetos pequenos podem surgir de repente ao longe.
 - Jogamos no portátil. **No dock ainda não foi testado.**
+- **O aplicativo é novo.** Cada parte foi testada separada, mas ainda não terminamos uma primeira instalação completa em um Windows limpo. Se ele
+  parar, [conte onde](../../issues), ou monte [à mão](docs/BUILDING.md), que é como a nossa cópia é feita.
 - Só jogamos com o disco dos EUA. Veja [quais cópias funcionam](#o-que-você-precisa).
 
 ## O que você precisa
@@ -165,6 +170,7 @@ Linux, ou prefere sem aplicativo? O [docs/BUILDING.md](docs/BUILDING.md) (em ing
 | Botões | |
 |---|---|
 | **L + R + ZL + ZR**, ou **+** e **−** juntos | O menu dentro do jogo: imagem, detalhes, efeitos, overlay. As mudanças aparecem na hora. |
+| **R**, dentro desse menu | Os cheats. **L** volta aos ajustes. Os que mudam o save na hora pedem A duas vezes: copie o save antes. |
 | **L3 + R3** juntos | Tira um print direto da placa de vídeo, sem perda. Fica em `switch/infamous2-port/prints`. |
 | **+**, segurando por um segundo | Pula uma cutscene. |
 
@@ -180,10 +186,11 @@ O modo docked aumenta as frequências da placa de vídeo, de 561 para 1007 MHz, 
 uma fonte de energia externa** e liga sozinho quando o console reconhece uma. Não há nada para ativar. A porta USB de um PC já basta para o
 console reconhecer.
 
-Só na bateria, o console não deixa a placa chegar a tanto. O port sobe a velocidade só um pouco, até onde não atrapalha o processador, e o modo
-Desempenho abre em 540p em vez de 720p.
+Só na bateria, a placa de vídeo e a memória ficam na velocidade normal do portátil. Qualquer aumento, por menor que seja, faz o console rodar o
+processador pela metade, e o jogo cai para menos de 30 fps. O port cuida disso sozinho, e o modo Desempenho abre em 540p em vez de 720p.
 
-- Gasta mais bateria: perto de 1% por minuto em uma medição curta, mesmo ligado ao USB de um PC.
+- No USB de um PC a bateria continua caindo, perto de 1% por minuto em uma medição curta. Com carregador de parede, ela subiu durante o jogo.
+- Só na bateria, medimos de 30 a 40% por hora.
 - Desliga sozinho quando a bateria está caindo e abaixo de 20%, ou quando o console chega a 80 °C. Volta quando está tudo bem.
 - A velocidade volta ao normal quando você fecha o jogo.
 
@@ -217,7 +224,7 @@ jogo. Por isso cada um monta o seu, e ninguém deve passar adiante.
 Não. O código de PS3 do jogo é traduzido para C no seu PC e compilado para o processador do console. A imagem é desenhada com Vulkan.
 
 **Vou ter 60 fps?**<br>
-Ainda não de forma estável. O Desempenho mira nisso e faz de 41 a 48 em média na cidade. [Os números reais estão aqui](#quantos-fps-faz).
+Ainda não de forma estável. O Desempenho mira nisso e faz uns 45 em média na bateria, e mais com carregador. [Os números reais estão aqui](#quantos-fps-faz).
 
 **Onde consigo o jogo?**<br>
 Do seu disco ou da sua compra. O guia do RPCS3 mostra [como copiar um disco](https://rpcs3.net/quickstart#dumping_drives). Por favor, não peça
@@ -246,6 +253,8 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [x] Trabalho de desenho dividido entre vários núcleos, e 167 funções refeitas
 - [x] Saída em 1080p com FSR 1
 - [x] Modo docked com fonte externa
+- [x] Processador na velocidade cheia na bateria
+- [x] Cheats do port de PC no menu do jogo
 - [x] Objetos pequenos distantes escondidos, e pessoas longe pensando menos vezes
 - [x] Menu inicial, menu dentro do jogo, pular cutscenes, vibração e saída limpa
 
@@ -253,7 +262,8 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [ ] Menu em seis idiomas, tamanhos do overlay, diário da partida e relato de queda
 - [ ] Equilibrado (40 fps em 120 Hz com VRR) e Qualidade
 - [ ] Conserto da tela preta ao iniciar
-- [ ] Fps e duração só na bateria, e tempo restante no overlay
+- [ ] O aplicativo em um PC limpo
+- [ ] Tempo restante de bateria no overlay
 
 **Planejado**
 - [ ] Fps mais firme e mais perto de 60: menos trabalho para a tarefa principal do jogo
@@ -261,6 +271,8 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [ ] Objetos surgindo com mais suavidade
 - [ ] Carregamento mais leve
 - [ ] Perfil para o dock, começando em 1440p
+- [ ] Troféus em pop-up, e uma lista deles
+- [ ] A DLC do próprio jogo (roupas, Amps e poderes), para quem tem os arquivos
 - [ ] Lista de mods com liga e desliga
 - [ ] HD Rumble no nível dos jogos de Switch 2
 

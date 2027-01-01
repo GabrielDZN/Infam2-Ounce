@@ -38,4 +38,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
-        run: gh release create "$GITHUB_REF_NAME" Infam2-Ounce-Setup.zip --draft --prerelease --title "$GITHUB_REF_NAME" --generate-notes
+        run: |   # not marked as a pre-release: the page's download button and the app ask for the latest release, which leaves those out
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
+          gh release create "$GITHUB_REF_NAME" Infam2-Ounce-Setup.zip --draft --title "Infam2-Ounce $GITHUB_REF_NAME (beta)" "$@"
