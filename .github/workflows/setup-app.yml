@@ -31,14 +31,7 @@ jobs:
           grep -q "error: no game in this folder" out.txt
           ! grep -q $'\r' Infam2-Ounce/switch2/scripts/compile.sh      # the build container reads these
       - name: Zip
-        shell: pwsh
-        run: |   # a zip's times have no time zone: this runner's hour is still to come for a player west of it, and a file from the future stops the build
-          $old = (Get-Date).AddHours(-26)
-          Get-ChildItem Infam2-Ounce -Recurse -Force | ForEach-Object { $_.LastWriteTime = $old }
-          (Get-Item Infam2-Ounce).LastWriteTime = $old
-          Compress-Archive -Path Infam2-Ounce -DestinationPath Infam2-Ounce-Setup.zip
-          python -c "import datetime, sys, zipfile; new = max(datetime.datetime(*i.date_time) for i in zipfile.ZipFile('Infam2-Ounce-Setup.zip').infolist()); print('newest date in the zip:', new); sys.exit(new > datetime.datetime.now() - datetime.timedelta(hours=25))"
-          if ($LASTEXITCODE) { exit 1 }
+        run: python switch2/app/empacotar.py Infam2-Ounce Infam2-Ounce-Setup.zip
       - uses: actions/upload-artifact@v4
         with:
           name: Infam2-Ounce-Setup
