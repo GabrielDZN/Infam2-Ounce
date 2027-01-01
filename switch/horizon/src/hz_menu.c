@@ -5,6 +5,7 @@
  *                  then Up / Down change it by one step, Left / Right by a big step, A or B ends editing
  *   Left / Right   (not editing) change the selected setting directly
  *   B              close (or end editing)
+ *   R / L          the Cheats tab (hz_cheats.inc) and back
  *
  * Every change is applied while the game runs: through the engine's live setter where it registered one
  * (ps3_settings.h, the same path as logs/cmd.txt), else into the environment for the code that reads it on
@@ -122,7 +123,7 @@ enum { N_ITEMS = sizeof s_items / sizeof s_items[0] };
 static int s_n = N_ITEMS;   /* how many of them this player sees (hz_menu_start) */
 
 static double s_value[N_ITEMS], s_boot[N_ITEMS];
-static int s_sel = 1, s_editing, s_open, s_hud_on = 2, s_pending = -1;
+static int s_sel = 1, s_editing, s_open, s_tab, s_hud_on = 2, s_pending = -1;
 static uint64_t s_pending_due, s_note_until, s_quit_until;   /* s_quit_until: a second A before it closes the game */
 static char s_note[4 * HZ_MENU_COLS];
 static double s_fps = -1;
@@ -329,17 +330,26 @@ static void publish(hz_menu_view *v)
     mutexUnlock(&s_view_lock);
 }
 
+/* The two tabs, with the chosen one between brackets, and the frame rate. */
+static void tabs_row(hz_menu_view *v)
+{
+    char left[96], right[24] = "";
+    snprintf(left, sizeof left, s_tab ? "L  %s  [%s]" : "[%s]  %s  R", hz_t("AJUSTES"), hz_t("CHEATS"));
+    if (s_fps >= 0) snprintf(right, sizeof right, INF2_VERSAO "  %.1f fps", s_fps);
+    row(v, 0, HZ_MENU_TITLE, 1, left, right);
+}
+
 #include "hz_savelist.inc"
+#include "hz_cheats.inc"
 
 static void layout(void)
 {
+    if (s_tab) { cheats_layout(); return; }
     hz_menu_view v;
     char value[80], shown[96];
     memset(&v, 0, sizeof v);
     v.open = s_open;
-    if (s_fps >= 0) snprintf(value, sizeof value, "%.1f fps", s_fps); else value[0] = 0;
-    snprintf(shown, sizeof shown, "%s   %s " INF2_VERSAO, hz_t("AJUSTES"), hz_t("versão"));
-    row(&v, 0, HZ_MENU_TITLE, 1, shown, value);
+    tabs_row(&v);
     int r = 1;
     const int SHOWN = s_n < 22 ? s_n : 22;   /* the list scrolls: the selected line stays inside */
     int first = s_sel - SHOWN / 2;
@@ -419,6 +429,10 @@ static void undo_all(void)
 static void close_menu(void)
 {
     flush_pending();
+    cheat_flush();
+    cheats_save();
+    s_cheat_picked = -1;
+    s_cheat_sure_until = 0;
     for (int i = 0; i < s_n; ++i)   /* what the player is about to judge, with the frame rate the menu showed */
         if (s_items[i].key && s_value[i] != s_boot[i]) {
             char v[32];
@@ -506,6 +520,7 @@ static void *menu_thread(void *unused)
 #ifdef __SWITCH2__
             if (!movie && !log && hz2_dock_banner(log_note, sizeof log_note)) log = 2;
 #endif
+            if (!movie && !log && cheats_banner(log_note, sizeof log_note, now)) log = 2;
             const int want = movie || log;
             if (log) {
                 hz_menu_view v;
@@ -538,6 +553,20 @@ static void *menu_thread(void *unused)
             else if (now >= dir_next[d]) { dir_next[d] = now + 70; fire[d] = 1; }
         }
         if (c) memset(fire, 0, sizeof fire);
+        if (down & (HidNpadButton_L | HidNpadButton_R) && !c && !(held & (HidNpadButton_ZL | HidNpadButton_ZR))) {
+            const int to = (down & HidNpadButton_R) != 0;
+            if (to != s_tab) { flush_pending(); cheat_flush(); s_editing = 0; s_note_until = s_quit_until = s_cheat_sure_until = 0; s_cheat_picked = -1; s_tab = to; }
+        }
+        if (s_tab) {
+            if (fire[0]) cheats_move(-1);
+            if (fire[1]) cheats_move(+1);
+            if (fire[2]) cheats_change(-1);
+            if (fire[3]) cheats_change(+1);
+            if ((down & HidNpadButton_B) || (down & HidNpadButton_A && cheats_press())) { close_menu(); releasing = 1; release_by = now + 1500; continue; }
+            if (s_cheat_due >= 0 && now >= s_cheat_due_at) cheat_flush();
+            layout();
+            continue;
+        }
         const hz_menu_item *it = &s_items[s_sel];
         if (s_editing) {
             if (fire[0]) change(s_sel, +1, 0);
@@ -612,6 +641,7 @@ void hz_menu_start(void)
     while (!hz_dev() && s_n > 0 && s_items[s_n - 1].action == ACT_REPORT) --s_n;
     { const char *e = getenv("HZ_FPS_HUD"); s_hud_on = !e || !*e ? HZ_HUD_FULL : !strcmp(e, "desligado") ? HZ_HUD_OFF : !strcmp(e, "simples") ? HZ_HUD_SIMPLE : !strcmp(e, "medio") ? HZ_HUD_MEDIUM : HZ_HUD_FULL;
       hz_perf_start(); }
+    cheats_start();
     if (pthread_create(&t, NULL, menu_thread, NULL) == 0) {
         pthread_detach(t);
         savelist_register();

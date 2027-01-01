@@ -44,7 +44,7 @@ def need(where, text):
 
 
 launcher, menu, other = read("hz_launcher.c"), read("hz_menu.c"), {}
-for name in ("hz_launcher.c", "hz_ui.c", "hz_menu.c", "hz_savelist.inc", "hz_perf.c", "hz_capture.c"):
+for name in ("hz_launcher.c", "hz_ui.c", "hz_menu.c", "hz_savelist.inc", "hz_cheats.inc", "hz_perf.c", "hz_capture.c"):
     other[name] = read(name)
 other["hz2_dock.c"] = (ROOT / "switch2/horizon2/hz2_dock.c").read_text()
 for name, s in other.items():
@@ -190,6 +190,33 @@ for m in re.finditer(r'\{%s, (?:0|"\w+"), (K_\w+)(.*?)\},\n' % STRING, re.search
         if n > 46:
             bad.append("a setting, %s: %d cells of 46: %s" % (lang, n, in_game[label][l]))
     at_most(label, 40, "a setting")
+cheats = read("hz_cheats.inc")
+for m in re.finditer(r'\{(?:0|%s), %s(?:, %s, (0|%s), C_(\w+))?\},\n' % ((STRING,) * 4), re.search(r"s_cheat_rows\[\] = \{\n(.*?)\n\};", cheats, re.S).group(1)):
+    cheat, label, hint, _, choices, kind = m.groups()
+    if kind is None:
+        at_most(label, 44, "a heading")
+        continue
+    at_most(hint, 45, "a hint")
+    values = [""] if kind in ("PRESS", "ALL_OFF", "CLOSE") else ["Ligado", "Desligado"]
+    if cheat == "spot":
+        values = ["Torre da catedral", "Telhado da catedral", "Spot 10 (12-31 21:05)"]
+    elif choices:
+        values = [choices.replace("%d", "50000" if kind == "PRESS" else "20")] if "%d" in choices else choices.split("|")
+    for l, lang in enumerate(LANGS):
+        v = max(wide(lang, in_game[x][l] if x in in_game else x, "a value") for x in values)
+        for x in values:
+            if re.match(r"[A-Za-zÀ-ÿ]", x) and not x.startswith("Spot"):
+                at_most(x, 24, "a value")
+        n = 2 + wide(lang, in_game.get(label, [label] * len(LANGS))[l], "a cheat") + 1 + v + 4 + 1
+        if n > 46:
+            bad.append("a cheat, %s: %d cells of 46: %s" % (lang, n, in_game[label][l]))
+    at_most(label, 40, "a cheat")
+at_most("CHEATS LIGADOS: %d", 39, "a note below")
+at_most("Esq/Dir: mudar  A: ligar  L: ajustes  B: sair", 45, "the keys")
+for l, lang in enumerate(LANGS):
+    n = 1 + sum(wide(lang, in_game[x][l], "the tabs") for x in ("AJUSTES", "CHEATS")) + 7 + 1 + len("0.10.10  60.0 fps") + 1
+    if n > 46:
+        bad.append("the tabs, %s: %d cells of 46" % (lang, n))
 for s in re.findall(r"\bnote\(((?:[^()]|\([^()]*\))*)\)", menu):
     for t in re.findall(STRING, s):
         at_most(t, 45, "a note")
