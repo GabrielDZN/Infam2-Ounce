@@ -54,8 +54,7 @@ what came on top:
   [What that means for your battery](#docked-mode-and-your-console).
 - **Small things step aside.** Objects too small to notice are no longer drawn. In the heaviest spot we found, that took the game from
   **24 to about 45 fps**. What stands close to Cole always stays.
-- **Three picture modes**, picked in a start menu with rain, thunder and touch support. This version has Performance; the two 1080p modes
-  [are out for now](#the-picture).
+- **Two picture modes**, Performance and Quality, picked in a start menu with rain, thunder and touch support.
 - **An overlay in three sizes:** frame rate only, or with frame time and play time, or everything down to each processor core.
 - **Disc copies work.** The fork needed the digital version and RPCS3. Now a disc copy is enough, and RPCS3 is not needed.
 - **Cheats.** The PC port's 24, in a tab of the in-game menu: health, energy, jump, powers, karma, flight, saved spots.
@@ -69,23 +68,31 @@ what came on top:
 
 ## The picture
 
-**Performance** is the mode of this beta, ready when you start: 720p with a charger, 540p on battery, up to 60 fps, and a 120 Hz screen with VRR that follows
-the game's frame rate. Full sun shadows, FXAA, slightly less detail far away, and small distant objects hidden.
+| | Performance | Quality (test) |
+|---|:-:|:-:|
+| Drawn at | 720p, or 540p on battery | 1080p |
+| Aims for | **up to 60 fps** | 40 fps (34 on average for us) |
+| Charger | not needed | needed |
+| Screen | 120 Hz with VRR | 120 Hz with VRR |
+| Best for | playing now | a sharper picture |
 
-In the menu's **Advanced** section you can change each setting yourself.
+Both have full sun shadows, FXAA, slightly less detail far away, and small distant objects hidden. In the menu's **Advanced** section you can change each
+setting yourself.
 
-**What about 1080p?** There are two modes, Balanced and Quality (nicer picture), and both play well. We played each for about six minutes in 0.2.2,
-with a charger, and both sessions closed normally. Balanced averaged **34 fps** and Quality **30 fps**.
+> [!IMPORTANT]
+> **Quality only starts at 1080p when the game is opened for the first time.** If you quit and open it again, the game says so and starts in Performance. To go
+> back to 1080p, close everything with HOME and open the homebrew menu again. Without a charger it starts in Performance too.
 
-**They are not in 0.2.3, for safety.** In two other sessions of 0.2.2 at 1080p, the graphics chip ran out of memory. One, in Quality, closed after
-46 seconds. In the other, in Balanced, the console switched itself off after about 96 seconds, and we have not proven why. Both modes come back
-when that is solved.
+**Why that rule?** In 0.2.2 our console **switched itself off twice** at 1080p, and one more session closed by itself. All three were sessions where the game had
+been opened again without closing it with HOME, and in all three the graphics chip failed to get memory. The three sessions we know were a
+first opening ran without a problem, one of them for 12 minutes. Since 0.2.4 the game cleans that memory when it closes and when it opens, and in our test
+all of it came back. The rule above stays on top of it. We have not proven that this is what switched the console off. If yours ever does it, stop using Quality and [tell us](../../issues).
 
 | On the rails: **30 fps** | Looking down from a tower: **30 fps** |
 |:-:|:-:|
-| ![Quality mode at 1080p: Cole on the rails at night, 30 fps](docs/shots/quality-rails.jpg) | ![Quality mode at 1080p: the streets seen from the top of a tower, 30 fps](docs/shots/quality-tower.jpg) |
+| ![1080p: Cole on the rails at night, 30 fps](docs/shots/quality-rails.jpg) | ![1080p: the streets seen from the top of a tower, 30 fps](docs/shots/quality-tower.jpg) |
 
-*Quality mode at 1080p, with a charger, in version 0.2.2. This mode is not in 0.2.3.*
+*1080p, with a charger, in 0.2.2. These two are from an older Quality mode, at 30 fps with more detail, which is gone.*
 
 ## How fast it runs
 
@@ -103,14 +110,13 @@ Averages, measured on one Switch 2 in handheld mode with the port's own logs:
 | Around the city, on battery, lighter settings | 540p | 0.1.8 | 44 |
 | Around the city, on battery | 720p | 0.2.0 | 34 |
 | The heaviest spot we found | 720p, docked mode | 0.1.2 | 24, or **44 to 46** with small objects hidden |
-| Balanced mode, a six-minute session | 1080p, with a charger | 0.2.2 | 34 |
-| Quality mode, a six-minute session | 1080p, with a charger | 0.2.2 | 30 |
+| Around the city, **Quality mode**, 26 minutes in four sessions | 1080p, with a charger | 0.2.2 and 0.2.4 | **34** |
 | Walking through the city | 1080p, docked mode | 0.1.1 | 36 |
 | The heaviest spot | 1080p, docked mode | 0.1.1 | 24 |
 
 "Docked mode" is the console in your hands with external power connected. The 540p line is about six minutes in three sessions, from 36
 to 46 fps depending on where we were. The one with lighter settings (one level of sun shadows, half the people, simpler objects far away) is 14 minutes.
-The two 720p lines are three to five minutes each, mostly in heavy places. Nothing at 1080p [is in 0.2.3](#the-picture).
+The two 720p lines are three to five minutes each, mostly in heavy places.
 
 The resolution is chosen when the game starts: start it on battery for 540p, or with the charger in for 720p.
 
@@ -124,8 +130,7 @@ core. Cutscenes run at 30 fps, as on the PS3. These are averages, and a crowded 
 
 This is a **beta**. The game plays, saves, rumbles and quits cleanly. Known problems:
 
-- **Version 0.2.3 itself has not been built or played by us yet.** It is 0.2.2, which we played, with everything above 720p switched off. In 0.2.2, at 1080p, the console
-  switched itself off once, and we have not proven why.
+- **Quality (1080p) is a test.** It needs a charger and a first opening of the game. [Here is why](#the-picture).
 - **The black screen at the start seems fixed.** In every session of 0.2.1 and 0.2.2 whose log we read, the game opened the graphics chip at the
   first try. If you still see it, close the game with HOME and open it again.
 - Small objects can pop into view in the distance.
@@ -268,7 +273,7 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 **Done**
 - [x] Disc copies, without RPCS3
 - [x] Drawing work spread over several cores, and 167 rewritten functions
-- [x] 1080p output with FSR 1 (made, off in this version)
+- [x] 1080p output with FSR 1
 - [x] Docked mode on external power
 - [x] The processor at full speed on battery
 - [x] The PC port's cheats in the in-game menu
@@ -279,7 +284,7 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [x] Session diary, and a report file after a crash
 
 **Being tested now**
-- [ ] Balanced and Quality at 1080p without running out of graphics memory (they play well, and are out of this version for safety)
+- [ ] Quality (1080p) also when the game is opened again
 - [ ] Fix for the black screen at the start (seems to work)
 - [ ] The setup app, being finished: a complete first install on a clean PC is still missing
 - [ ] Overlay sizes

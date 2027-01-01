@@ -54,8 +54,7 @@ O port começou a partir do [fork de Switch 2 do Bryce4643](https://github.com/B
   [O que isso muda na bateria](#modo-docked-e-o-seu-console).
 - **O que é pequeno demais sai da frente.** Objetos que você nem notaria não são mais desenhados. No lugar mais pesado que achamos, o jogo foi
   de **24 para uns 45 fps**. O que está perto do Cole sempre fica.
-- **Três modos gráficos**, escolhidos em um menu inicial com chuva, trovões e toque na tela. Esta versão tem o Desempenho; os dois em 1080p
-  [estão fora por enquanto](#a-imagem).
+- **Dois modos gráficos**, Desempenho e Qualidade, escolhidos em um menu inicial com chuva, trovões e toque na tela.
 - **Overlay em três tamanhos:** só o fps; com tempo do quadro e tempo de jogo; ou tudo, até cada núcleo do processador.
 - **Funciona com a cópia em disco.** O fork pedia a versão digital e o RPCS3. Agora basta o disco, sem RPCS3.
 - **Cheats.** Os 24 do port de PC, em uma aba do menu do jogo: vida, energia, pulo, poderes, karma, voo e locais salvos.
@@ -69,23 +68,32 @@ O port começou a partir do [fork de Switch 2 do Bryce4643](https://github.com/B
 
 ## A imagem
 
-O **Desempenho** é o modo desta beta e já vem pronto: 720p com carregador, 540p na bateria, até 60 fps, e a tela em 120 Hz com VRR, que acompanha o fps do
-jogo. Sombras do sol completas, FXAA, um pouco menos de detalhe ao longe e objetos pequenos distantes escondidos.
+| | Desempenho | Qualidade (teste) |
+|---|:-:|:-:|
+| Resolução | 720p, ou 540p na bateria | 1080p |
+| Meta | **até 60 fps** | 40 fps (34 em média para nós) |
+| Carregador | não precisa | precisa |
+| Tela | 120 Hz com VRR | 120 Hz com VRR |
+| Melhor para | jogar agora | imagem mais nítida |
 
-Na aba **Avançado** do menu, você muda cada ajuste do seu jeito.
+Os dois têm sombras do sol completas, FXAA, um pouco menos de detalhe ao longe e objetos pequenos distantes escondidos. Na aba **Avançado** do menu, você
+muda cada ajuste do seu jeito.
 
-**E o 1080p?** São dois modos, o Equilibrado e o Qualidade (imagem mais bonita), e os dois rodam bem. Jogamos cada um por uns seis minutos na 0.2.2,
-com carregador, e as duas partidas fecharam normalmente. O Equilibrado fez **34 fps** em média, e o Qualidade, **30 fps**.
+> [!IMPORTANT]
+> **O Qualidade só abre em 1080p na primeira abertura do jogo.** Se você sair e abrir de novo, o jogo avisa e abre em Desempenho. Para voltar ao 1080p, feche
+> tudo pelo HOME e abra o menu de homebrew outra vez. Sem carregador, ele também abre em Desempenho.
 
-**Eles não estão na 0.2.3, por segurança.** Em outras duas partidas da 0.2.2 em 1080p, a placa de vídeo ficou sem memória. Uma, no Qualidade, fechou
-depois de 46 segundos. Na outra, no Equilibrado, o console desligou sozinho depois de uns 96 segundos, e ainda não provamos o motivo. Os dois modos
-voltam quando isso estiver resolvido.
+**Por que essa regra?** Na 0.2.2, o nosso console **desligou sozinho duas vezes** em 1080p, e mais uma partida fechou sozinha. Nas três, o jogo tinha sido
+reaberto sem fechar pelo HOME, e a placa de vídeo não conseguiu pegar memória. As três partidas que sabemos ter sido a primeira abertura
+rodaram sem problema, uma delas por 12 minutos. Desde a 0.2.4, o jogo limpa essa memória ao fechar e ao abrir, e no nosso teste ela voltou inteira. A regra
+acima continua valendo além disso. Ainda não provamos que foi
+isso que desligou o console. Se acontecer com você, pare de usar o Qualidade e [conte para a gente](../../issues).
 
 | Nos trilhos: **30 fps** | Do alto de uma torre: **30 fps** |
 |:-:|:-:|
-| ![Modo Qualidade em 1080p: Cole nos trilhos à noite, a 30 fps](docs/shots/quality-rails.jpg) | ![Modo Qualidade em 1080p: as ruas vistas do alto de uma torre, a 30 fps](docs/shots/quality-tower.jpg) |
+| ![1080p: Cole nos trilhos à noite, a 30 fps](docs/shots/quality-rails.jpg) | ![1080p: as ruas vistas do alto de uma torre, a 30 fps](docs/shots/quality-tower.jpg) |
 
-*Modo Qualidade em 1080p, com carregador, na versão 0.2.2. Este modo não está na 0.2.3.*
+*1080p, com carregador, na 0.2.2. Estas duas são de um modo Qualidade mais antigo, a 30 fps e com mais detalhes, que saiu.*
 
 ## Quantos fps faz
 
@@ -103,14 +111,13 @@ Médias, medidas em um Switch 2 no portátil com os registros do próprio port:
 | Pela cidade, só na bateria, com ajustes mais leves | 540p | 0.1.8 | 44 |
 | Pela cidade, só na bateria | 720p | 0.2.0 | 34 |
 | O lugar mais pesado que achamos | 720p, modo docked | 0.1.2 | 24, ou **44 a 46** escondendo objetos pequenos |
-| Modo Equilibrado, uma partida de seis minutos | 1080p, com carregador | 0.2.2 | 34 |
-| Modo Qualidade, uma partida de seis minutos | 1080p, com carregador | 0.2.2 | 30 |
+| Pela cidade, **modo Qualidade**, 26 minutos em quatro partidas | 1080p, com carregador | 0.2.2 e 0.2.4 | **34** |
 | Andando pela cidade | 1080p, modo docked | 0.1.1 | 36 |
 | O lugar mais pesado | 1080p, modo docked | 0.1.1 | 24 |
 
 "Modo docked" é o console nas mãos com uma fonte externa ligada. A linha de 540p são uns seis minutos em três partidas, de 36
 a 46 fps conforme o lugar. A dos ajustes mais leves (um nível de sombra do sol, metade das pessoas, objetos mais simples ao longe) são 14 minutos.
-As duas linhas de 720p têm de três a cinco minutos cada, quase sempre em lugares pesados. Nada em 1080p [está na 0.2.3](#a-imagem).
+As duas linhas de 720p têm de três a cinco minutos cada, quase sempre em lugares pesados.
 
 A resolução é escolhida quando o jogo abre: abra na bateria para 540p, ou já com o carregador para 720p.
 
@@ -125,8 +132,7 @@ cutscenes rodam a 30 fps, como no PS3. Os números são médias, e um momento ch
 
 Isto é uma **beta**. O jogo roda, salva, vibra e fecha direito. Problemas conhecidos:
 
-- **A versão 0.2.3 em si ainda não foi montada nem jogada por nós.** Ela é a 0.2.2, que nós jogamos, com tudo acima de 720p desligado. Na 0.2.2, em 1080p, o console
-  desligou sozinho uma vez, e ainda não provamos o motivo.
+- **O Qualidade (1080p) é um teste.** Ele precisa do carregador e da primeira abertura do jogo. [Veja o porquê](#a-imagem).
 - **A tela preta ao iniciar parece resolvida.** Em todas as partidas da 0.2.1 e da 0.2.2 cujo registro nós lemos, o jogo abriu a placa de vídeo na
   primeira tentativa. Se ela ainda aparecer para você, feche o jogo pelo HOME e abra outra vez.
 - Objetos pequenos podem surgir de repente ao longe.
@@ -271,7 +277,7 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 **Pronto**
 - [x] Cópia em disco, sem RPCS3
 - [x] Trabalho de desenho dividido entre vários núcleos, e 167 funções refeitas
-- [x] Saída em 1080p com FSR 1 (feita, desligada nesta versão)
+- [x] Saída em 1080p com FSR 1
 - [x] Modo docked com fonte externa
 - [x] Processador na velocidade cheia na bateria
 - [x] Cheats do port de PC no menu do jogo
@@ -282,7 +288,7 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [x] Diário da partida, e um arquivo de relato depois de uma queda
 
 **Em teste agora**
-- [ ] Equilibrado e Qualidade em 1080p sem faltar memória na placa de vídeo (rodam bem, e estão fora desta versão por segurança)
+- [ ] Qualidade (1080p) também quando o jogo é reaberto
 - [ ] Conserto da tela preta ao iniciar (parece funcionar)
 - [ ] O aplicativo, sendo finalizado: ainda falta uma primeira instalação completa em um PC limpo
 - [ ] Tamanhos do overlay

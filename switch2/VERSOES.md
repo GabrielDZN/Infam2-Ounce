@@ -6,7 +6,7 @@
 
 O número fica em `switch/horizon/include/inf2_versao.h`.
 
-## 0.2.4 beta (01/01/2027)
+## 0.2.4 beta (01/01/2027, testada: 1080p a 34 fps na primeira abertura; reaberta, cai para Desempenho; a memória da placa voltou inteira)
 - Dois modos na aba Gráficos: Desempenho e Qualidade. O Qualidade é o antigo Equilibrado (1080p, 40 fps, VRR), que rodou 12 minutos seguidos sem falhar. O Qualidade antigo (30 fps, mais detalhes) saiu.
 - 1080p só com carregador e na primeira abertura do jogo. Sem isso, o jogo avisa e abre em Desempenho. Para voltar ao 1080p, feche pelo HOME e abra o menu homebrew de novo.
 - "Voltar ao menu inicial" saiu do menu do jogo na versão pública e fica só nas nossas montagens (`HZ_DEV=1`). Para trocar de modo, saia do jogo e abra de novo.
