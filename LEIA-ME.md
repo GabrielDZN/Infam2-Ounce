@@ -97,13 +97,9 @@ Médias, medidas em um Switch 2 no portátil com os registros do próprio port:
 | Pela cidade, **com carregador** | 720p, modo docked | 0.2.0 | **uns 50, e chega a 60 em lugares mais leves** |
 | Pela cidade, **só na bateria** | 540p | 0.1.8 | **uns 45** |
 | Pela cidade, só na bateria | 720p | 0.2.0 | 34 |
-| Andando por New Marais | 720p, modo docked | 0.1.3 | **41 a 48** |
 | O lugar mais pesado que achamos | 720p, modo docked | 0.1.2 | 24, ou **44 a 46** escondendo objetos pequenos |
 | Andando pela cidade | 1080p, modo docked | 0.1.1 | 36 |
 | O lugar mais pesado | 1080p, modo docked | 0.1.1 | 24 |
-| Pela cidade, escondendo objetos pequenos | 720p | 0.1.2 | 41 |
-| Nos trilhos | 720p | 0.1.0 | 36 a 38 |
-| Nos trilhos | 540p | 0.0.19 | 40,6 |
 
 "Modo docked" é o console nas mãos com uma fonte externa ligada. A linha de 540p são 16 minutos de jogo de verdade, e o
 jogo ficou abaixo de 30 fps em menos de 1% deles. As duas linhas de 720p têm de três a cinco minutos cada, quase sempre em lugares pesados.

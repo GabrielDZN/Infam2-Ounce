@@ -97,13 +97,9 @@ Averages, measured on one Switch 2 in handheld mode with the port's own logs:
 | Around the city, **with a charger** | 720p, docked mode | 0.2.0 | **about 50, up to 60 in lighter places** |
 | Around the city, **on battery** | 540p | 0.1.8 | **about 45** |
 | Around the city, on battery | 720p | 0.2.0 | 34 |
-| Walking through New Marais | 720p, docked mode | 0.1.3 | **41 to 48** |
 | The heaviest spot we found | 720p, docked mode | 0.1.2 | 24, or **44 to 46** with small objects hidden |
 | Walking through the city | 1080p, docked mode | 0.1.1 | 36 |
 | The heaviest spot | 1080p, docked mode | 0.1.1 | 24 |
-| Around the city, small objects hidden | 720p | 0.1.2 | 41 |
-| On the rails | 720p | 0.1.0 | 36 to 38 |
-| On the rails | 540p | 0.0.19 | 40.6 |
 
 "Docked mode" is the console in your hands with external power connected. The 540p line is 16 minutes of real play, and the game was
 under 30 fps for less than 1% of them. The two 720p lines are three to five minutes each, mostly in heavy places.
