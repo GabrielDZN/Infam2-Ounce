@@ -11,7 +11,11 @@ import sys
 if len(sys.argv) > 2 and sys.argv[1] == "-I":        # as an .exe this program is also the Python that runs the port's tools
     import runpy
     sys.argv = sys.argv[2:]
-    sys.path[0] = os.path.dirname(os.path.abspath(sys.argv[0]))
+    _here = os.path.dirname(os.path.abspath(sys.argv[0]))
+    if getattr(sys, "frozen", False):
+        sys.path.insert(0, _here)        # the first place of an .exe is its own Python: to write over it loses `traceback` and others
+    else:
+        sys.path[0] = _here
     for _s in (sys.stdout, sys.stderr):
         if _s and hasattr(_s, "reconfigure"):
             _s.reconfigure(encoding="utf-8", errors="replace")

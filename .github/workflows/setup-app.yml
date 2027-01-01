@@ -5,6 +5,10 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      release:
+        description: "A release that is there already and gets the zip, such as v0.2.3 (empty: only the zip)"
+        default: ""
 permissions:
   contents: write
 jobs:
@@ -34,17 +38,18 @@ jobs:
           name: Infam2-Ounce-Setup
           path: Infam2-Ounce-Setup.zip
       - name: Draft release
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || inputs.release != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release || github.ref_name }}
         shell: bash
         run: |   # not marked as a pre-release: the page's download button and the app ask for the latest release, which leaves those out
-          notes="docs/releases/$GITHUB_REF_NAME.md"
-          title="Infam2-Ounce $GITHUB_REF_NAME (beta)"
+          notes="docs/releases/$RELEASE.md"
+          title="Infam2-Ounce $RELEASE (beta)"
           if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
-          if gh release view "$GITHUB_REF_NAME" > /dev/null 2>&1; then      # made by hand on the site: it gets the zip and the notes
-            gh release upload "$GITHUB_REF_NAME" Infam2-Ounce-Setup.zip --clobber
-            if [ -f "$notes" ]; then gh release edit "$GITHUB_REF_NAME" --title "$title" --notes-file "$notes"; fi
+          if gh release view "$RELEASE" > /dev/null 2>&1; then      # made by hand on the site: it gets the zip and the notes
+            gh release upload "$RELEASE" Infam2-Ounce-Setup.zip --clobber
+            if [ -f "$notes" ]; then gh release edit "$RELEASE" --title "$title" --notes-file "$notes"; fi
           else
-            gh release create "$GITHUB_REF_NAME" Infam2-Ounce-Setup.zip --draft --title "$title" "$@"
+            gh release create "$RELEASE" Infam2-Ounce-Setup.zip --draft --title "$title" "$@"
           fi
