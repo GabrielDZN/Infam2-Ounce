@@ -294,14 +294,14 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [x] As many saves as you like, in a list with a picture, karma, play time, progress and trophies for each one
 - [x] Trophy pop-ups with the trophy's own icon, and a new sound inspired by the PS3's
 - [x] The PC port's newer cheats: every karma boost at once, and the colour of the lightning
+- [x] "Unlock all powers" that stays after you save and load
+- [x] Animated trophy notices, with a full-screen show for the platinum
+- [x] The trophy's moment saved as a 30-second video in the console's Album
 
 **Being tested now**
 - [ ] Less stutter as the city loads: a block comes in over several frames instead of one
-- [ ] "Unlock all powers" that stays after you save and load
-- [ ] Animated trophy notices, with a full-screen show for the platinum
-- [ ] The trophy's moment saved as a 30-second video in the console's Album
 - [ ] Sharp sun shadows that can reach further
-- [ ] Two 1080p modes, no longer marked as a test: Balanced (40 fps) and Quality (30 fps, the best picture). They need a charger, and the game closed with HOME before you open it
+- [ ] Two sharper modes, no longer marked as a test: Balanced (900p, up to 60 fps) and Quality (1080p, up to 40 fps). 1080p ran for 28 minutes without a fault. They need a charger, and the game closed with HOME before you open it
 
 **Known problem**
 - [ ] The Lightning Tether does not attach to walls. The next version records each step of it, to find out why

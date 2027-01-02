@@ -298,14 +298,14 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [x] Quantos saves você quiser, numa lista com foto, karma, tempo de jogo, progresso e troféus de cada um
 - [x] Aviso de troféu com o ícone do próprio troféu, e um som novo inspirado no do PS3
 - [x] Os cheats mais novos do port de PC: todos os bônus de karma de uma vez e a cor do raio
+- [x] "Liberar todos os poderes" que continua depois de salvar e carregar
+- [x] Avisos de troféu animados, com uma festa na tela toda para a platina
+- [x] O momento do troféu salvo como um vídeo de 30 segundos no Álbum do console
 
 **Em teste agora**
 - [ ] Menos engasgo quando a cidade carrega: cada quarteirão entra em vários quadros, e não num só
-- [ ] "Liberar todos os poderes" que continua depois de salvar e carregar
-- [ ] Avisos de troféu animados, com uma festa na tela toda para a platina
-- [ ] O momento do troféu salvo como um vídeo de 30 segundos no Álbum do console
 - [ ] Sombra nítida do sol que pode alcançar mais longe
-- [ ] Dois modos em 1080p, sem a etiqueta de teste: Equilibrado (40 fps) e Qualidade (30 fps, a imagem mais bonita). Eles pedem carregador, e o jogo fechado pelo HOME antes de abrir
+- [ ] Dois modos mais nítidos, sem a etiqueta de teste: Equilibrado (900p, até 60 fps) e Qualidade (1080p, até 40 fps). O 1080p rodou 28 minutos sem falhas. Eles pedem carregador, e o jogo fechado pelo HOME antes de abrir
 
 **Defeito conhecido**
 - [ ] O Lightning Tether não prende nas paredes. A próxima versão anota cada passo dele, para descobrir o motivo
