@@ -298,12 +298,12 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [ ] Two 1080p modes, no longer marked as a test: Balanced (40 fps) and Quality (30 fps, the best picture). They need a charger, and the game closed with HOME before you open it
 
 **Planned**
+- [ ] **Next big step: FSR 2, then FSR 3.1, in the picture modes.** Performance at 540p and 60 fps, Balanced drawn at 720p and shown at 1080p, at 40 fps, and Quality at a full 1080p with FSR only as anti-aliasing (the idea of DLAA)
 - [ ] A steady 40 fps with VRR on battery, then closer to 60: less work for the game's main task
 - [ ] Bigger, sharper subtitles, with a choice of size
 - [ ] **Motion controls**: fine aiming by moving the console or the controller, and a firm swing to hit with the Amp
 - [ ] HD textures, with the PC port's pack (a separate download)
 - [ ] The PC port's newer cheats
-- [ ] FSR 2 in the picture modes: Performance at 540p and 60 fps, Balanced drawn at 720p and shown at 1080p, at 40 fps, and Quality at a full 1080p with FSR 2 only as anti-aliasing (the idea of DLAA)
 - [ ] Much smaller logs, and a battery saver with the screen at 60 Hz
 - [ ] Objects that come into view more softly
 - [ ] Lighter loading
