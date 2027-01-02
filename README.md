@@ -307,12 +307,12 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [ ] The Lightning Tether does not attach to walls. The next version records each step of it, to find out why
 
 **Planned for 0.4.0**
+- [ ] **FSR 2, then FSR 3.1, in the picture modes.** Performance at 540p and 60 fps, Balanced drawn at 720p and shown at 1080p, at 40 fps, and Quality at a full 1080p with FSR only as anti-aliasing (the idea of DLAA)
 - [ ] HD textures, with the PC port's pack (a separate download)
 - [ ] **Motion controls**: fine aiming by moving the console or the controller, and a firm swing to hit with the Amp
 - [ ] **A new in-game menu**, livelier and better looking, in the style of the PC port's: groups on the side, switches and sliders, a short explanation of each setting, and the game still visible behind it
 
 **Planned**
-- [ ] **FSR 2, then FSR 3.1, in the picture modes.** Performance at 540p and 60 fps, Balanced drawn at 720p and shown at 1080p, at 40 fps, and Quality at a full 1080p with FSR only as anti-aliasing (the idea of DLAA)
 - [ ] A steady 40 fps with VRR on battery, then closer to 60: less work for the game's main task
 - [ ] Bigger, sharper subtitles, with a choice of size
 - [ ] Much smaller logs, and a battery saver with the screen at 60 Hz
