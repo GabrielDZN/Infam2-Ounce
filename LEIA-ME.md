@@ -289,17 +289,26 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [x] Diário da partida, e um arquivo de relato depois de uma queda
 - [x] O aplicativo: uma instalação completa, do zero, em um PC até agora
 
+**Pronto nas nossas versões de teste** (não está na 0.2.4; vem na próxima versão pública)
+- [x] As sombras distantes do sol são guardadas por alguns quadros, em vez de redesenhadas toda vez: parado no mesmo lugar, na bateria, de 37 para 42 fps em 540p
+- [x] O aplicativo diz se você está na versão mais nova e atualiza com um clique
+
 **Em teste agora**
+- [ ] Menos engasgo quando a cidade carrega: cada quarteirão entra em vários quadros, e não num só
+- [ ] A confirma e B volta nos menus do próprio jogo, como no resto do Switch
+- [ ] Porcentagem e tempo restante de bateria, no overlay médio e no completo
+- [ ] Sombra nítida do sol que pode alcançar mais longe
 - [ ] Qualidade (1080p) também quando o jogo é reaberto
 - [ ] Conserto da tela preta ao iniciar (parece funcionar)
-- [ ] Tamanhos do overlay
-- [ ] Tempo restante de bateria no overlay
 
 **Planejado**
-- [ ] **Geração de quadros com LSFG** (com a sua cópia do Lossless Scaling): de 30 para 60 fps em 720p na bateria, 1080p com carregador, e 120 fps depois disso
-- [ ] Logs bem menores, e um modo de economia de bateria com a tela em 60 Hz
-- [ ] Fps mais firme e mais perto de 60: menos trabalho para a tarefa principal do jogo
+- [ ] 40 fps firmes com VRR na bateria, e depois mais perto de 60: menos trabalho para a tarefa principal do jogo
+- [ ] Legendas maiores e mais nítidas, com tamanho à escolha
+- [ ] **Controles por movimento**: ajustar a mira mexendo o console ou o controle, e um balanço firme para bater com o Amp
+- [ ] Texturas em HD, com o pacote do port de PC (baixado à parte)
+- [ ] Os cheats mais novos do port de PC
 - [ ] FSR 2 e depois FSR 3.1, para um 1080p nítido que pesa menos
+- [ ] Logs bem menores, e um modo de economia de bateria com a tela em 60 Hz
 - [ ] Objetos surgindo com mais suavidade
 - [ ] Carregamento mais leve
 - [ ] Perfil para o dock, começando em 1440p
@@ -307,6 +316,8 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [ ] A DLC do próprio jogo (roupas, Amps e poderes), para quem tem os arquivos
 - [ ] Lista de mods com liga e desliga
 - [ ] HD Rumble no nível dos jogos de Switch 2
+
+**Em espera:** geração de quadros com LSFG (com a sua cópia do Lossless Scaling). Ela roda nas nossas versões de teste, de 30 para 60 fps, mas o Cole aparece duplicado quando a câmera gira. 40 fps com VRR ficou melhor, então isso vem primeiro.
 
 **Não dá:** DLSS. A versão oficial da NVIDIA depende de uma peça que só existe no driver de PC, então não abre em homebrew.
 

@@ -285,17 +285,26 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [x] Session diary, and a report file after a crash
 - [x] The setup app: a complete install from zero, on one PC so far
 
+**Ready in our test builds** (not in 0.2.4; they come with the next public version)
+- [x] Distant sun shadows are kept for a few frames instead of being redrawn every time: standing in the same spot on battery, from 37 to 42 fps at 540p
+- [x] The setup app says if you have the newest version and updates with one click
+
 **Being tested now**
+- [ ] Less stutter as the city loads: a block comes in over several frames instead of one
+- [ ] A confirms and B goes back in the game's own menus, like everywhere else on the Switch
+- [ ] Battery percentage and time left, in the medium and full overlay
+- [ ] Sharp sun shadows that can reach further
 - [ ] Quality (1080p) also when the game is opened again
 - [ ] Fix for the black screen at the start (seems to work)
-- [ ] Overlay sizes
-- [ ] Battery time left in the overlay
 
 **Planned**
-- [ ] **Frame generation with LSFG** (your own copy of Lossless Scaling): 30 to 60 fps at 720p on battery, 1080p with a charger, and 120 fps after that
-- [ ] Much smaller logs, and a battery saver with the screen at 60 Hz
-- [ ] A steadier frame rate, closer to 60: less work for the game's main task
+- [ ] A steady 40 fps with VRR on battery, then closer to 60: less work for the game's main task
+- [ ] Bigger, sharper subtitles, with a choice of size
+- [ ] **Motion controls**: fine aiming by moving the console or the controller, and a firm swing to hit with the Amp
+- [ ] HD textures, with the PC port's pack (a separate download)
+- [ ] The PC port's newer cheats
 - [ ] FSR 2, then FSR 3.1, for a sharp 1080p that costs less
+- [ ] Much smaller logs, and a battery saver with the screen at 60 Hz
 - [ ] Objects that come into view more softly
 - [ ] Lighter loading
 - [ ] A dock profile, starting at 1440p
@@ -303,6 +312,8 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [ ] The game's own DLC (outfits, Amps, powers), for those who have its files
 - [ ] A list of mods with an on/off switch
 - [ ] HD Rumble that feels like a Switch 2 game
+
+**On hold:** frame generation with LSFG (your own copy of Lossless Scaling). It runs in our test builds, from 30 to 60 fps, but Cole looks doubled when the camera turns. 40 fps with VRR looked better, so that comes first.
 
 **Not possible:** DLSS. NVIDIA's official version needs a part that exists only in its PC driver, so it does not start in homebrew.
 
