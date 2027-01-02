@@ -291,14 +291,20 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [x] A confirms and B goes back in the game's own menus, like everywhere else on the Switch
 - [x] Battery percentage and time left, in the medium and full overlay
 - [x] The setup app says if you have the newest version and updates with one click
+- [x] As many saves as you like, in a list with a picture, karma, play time, progress and trophies for each one
+- [x] Trophy pop-ups with the trophy's own icon, and a new sound inspired by the PS3's
+- [x] The PC port's newer cheats: every karma boost at once, and the colour of the lightning
 
 **Being tested now**
 - [ ] Less stutter as the city loads: a block comes in over several frames instead of one
-- [ ] As many saves as you like, in a list with a picture, karma, play time, progress and trophies for each one
-- [ ] Trophy pop-ups with the trophy's own icon, and a new sound inspired by the PS3's
-- [ ] The PC port's newer cheats, and "unlock all powers" keeping the powers you chose
+- [ ] "Unlock all powers" that stays after you save and load
+- [ ] Animated trophy notices, with a full-screen show for the platinum
+- [ ] The trophy's moment saved as a 30-second video in the console's Album
 - [ ] Sharp sun shadows that can reach further
 - [ ] Two 1080p modes, no longer marked as a test: Balanced (40 fps) and Quality (30 fps, the best picture). They need a charger, and the game closed with HOME before you open it
+
+**Known problem**
+- [ ] The Lightning Tether does not attach to walls. The next version records each step of it, to find out why
 
 **Planned**
 - [ ] **Next big step: FSR 2, then FSR 3.1, in the picture modes.** Performance at 540p and 60 fps, Balanced drawn at 720p and shown at 1080p, at 40 fps, and Quality at a full 1080p with FSR only as anti-aliasing (the idea of DLAA)
