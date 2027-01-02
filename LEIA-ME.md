@@ -310,12 +310,15 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 **Defeito conhecido**
 - [ ] O Lightning Tether não prende nas paredes. A próxima versão anota cada passo dele, para descobrir o motivo
 
+**Planejado para a 0.4.0**
+- [ ] Texturas em HD, com o pacote do port de PC (baixado à parte)
+- [ ] **Controles por movimento**: ajustar a mira mexendo o console ou o controle, e um balanço firme para bater com o Amp
+- [ ] **Um menu novo dentro do jogo**, mais dinâmico e bonito, no estilo do menu do port de PC: grupos na lateral, chavinhas e barras, uma explicação curta de cada ajuste e o jogo aparecendo atrás
+
 **Planejado**
-- [ ] **Próxima grande etapa: FSR 2 e depois FSR 3.1, nos modos gráficos.** Desempenho em 540p e 60 fps, Equilibrado desenhado em 720p e mostrado em 1080p, a 40 fps, e Qualidade em 1080p cheio, com o FSR só para limpar o serrilhado (a ideia do DLAA)
+- [ ] **FSR 2 e depois FSR 3.1, nos modos gráficos.** Desempenho em 540p e 60 fps, Equilibrado desenhado em 720p e mostrado em 1080p, a 40 fps, e Qualidade em 1080p cheio, com o FSR só para limpar o serrilhado (a ideia do DLAA)
 - [ ] 40 fps firmes com VRR na bateria, e depois mais perto de 60: menos trabalho para a tarefa principal do jogo
 - [ ] Legendas maiores e mais nítidas, com tamanho à escolha
-- [ ] **Controles por movimento**: ajustar a mira mexendo o console ou o controle, e um balanço firme para bater com o Amp
-- [ ] Texturas em HD, com o pacote do port de PC (baixado à parte)
 - [ ] Logs bem menores, e um modo de economia de bateria com a tela em 60 Hz
 - [ ] Objetos surgindo com mais suavidade
 - [ ] Carregamento mais leve
