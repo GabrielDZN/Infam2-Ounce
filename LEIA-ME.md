@@ -134,8 +134,8 @@ cutscenes rodam a 30 fps, como no PS3. Os números são médias, e um momento ch
 Isto é uma **beta**. O jogo roda, salva, vibra e fecha direito. Problemas conhecidos:
 
 - **O Qualidade (1080p) é um teste.** Ele precisa do carregador e da primeira abertura do jogo. [Veja o porquê](#a-imagem).
-- **A tela preta ao iniciar parece resolvida.** Em todas as partidas da 0.2.1 e da 0.2.2 cujo registro nós lemos, o jogo abriu a placa de vídeo na
-  primeira tentativa. Se ela ainda aparecer para você, feche o jogo pelo HOME e abra outra vez.
+- **A tela preta ao iniciar está resolvida**, até onde sabemos: ela não aparece para nós desde a 0.2.1. Se aparecer para você, feche o jogo pelo HOME,
+  abra outra vez e [conte para nós](../../issues).
 - Objetos pequenos podem surgir de repente ao longe.
 - Jogamos no portátil. **No dock ainda não foi testado.**
 - **O aplicativo é novo.** Fizemos com ele uma instalação completa, do zero, em um PC com Windows 11 que já tinha o WSL, e jogamos o resultado. Se o seu
@@ -288,6 +288,7 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [x] Uma cópia de cada save em outra pasta
 - [x] Diário da partida, e um arquivo de relato depois de uma queda
 - [x] O aplicativo: uma instalação completa, do zero, em um PC até agora
+- [x] A tela preta ao iniciar: não aparece desde a 0.2.1
 
 **Pronto nas nossas versões de teste** (não está na 0.2.4; vem na próxima versão pública)
 - [x] As sombras distantes do sol são guardadas por alguns quadros, em vez de redesenhadas toda vez: parado no mesmo lugar, na bateria, de 37 para 42 fps em 540p
@@ -298,8 +299,7 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [ ] A confirma e B volta nos menus do próprio jogo, como no resto do Switch
 - [ ] Porcentagem e tempo restante de bateria, no overlay médio e no completo
 - [ ] Sombra nítida do sol que pode alcançar mais longe
-- [ ] Qualidade (1080p) também quando o jogo é reaberto
-- [ ] Conserto da tela preta ao iniciar (parece funcionar)
+- [ ] Dois modos em 1080p, sem a etiqueta de teste: Equilibrado (40 fps) e Qualidade (30 fps, a imagem mais bonita). Eles pedem carregador, e o jogo fechado pelo HOME antes de abrir
 
 **Planejado**
 - [ ] 40 fps firmes com VRR na bateria, e depois mais perto de 60: menos trabalho para a tarefa principal do jogo

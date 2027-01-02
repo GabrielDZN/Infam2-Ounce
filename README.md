@@ -132,8 +132,8 @@ core. Cutscenes run at 30 fps, as on the PS3. These are averages, and a crowded 
 This is a **beta**. The game plays, saves, rumbles and quits cleanly. Known problems:
 
 - **Quality (1080p) is a test.** It needs a charger and a first opening of the game. [Here is why](#the-picture).
-- **The black screen at the start seems fixed.** In every session of 0.2.1 and 0.2.2 whose log we read, the game opened the graphics chip at the
-  first try. If you still see it, close the game with HOME and open it again.
+- **The black screen at the start is fixed**, as far as we can tell: we have not seen it since 0.2.1. If it shows up for you, close the game with HOME,
+  open it again and [tell us](../../issues).
 - Small objects can pop into view in the distance.
 - Handheld is what we play. **In the dock it is not tested yet.**
 - **The setup app is new.** We made one complete install with it from zero, on one Windows 11 PC that had WSL already, and played the result. If yours stops,
@@ -284,6 +284,7 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [x] A copy of every save in a second folder
 - [x] Session diary, and a report file after a crash
 - [x] The setup app: a complete install from zero, on one PC so far
+- [x] The black screen at the start: not seen since 0.2.1
 
 **Ready in our test builds** (not in 0.2.4; they come with the next public version)
 - [x] Distant sun shadows are kept for a few frames instead of being redrawn every time: standing in the same spot on battery, from 37 to 42 fps at 540p
@@ -294,8 +295,7 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [ ] A confirms and B goes back in the game's own menus, like everywhere else on the Switch
 - [ ] Battery percentage and time left, in the medium and full overlay
 - [ ] Sharp sun shadows that can reach further
-- [ ] Quality (1080p) also when the game is opened again
-- [ ] Fix for the black screen at the start (seems to work)
+- [ ] Two 1080p modes, no longer marked as a test: Balanced (40 fps) and Quality (30 fps, the best picture). They need a charger, and the game closed with HOME before you open it
 
 **Planned**
 - [ ] A steady 40 fps with VRR on battery, then closer to 60: less work for the game's main task
