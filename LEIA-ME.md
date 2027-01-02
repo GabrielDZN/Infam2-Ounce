@@ -292,12 +292,15 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 
 **Pronto nas nossas versões de teste** (não está na 0.2.4; vem na próxima versão pública)
 - [x] As sombras distantes do sol são guardadas por alguns quadros, em vez de redesenhadas toda vez: parado no mesmo lugar, na bateria, de 37 para 42 fps em 540p
+- [x] A confirma e B volta nos menus do próprio jogo, como no resto do Switch
+- [x] Porcentagem e tempo restante de bateria, no overlay médio e no completo
 - [x] O aplicativo diz se você está na versão mais nova e atualiza com um clique
 
 **Em teste agora**
 - [ ] Menos engasgo quando a cidade carrega: cada quarteirão entra em vários quadros, e não num só
-- [ ] A confirma e B volta nos menus do próprio jogo, como no resto do Switch
-- [ ] Porcentagem e tempo restante de bateria, no overlay médio e no completo
+- [ ] Quantos saves você quiser, numa lista com foto, karma, tempo de jogo, progresso e troféus de cada um
+- [ ] Aviso de troféu com o ícone do próprio troféu, e um som novo inspirado no do PS3
+- [ ] Os cheats mais novos do port de PC, e o "liberar todos os poderes" mantendo os poderes que você escolheu
 - [ ] Sombra nítida do sol que pode alcançar mais longe
 - [ ] Dois modos em 1080p, sem a etiqueta de teste: Equilibrado (40 fps) e Qualidade (30 fps, a imagem mais bonita). Eles pedem carregador, e o jogo fechado pelo HOME antes de abrir
 
@@ -307,12 +310,11 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [ ] Legendas maiores e mais nítidas, com tamanho à escolha
 - [ ] **Controles por movimento**: ajustar a mira mexendo o console ou o controle, e um balanço firme para bater com o Amp
 - [ ] Texturas em HD, com o pacote do port de PC (baixado à parte)
-- [ ] Os cheats mais novos do port de PC
 - [ ] Logs bem menores, e um modo de economia de bateria com a tela em 60 Hz
 - [ ] Objetos surgindo com mais suavidade
 - [ ] Carregamento mais leve
 - [ ] Perfil para o dock, começando em 1440p
-- [ ] Troféus em pop-up, e uma lista deles
+- [ ] Uma lista com os seus troféus
 - [ ] A DLC do próprio jogo (roupas, Amps e poderes), para quem tem os arquivos
 - [ ] Lista de mods com liga e desliga
 - [ ] HD Rumble no nível dos jogos de Switch 2

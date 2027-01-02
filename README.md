@@ -288,12 +288,15 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 
 **Ready in our test builds** (not in 0.2.4; they come with the next public version)
 - [x] Distant sun shadows are kept for a few frames instead of being redrawn every time: standing in the same spot on battery, from 37 to 42 fps at 540p
+- [x] A confirms and B goes back in the game's own menus, like everywhere else on the Switch
+- [x] Battery percentage and time left, in the medium and full overlay
 - [x] The setup app says if you have the newest version and updates with one click
 
 **Being tested now**
 - [ ] Less stutter as the city loads: a block comes in over several frames instead of one
-- [ ] A confirms and B goes back in the game's own menus, like everywhere else on the Switch
-- [ ] Battery percentage and time left, in the medium and full overlay
+- [ ] As many saves as you like, in a list with a picture, karma, play time, progress and trophies for each one
+- [ ] Trophy pop-ups with the trophy's own icon, and a new sound inspired by the PS3's
+- [ ] The PC port's newer cheats, and "unlock all powers" keeping the powers you chose
 - [ ] Sharp sun shadows that can reach further
 - [ ] Two 1080p modes, no longer marked as a test: Balanced (40 fps) and Quality (30 fps, the best picture). They need a charger, and the game closed with HOME before you open it
 
@@ -303,12 +306,11 @@ Delete `switch/infamous2-port` and `switch/Infamous2Recomp-286.nro` from the car
 - [ ] Bigger, sharper subtitles, with a choice of size
 - [ ] **Motion controls**: fine aiming by moving the console or the controller, and a firm swing to hit with the Amp
 - [ ] HD textures, with the PC port's pack (a separate download)
-- [ ] The PC port's newer cheats
 - [ ] Much smaller logs, and a battery saver with the screen at 60 Hz
 - [ ] Objects that come into view more softly
 - [ ] Lighter loading
 - [ ] A dock profile, starting at 1440p
-- [ ] Trophy pop-ups, and a list of them
+- [ ] A list of your trophies
 - [ ] The game's own DLC (outfits, Amps, powers), for those who have its files
 - [ ] A list of mods with an on/off switch
 - [ ] HD Rumble that feels like a Switch 2 game
