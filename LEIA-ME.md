@@ -307,7 +307,7 @@ Apague `switch/infamous2-port` e `switch/Infamous2Recomp-286.nro` do cartão, e 
 - [ ] **Controles por movimento**: ajustar a mira mexendo o console ou o controle, e um balanço firme para bater com o Amp
 - [ ] Texturas em HD, com o pacote do port de PC (baixado à parte)
 - [ ] Os cheats mais novos do port de PC
-- [ ] FSR 2 e depois FSR 3.1, para um 1080p nítido que pesa menos
+- [ ] FSR 2 nos modos gráficos: Desempenho em 540p e 60 fps, Equilibrado desenhado em 720p e mostrado em 1080p, a 40 fps, e Qualidade em 1080p cheio, com o FSR 2 só para limpar o serrilhado (a ideia do DLAA)
 - [ ] Logs bem menores, e um modo de economia de bateria com a tela em 60 Hz
 - [ ] Objetos surgindo com mais suavidade
 - [ ] Carregamento mais leve
